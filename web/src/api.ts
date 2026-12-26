@@ -53,7 +53,9 @@ export async function call(
     },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(
-      path.startsWith("storage/") ||
+      path === "components" ||
+        path.startsWith("preview/") ||
+        path.startsWith("storage/") ||
         path === "shares" ||
         path === "power" ||
         path === "ups" ||

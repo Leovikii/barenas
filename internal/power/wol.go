@@ -1,7 +1,6 @@
 package power
 
 import (
-	"barenas/internal/native"
 	"context"
 	"errors"
 	"fmt"
@@ -52,7 +51,7 @@ func (s *State) network(ctx context.Context, r Request) error {
 	s.Ethtool = e == nil
 	s.Links = []Link{}
 	if !s.Ethtool {
-		if r.Action == "list" || r.Action == "ethtool" && native.Install(ctx, "ethtool") {
+		if r.Action == "list" {
 			return nil
 		}
 		return errors.New("请检查 ethtool 安装状态")
@@ -77,6 +76,11 @@ func (s *State) network(ctx context.Context, r Request) error {
 		old, e := os.ReadFile(path)
 		if !os.IsNotExist(e) && string(old) != body("g") && string(old) != body("d") {
 			return changed
+		}
+		if c := r.Preview; c != nil {
+			c.Diff(path, string(old), body(value))
+			c.Actions = []string{"systemctl enable --now " + unit}
+			return nil
 		}
 		if e = write(path, []byte(body(value))); e != nil {
 			return e

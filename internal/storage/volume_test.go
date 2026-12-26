@@ -9,7 +9,12 @@ import (
 
 func TestSelectDevice(t *testing.T) {
 	d := Device{Name: "sdb", Type: "disk", Size: 1 << 30, Seq: 3, WWN: "0x500001234567abcd"}
-	v := Volume{nil, "format", "sdb", d.WWN, d.Size, "xfs", "/srv/test"}
+	v := Volume{nil, "format", "sdb", d.WWN, d.Size, "xfs", ""}
+	withMount := v
+	withMount.Target = "/srv/test"
+	if _, err := selectDevice([]Device{d}, withMount); err == nil {
+		t.Fatal("formatted disk must not be mounted implicitly")
+	}
 	if _, err := selectDevice([]Device{d}, v); err != nil {
 		t.Fatal(err)
 	}

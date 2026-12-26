@@ -24,6 +24,7 @@ const limits = "/etc/nut/barenas-limits"
 var validName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,62}$`)
 
 type Request struct {
+	Preview                  *native.Changes `json:"-"`
 	Action, Device, Revision string
 	Delay, Charge, Runtime   int
 }
@@ -158,17 +159,11 @@ func Handle(ctx context.Context, r Request) State {
 }
 func apply(ctx context.Context, s State, r Request) error {
 	fail := errors.New("UPS 操作失败，请检查 NUT 和 systemd 日志")
-	if r.Action == "install" && !s.Installed {
-		if !native.Install(ctx, "nut") {
-			return fail
-		}
-		return nil
-	}
 	if !s.Installed || s.Revision != r.Revision || s.Device != r.Device {
 		return errors.New("UPS 配置已变化，请刷新")
 	}
 	if r.Action == "setup" && s.Device == "" && !s.Monitor {
-		return setup(ctx)
+		return setup(ctx, r.Preview)
 	}
 	if r.Action == "disable" {
 		if command(ctx, "systemctl", "disable", "--now", "barenas-ups.timer") && command(ctx, "systemctl", "stop", "barenas-ups.service") {
@@ -203,6 +198,15 @@ func apply(ctx context.Context, s State, r Request) error {
 		if e != nil {
 			return fail
 		}
+		if c := r.Preview; c != nil {
+			old, err := os.ReadFile(path)
+			if os.IsNotExist(err) {
+				c.Diff(path, "", string(b))
+			} else if err != nil || string(old) != string(b) {
+				return fail
+			}
+			continue
+		}
 		f, e := os.OpenFile(path, os.O_WRONLY|os.O_EXCL|os.O_CREATE, 0644)
 		if os.IsExist(e) {
 			old, e := os.ReadFile(path)
@@ -222,6 +226,11 @@ func apply(ctx context.Context, s State, r Request) error {
 	before, e := os.ReadFile(limits)
 	if e != nil && !os.IsNotExist(e) || fmt.Sprintf("%x", sha256.Sum256(before)) != r.Revision {
 		return fail
+	}
+	if c := r.Preview; c != nil {
+		c.Diff(limits, string(before), data)
+		c.Actions = []string{"systemctl enable --now barenas-ups.timer"}
+		return nil
 	}
 	if write([]byte(data)) != nil {
 		return fail

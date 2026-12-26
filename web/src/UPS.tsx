@@ -1,11 +1,12 @@
+import { useReview } from "./Components";
 import { useLocale } from "./locale";
-import { useDraft, useDiscard } from "./draft";
+import { useField, ActionBar } from "./draft";
 import {
   Alert,
   Button,
   Group,
   Loader,
-  Modal,
+  Switch,
   NumberInput,
   Paper,
   Stack,
@@ -39,7 +40,6 @@ const controls = {
 type Control = keyof typeof controls;
 const actions = {
   ...controls,
-  install: "安装 NUT",
   setup: "连接 USB UPS",
   apply: "设置断电保护",
   disable: "停用附加保护",
@@ -64,61 +64,93 @@ async function read(): Promise<State> {
   return v;
 }
 export default function UPS({ online }: { online: boolean }) {
-  const { t, msg } = useLocale();
+  const { msg } = useLocale();
   const {
     data: s,
     error,
     refetch,
   } = useQuery({ queryKey: ["storage", "ups"], queryFn: read, staleTime: 0 });
-  const [draft, set, modify, dirty] = useDraft<
-    | {
-        Action: Action;
-        Device: string;
-        Revision: string;
-        Delay: number;
-        Charge: number;
-        Runtime: number;
-      }
-    | undefined
-  >(undefined);
-  const [busy, pending] = useState(false),
-    [message, report] = useState("");
-  const { guard, prompt, editor } = useDiscard(dirty);
-  function cancel() {
-    if (!busy) guard(() => set(undefined));
-  }
+
+  const review = useReview(online);
+  const [message, report] = useState("");
   if (!s)
     return error ? <Alert color="red">{msg(error.message)}</Alert> : <Loader />;
-  const v = s.Values;
-  const status = v["ups.status"]?.split(" ") ?? [];
-  const disabled = !online || busy;
-  function open(Action: Action) {
-    const { Device, Revision, Delay, Charge, Runtime } = s!;
-    set({ Device, Revision, Delay, Charge, Runtime, Action });
+  return (
+    <Settings
+      key={s.Device}
+      s={s}
+      review={review}
+      online={online}
+      message={message}
+      report={report}
+      reload={() => refetch()}
+    />
+  );
+}
+function Settings({
+  s,
+  review,
+  online,
+  message,
+  report,
+  reload,
+}: {
+  s: State;
+  review: ReturnType<typeof useReview>;
+  online: boolean;
+  message: string;
+  report: (e: string) => void;
+  reload: () => Promise<unknown>;
+}) {
+  const { t, msg } = useLocale();
+  const [draft, edit, reset, dirty] = useField("ups", {
+    Delay: s.Delay,
+    Charge: s.Charge,
+    Runtime: s.Runtime,
+    active: s.Active,
+    Revision: s.Revision,
+  });
+  const disabled = !online || review.busy;
+  const v = s.Values,
+    status = v["ups.status"]?.split(" ") ?? [];
+  async function open(Action: Action) {
+    const { active, ...values } = draft;
+    const body = { ...values, Action, Device: s.Device };
     report("");
-  }
-  async function save() {
-    pending(true);
     try {
-      await call("ups", "POST", draft, true);
-      set(undefined);
+      await review.review(
+        s.Installed ? [] : ["nut"],
+        ["apply", "setup"].includes(Action) ? "ups" : "",
+        body,
+        async () => {
+          await call("ups", "POST", body, true);
+          await reload();
+          if (Action === "apply" || Action === "disable") reset();
+        },
+        async () => {
+          await reload();
+        },
+        Action === "apply"
+          ? t("电池供电时，任一阈值触发关机。填 0 停用该项。")
+          : Action === "setup"
+            ? t("检测一台 USB HID 设备并启用 NUT 低电量关机保护。")
+            : Action === "disable"
+              ? t("保留 NUT 原生低电量保护。")
+              : msg(actions[Action]),
+      );
     } catch (e) {
       report((e as Error).message);
-    } finally {
-      await refetch({ cancelRefetch: false });
-      pending(false);
     }
   }
   return (
     <Stack>
-      {error && <Alert color="red">{msg(error.message)}</Alert>}
+      {review.modal}
+      {message && <Alert color="red">{msg(message)}</Alert>}
       <Paper>
         <Group justify="space-between">
           <b>{v["ups.model"] || s.Device || "NUT"}</b>
           {!s.Installed ? (
-            <Button disabled={disabled} onClick={() => open("install")}>
-              {t("安装 NUT")}
-            </Button>
+            t("未安装")
           ) : (
             <Text>
               {status.includes("OB")
@@ -129,8 +161,8 @@ export default function UPS({ online }: { online: boolean }) {
             </Text>
           )}
         </Group>
-        {s.Installed &&
-          Object.entries({
+        <div className="readings">
+          {Object.entries({
             "driver.name": "驱动",
             "battery.charge": "电量",
             "battery.runtime": "续航",
@@ -150,6 +182,7 @@ export default function UPS({ online }: { online: boolean }) {
                 : "—"}
             </div>
           ))}
+        </div>
         {s.Commands?.length ? (
           <Group mt="sm">
             {s.Commands.map((k) => (
@@ -165,99 +198,49 @@ export default function UPS({ online }: { online: boolean }) {
           </Group>
         ) : null}
       </Paper>
-      {s.Installed && (
-        <Paper>
-          <Stack>
-            <div className="speed">
-              <b>{t("断电保护")}</b>
-              {s.Monitor ? t("监控中") : t("NUT 未监控")}
-            </div>
-            {!s.Device && (
-              <Button
-                disabled={disabled || s.Monitor}
-                onClick={() => open("setup")}
-              >
-                {t("连接 USB UPS")}
-              </Button>
-            )}
-            {s.Active &&
-              (Object.keys(fields) as (keyof typeof fields)[]).map((k) => (
-                <div className="speed" key={k}>
-                  <span>{msg(fields[k])}</span>
-                  {s[k] || t("关闭")}
-                </div>
-              ))}
-            <Group>
-              <Button
-                disabled={disabled || !s.Monitor || !status.includes("OL")}
-                onClick={() => open("apply")}
-              >
-                {t("设置断电保护")}
-              </Button>
-              {s.Active && (
-                <Button
-                  variant="light"
-                  disabled={disabled}
-                  onClick={() => open("disable")}
-                >
-                  {t("停用附加保护")}
-                </Button>
-              )}
-            </Group>
-          </Stack>
-        </Paper>
-      )}
-      <Modal
-        {...editor}
-        opened={!!draft}
-        title={draft && msg(actions[draft.Action])}
-        onClose={cancel}
-      >
+      <Paper>
         <Stack>
-          {message && <Alert color="red">{msg(message)}</Alert>}
-          {draft?.Action === "apply" && (
-            <>
-              <Text size="sm">
-                {t("电池供电时，任一阈值触发关机。填 0 停用该项。")}
-              </Text>
-              {(Object.keys(fields) as (keyof typeof fields)[]).map((k) => (
-                <NumberInput
-                  key={k}
-                  label={msg(fields[k])}
-                  min={0}
-                  max={k === "Charge" ? 100 : 86400}
-                  allowDecimal={false}
-                  value={draft[k]}
-                  onChange={(n) => modify({ ...draft, [k]: Number(n) })}
-                />
-              ))}
-            </>
-          )}
-          {draft?.Action === "test.battery.start.quick" && (
-            <Text>{t("自检期间可能短暂切换到电池供电。")}</Text>
-          )}
-          {draft?.Action === "setup" && (
-            <Text>{t("检测一台 USB HID 设备并启用 NUT 低电量关机保护。")}</Text>
-          )}
-          {draft?.Action === "disable" && (
-            <Text>{t("保留 NUT 原生低电量保护。")}</Text>
-          )}
-          <Group justify="flex-end">
+          <div className="speed">
+            <b>{t("断电保护")}</b>
+            {s.Monitor ? t("监控中") : t("NUT 未监控")}
+          </div>
+          {!s.Device && (
             <Button
-              variant="default"
-              data-autofocus
-              disabled={busy}
-              onClick={cancel}
+              disabled={disabled || s.Monitor}
+              onClick={() => open("setup")}
             >
-              {t("取消")}
+              {t("连接 USB UPS")}
             </Button>
-            <Button disabled={disabled} loading={busy} onClick={save}>
-              {t("确认")}
-            </Button>
-          </Group>
+          )}
+
+          <Switch
+            label={t("附加保护")}
+            checked={draft.active}
+            onChange={() => edit({ ...draft, active: !draft.active })}
+          />
+          <div className="settings-grid">
+            {(Object.keys(fields) as (keyof typeof fields)[]).map((k) => (
+              <NumberInput
+                key={k}
+                label={msg(fields[k])}
+                min={0}
+                max={k === "Charge" ? 100 : 86400}
+                disabled={!draft.active}
+                allowDecimal={false}
+                value={draft[k]}
+                onChange={(n) => edit({ ...draft, [k]: Number(n) })}
+              />
+            ))}
+          </div>
+          {dirty && (
+            <ActionBar
+              reset={reset}
+              disabled={disabled}
+              apply={() => open(draft.active ? "apply" : "disable")}
+            />
+          )}
         </Stack>
-      </Modal>
-      {prompt}
+      </Paper>
     </Stack>
   );
 }

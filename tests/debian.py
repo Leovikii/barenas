@@ -151,7 +151,16 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
         if not deps:
             send("""if test -e /var/lib/barenas/settings.json; then echo '{"temperatureUnit":"F","revision":2}' >/var/lib/barenas/settings.json; fi""")
         send("sha256sum /var/lib/barenas/*.json > /tmp/state")
-        send("dpkg -i /tmp/next.deb; systemctl is-active barenas; barenas version")
+        if ups_only:
+            import base64
+            script = base64.b64encode(Path("packaging/debian/install.sh").read_bytes()).decode()
+            send(f"echo {script} | base64 -d >/tmp/install.sh")
+            send("if sh /tmp/install.sh /tmp/next.deb wrong; then exit 1; fi; echo digest-rejected-ok")
+            wait(b"digest-rejected-ok")
+            send("""echo 'APT::Get::Assume-Yes "true";' >/tmp/apt.conf; DEBIAN_FRONTEND=noninteractive APT_CONFIG=/tmp/apt.conf sh /tmp/install.sh /tmp/next.deb "$(sha256sum /tmp/next.deb | cut -d' ' -f1)" </dev/null; echo bootstrap-ok""")
+            wait(b"bootstrap-ok")
+        else:
+            send("dpkg -i /tmp/next.deb; systemctl is-active barenas; barenas version")
         send("for i in $(seq 1 30); do test -S /run/barenas/api.sock && break; sleep 0.2; done; barenas status")
         send("systemctl is-active barenas-helper.socket")
         send("test $(stat -c %a /run/barenas-helper.sock) = 600")
@@ -410,7 +419,7 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             projects = {p["Name"]: p for p in api()["Projects"]}
             if remote:
                 running = projects["independent"]
-                assert "worker · running" in running["Status"] and "18080" in running["Status"]
+                assert "worker — running" in running["Status"] and "18080" in running["Status"]
                 saved = api(dict(Action="edit",Name="independent",Revision=running["Revision"]))
                 assert "restart: unless-stopped" in saved["yaml"]
                 print("PASS reinstalled controller discovered SSH changes and live worker",flush=True)

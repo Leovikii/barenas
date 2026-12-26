@@ -19,7 +19,8 @@ async function main() {
         r.url() === url + "/api/v1/shares" && r.request().method() === "POST",
       { timeout: 235000 },
     );
-    await click(label);
+    if (label === "应用") await click("应用");
+    await click("确认应用");
     const r = await response;
     if (!r.ok()) throw Error(await r.text());
     await dialog.waitFor({ state: "hidden" });
@@ -32,33 +33,34 @@ async function main() {
     await click(phase === "create" ? "创建并登录" : "登录");
     await click("文件共享");
     if (phase === "create") {
-      await click("安装 Samba");
-      await apply();
+      await click("启动服务");
+      await click("确认安装");
+      await dialog.waitFor({ state: "hidden", timeout: 235000 });
       await tab("用户");
       for (const username of ["writer", "reader", "outsider"]) {
-        await click("新建用户");
-        await dialog.getByLabel("用户名").fill(username);
-        await dialog.locator("input[type=password]").fill(password);
-        await apply();
+        await click("＋ 新建用户");
+        await page.getByLabel("用户名").fill(username);
+        await page.locator("input[type=password]").fill(password);
+        await apply("应用");
       }
       const outsider = page
         .locator(".mantine-Paper-root")
         .filter({ hasText: "outsider" });
       await outsider.getByRole("button", { name: "修改密码" }).click();
-      await dialog.locator("input[type=password]").fill(password + "2");
-      await apply();
+      await page.locator("input[type=password]").fill(password + "2");
+      await apply("应用");
       await tab("共享目录");
-      await click("新建共享");
-      await dialog.getByLabel("共享名").fill("media");
-      await require("./draft.cjs")(page, dialog.getByLabel("共享名"));
+      await click("＋ 新建共享");
+      await page.getByLabel("共享名").fill("media");
+      await require("./draft.cjs")(page, page.getByLabel("共享名"));
       for (const [label, option] of [
         ["存储空间", "/srv/data1"],
         ["reader", "只读"],
         ["writer", "读写"],
       ]) {
-        await dialog
+        await page
           .getByLabel(label, { exact: true })
-          .and(dialog.locator("input"))
+          .and(page.locator("input"))
           .click();
         await page
           .getByRole("option", { name: option, exact: label !== "存储空间" })
@@ -83,14 +85,16 @@ async function main() {
       assert.match((await r.json()).error, /共享/);
       await tab("网络发现");
       await page.getByRole("switch", { name: "Windows 网络发现" }).click();
-      await apply();
+      await click("应用");
+      await click("确认安装");
+      await dialog.waitFor({ state: "hidden", timeout: 235000 });
       assert(
         (await (await page.request.get(url + "/api/v1/shares")).json())
           .discovery,
       );
     } else if (phase === "guest") {
       await click("编辑");
-      await dialog.getByRole("switch", { name: "访客只读" }).click();
+      await page.getByRole("switch", { name: "访客只读" }).click();
       await apply("应用");
     } else if (phase === "delete") {
       await click("删除");
@@ -104,9 +108,9 @@ async function main() {
       await apply();
       await tab("网络发现");
       await page.getByRole("switch", { name: "Windows 网络发现" }).click();
-      await apply();
-      for (const name of ["运行中", "已停止"]) {
-        await page.getByRole("switch", { name }).click();
+      await apply("应用");
+      for (const name of ["停止服务", "启动服务"]) {
+        await click(name);
         await apply();
       }
       const final = await (

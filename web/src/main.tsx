@@ -1,6 +1,7 @@
+import { Components } from "./Components";
 import { usePools, useServices, memberPaths } from "./spaces";
 import { useLocale, LanguagePicker, LanguageProvider } from "./locale";
-import { useDiscard } from "./draft";
+import { Drafts, useWorkspace, ActionBar, useUnloadWarning } from "./draft";
 import { Fragment, lazy, Suspense } from "react";
 import { size } from "./size";
 import { useEffect, useState } from "react";
@@ -99,6 +100,8 @@ function Login({ setup }: { setup: boolean }) {
                 "POST",
                 values,
               );
+              if (setup)
+                history.replaceState({ select: true }, "", "#settings/general");
               queries.setQueryData(["session"], user);
             } catch (e) {
               error((e as Error).message);
@@ -154,9 +157,13 @@ function Overview({
   return (
     <>
       <div className="meta">
-        {x.hostname} · {x.os} · {t("运行")} {Math.floor(seconds / 86400)}{" "}
-        {t("天")} {Math.floor((seconds % 86400) / 3600)} {t("小时")}{" "}
-        {Math.floor((seconds % 3600) / 60)} {t("分钟")}
+        <b>{x.hostname}</b>
+        <span>{x.os}</span>
+        <span>
+          {t("运行")} {Math.floor(seconds / 86400)} {t("天")}{" "}
+          {Math.floor((seconds % 86400) / 3600)} {t("小时")}{" "}
+          {Math.floor((seconds % 3600) / 60)} {t("分钟")}
+        </span>
       </div>
       <div className="metrics">
         <Paper>
@@ -214,7 +221,7 @@ function Overview({
         <Paper>
           <h3>
             <IconDatabase />
-            {t("存储 · /")}
+            {t("存储 /")}
           </h3>
           {d ? (
             <>
@@ -261,13 +268,13 @@ function Overview({
                 variant="light"
                 onClick={() => navigate("storage", "smart")}
               >
-                {t("上次检测休眠 ·")} {services.Standby}
+                {t("上次检测休眠")} {services.Standby}
                 {t(" 块")}
               </Button>
             )}
             {services.UPS && (
               <Button variant="light" onClick={() => navigate("ups")}>
-                UPS ·{" "}
+                UPS{" "}
                 {services.UPS.split(" ").includes("OB")
                   ? t("电池供电")
                   : services.UPS}{" "}
@@ -280,7 +287,7 @@ function Overview({
                 color="red"
                 onClick={() => navigate("logs")}
               >
-                {t("服务异常 ·")} {services.Failed.slice(0, 3).join(t("、"))}
+                {t("服务异常")} {services.Failed.slice(0, 3).join(t("、"))}
               </Button>
             )}
           </Group>
@@ -319,13 +326,7 @@ const sections: Partial<Record<Page, Record<string, string>>> = {
 };
 function currentRoute() {
   const hash = location.hash.slice(1);
-  const [key, section] = (
-    hash === "health"
-      ? "storage/smart"
-      : hash === "pools" || hash === "storage/files"
-        ? "spaces"
-        : hash
-  ).split("/");
+  const [key, section] = hash.split("/");
   const page = Object.hasOwn(pages, key) ? (key as Page) : "overview";
   const tabs = sections[page];
   const tab =
@@ -334,6 +335,7 @@ function currentRoute() {
     page,
     tab,
     index: history.state?.index ?? 0,
+    select: history.state?.select === true,
     idleLogs: page === "logs" && section === "idle",
   };
 }
@@ -342,7 +344,7 @@ function Dashboard({ user }: { user: string }) {
   const [logRevision, refreshLogs] = useState(0);
   const [online, connect] = useState(false);
   const [drawer, setDrawer] = useState(false);
-  const [{ page, tab, index, idleLogs }, show] = useState(currentRoute);
+  const [{ page, tab, index, idleLogs, select }, show] = useState(currentRoute);
   const [dockerStage, setDockerStage] = useState("");
   const [busy, saving] = useState(false),
     [err, error] = useState(""),
@@ -352,8 +354,9 @@ function Dashboard({ user }: { user: string }) {
     queryKey: ["overview"],
     enabled: false,
   });
-  const { guard, prompt, editor } = useDiscard(pass.isDirty());
-  const [resetPage, reset] = useState(0);
+  const { memory, marked } = useWorkspace();
+  useUnloadWarning(pass.isDirty(), true);
+
   useEffect(() => {
     const wide = matchMedia("(min-width: 851px)");
     const resize = () => {
@@ -376,12 +379,10 @@ function Dashboard({ user }: { user: string }) {
       if (
         !window.dispatchEvent(new Event("barenas:leave", { cancelable: true }))
       ) {
-        if (!window.confirm(t("放弃未保存的修改？"))) {
-          if (next.index !== index) history.go(index - next.index);
-          else history.replaceState({ index }, "", routeURL);
-          return;
-        }
-        reset((v) => v + 1);
+        error("请先应用或复位当前修改");
+        if (next.index !== index) history.go(index - next.index);
+        else history.replaceState({ index }, "", routeURL);
+        return;
       }
       close();
       setDrawer(false);
@@ -461,6 +462,13 @@ function Dashboard({ user }: { user: string }) {
   function navigate(to: Page, section?: string) {
     setDrawer(false);
     if (page === to && (!section || section === tab)) return;
+    if (
+      !window.dispatchEvent(new Event("barenas:leave", { cancelable: true }))
+    ) {
+      error("请先应用或复位当前修改");
+      return;
+    }
+    error("");
     history.pushState(
       { index: index + 1 },
       "",
@@ -484,6 +492,7 @@ function Dashboard({ user }: { user: string }) {
             <Fragment key={key}>
               {group && <div className="group">{msg(group)}</div>}
               <button
+                data-dirty={marked(key)}
                 aria-current={page === key}
                 onKeyDown={(e) => {
                   const step = ["ArrowRight", "ArrowDown"].includes(e.key)
@@ -514,236 +523,277 @@ function Dashboard({ user }: { user: string }) {
     </nav>
   );
   return (
-    <div className="shell">
-      <header>
-        <ActionIcon
-          className="menu-toggle"
-          variant="subtle"
-          aria-label={t("打开导航")}
-          aria-expanded={drawer}
-          onClick={() => setDrawer(true)}
-        >
-          <IconMenu2 />
-        </ActionIcon>
-        <Brand />
-        <div className={online ? "online" : "offline"} role="status">
-          {online ? t("● 已连接") : t("○ 连接中")}
-        </div>
-        <Menu position="bottom-end">
-          <Menu.Target>
-            <button className="user">
-              <IconUser size={17} />
-              {user}
-              <IconChevronDown size={15} />
-            </button>
-          </Menu.Target>
-          <Menu.Dropdown>
-            <Menu.Item onClick={() => open("修改密码")}>
-              {t("修改密码")}
-            </Menu.Item>
-            <Menu.Item onClick={() => open("退出所有设备")}>
-              {t("退出所有设备")}
-            </Menu.Item>
-            <Menu.Item
-              onClick={() =>
-                perform(async () => {
-                  await call("session", "DELETE");
-                  expire();
-                })
-              }
-            >
-              {t("退出登录")}
-            </Menu.Item>
-          </Menu.Dropdown>
-        </Menu>
-      </header>
-      <aside>{nav}</aside>
-      <Drawer
-        title={<Brand />}
-        opened={drawer}
-        onClose={() => setDrawer(false)}
-        size={250}
-        padding={0}
-        closeButtonProps={{ "aria-label": t("关闭导航") }}
-      >
-        {nav}
-      </Drawer>
-      <main>
-        <div className="content">
-          <Group justify="space-between">
-            <h1>{msg(title)}</h1>
-            <ActionIcon
-              aria-label={t("刷新")}
-              variant="subtle"
-              onClick={() =>
-                perform(async () => {
-                  if (page === "logs") {
-                    refreshLogs((v) => v + 1);
-                    return;
-                  }
-                  if (page === "settings")
-                    await queries.invalidateQueries({
-                      queryKey: ["maintenance"],
-                    });
-                  if (page !== "settings" && page !== "overview") {
-                    await queries.invalidateQueries({ queryKey: ["storage"] });
-                    return;
-                  }
-                  if (page === "overview") await refreshStorage();
-                  const v = snapshot(
-                    await call("overview", "GET", undefined, true),
-                  );
-                  queries.setQueryData<Snapshot>(["overview"], (old) =>
-                    old && Date.parse(old.sampledAt) > Date.parse(v.sampledAt)
-                      ? old
-                      : v,
-                  );
-                })
-              }
-            >
-              <IconRefresh size={20} />
-            </ActionIcon>
-          </Group>
-          {err && !dialog && <Alert color="red">{msg(err)}</Alert>}
-          {!online && x && (
-            <Alert color="yellow">{t("连接中 · 显示上次采样")}</Alert>
-          )}
-          <Tabs
-            key={page + resetPage}
-            value={tab ?? null}
-            onChange={(v) => {
-              if (v) navigate(page, v);
-            }}
-            keepMounted={false}
-            activateTabWithKeyboard={false}
+    <Drafts.Provider value={memory}>
+      <div className="shell">
+        <header>
+          <ActionIcon
+            className="menu-toggle"
+            variant="subtle"
+            aria-label={t("打开导航")}
+            aria-expanded={drawer}
+            onClick={() => setDrawer(true)}
           >
-            {tabs.length > 0 && (
-              <Tabs.List
-                className="sections"
-                mb="md"
-                style={{
-                  "--tab-count": tabs.length,
-                  "--tab-index": tabs.findIndex(([key]) => key === tab),
+            <IconMenu2 />
+          </ActionIcon>
+          <Brand />
+          <div className={online ? "online" : "offline"} role="status">
+            {online ? t("● 已连接") : t("○ 连接中")}
+          </div>
+          <Menu position="bottom-end">
+            <Menu.Target>
+              <button className="user">
+                <IconUser size={17} />
+                {user}
+                <IconChevronDown size={15} />
+              </button>
+            </Menu.Target>
+            <Menu.Dropdown>
+              <Menu.Item
+                onClick={() => {
+                  navigate("settings", "general");
+                  setTimeout(
+                    () => document.getElementById("current-password")?.focus(),
+                    180,
+                  );
                 }}
               >
-                {tabs.map(([key, label]) => (
-                  <Tabs.Tab key={key} value={key}>
-                    {msg(label)}
-                  </Tabs.Tab>
-                ))}
-              </Tabs.List>
+                {t("修改密码")}
+              </Menu.Item>
+              <Menu.Item onClick={() => open("退出所有设备")}>
+                {t("退出所有设备")}
+              </Menu.Item>
+              <Menu.Item
+                onClick={() =>
+                  perform(async () => {
+                    await call("session", "DELETE");
+                    expire();
+                  })
+                }
+              >
+                {t("退出登录")}
+              </Menu.Item>
+            </Menu.Dropdown>
+          </Menu>
+        </header>
+        <aside>{nav}</aside>
+        <Drawer
+          title={<Brand />}
+          opened={drawer}
+          onClose={() => setDrawer(false)}
+          size={250}
+          padding={0}
+          closeButtonProps={{ "aria-label": t("关闭导航") }}
+        >
+          {nav}
+        </Drawer>
+        <main>
+          <div className="content">
+            <Group className="page-toolbar" gap="xs">
+              <h1>{msg(title)}</h1>
+              <div id="page-actions" />
+              <ActionIcon
+                aria-label={t("刷新")}
+                variant="subtle"
+                onClick={() =>
+                  perform(async () => {
+                    if (page === "logs") {
+                      refreshLogs((v) => v + 1);
+                      return;
+                    }
+                    if (page === "settings")
+                      await queries.invalidateQueries({
+                        queryKey: [
+                          tab === "general" ? "components" : "maintenance",
+                        ],
+                      });
+                    if (page === "storage" && tab === "smart")
+                      await queries.invalidateQueries({
+                        queryKey: ["components"],
+                      });
+                    if (page !== "settings" && page !== "overview") {
+                      await queries.invalidateQueries({
+                        queryKey: ["storage"],
+                      });
+                      return;
+                    }
+                    if (page === "overview") await refreshStorage();
+                    const v = snapshot(
+                      await call("overview", "GET", undefined, true),
+                    );
+                    queries.setQueryData<Snapshot>(["overview"], (old) =>
+                      old && Date.parse(old.sampledAt) > Date.parse(v.sampledAt)
+                        ? old
+                        : v,
+                    );
+                  })
+                }
+              >
+                <IconRefresh size={20} />
+              </ActionIcon>
+            </Group>
+            {err && !dialog && <Alert color="red">{msg(err)}</Alert>}
+            {!online && x && (
+              <Alert color="yellow">{t("连接中，显示上次采样")}</Alert>
             )}
-            {!x ? (
-              <Loader />
-            ) : page === "logs" ? (
-              <Suspense fallback={<Loader />}>
-                <Logs
-                  revision={logRevision}
-                  initialSource={idleLogs ? "idle" : "barenas"}
-                />
-              </Suspense>
-            ) : page === "power" ? (
-              <Suspense fallback={<Loader />}>
-                <Power
-                  online={online}
-                  viewLogs={() => navigate("logs", "idle")}
-                />
-              </Suspense>
-            ) : page === "ups" ? (
-              <Suspense fallback={<Loader />}>
-                <UPS online={online} />
-              </Suspense>
-            ) : page === "docker" ? (
-              <Suspense fallback={<Loader />}>
-                <Docker online={online} stage={dockerStage} />
-              </Suspense>
-            ) : page === "shares" ? (
-              <Suspense fallback={<Loader />}>
-                <Shares online={online} />
-              </Suspense>
-            ) : page === "storage" || page === "spaces" ? (
-              <Suspense fallback={<Loader />}>
-                <Storage page={page} online={online} />
-              </Suspense>
-            ) : page === "settings" ? (
-              <>
-                <Tabs.Panel value="general">
-                  <Paper>
-                    <LanguagePicker />
-                    <div className="speed">
-                      <span>{t("版本")}</span>
-                      {x.version}
-                    </div>
-                  </Paper>
-                </Tabs.Panel>
-                <Tabs.Panel value="maintenance">
-                  <Suspense fallback={<Loader />}>
-                    <Maintenance />
-                  </Suspense>
-                </Tabs.Panel>
-              </>
-            ) : (
-              <Overview navigate={navigate} x={x} />
-            )}
-          </Tabs>
-        </div>
-      </main>
-      {prompt}
-      <Modal
-        {...editor}
-        opened={!!dialog}
-        onClose={() => guard(close)}
-        title={msg(dialog)}
-        centered
-      >
-        <Stack>
-          {dialog === "修改密码" ? (
-            <>
-              <PasswordInput
-                visibilityToggleButtonProps={{
-                  "aria-label": t("显示或隐藏密码"),
-                }}
-                label={t("当前密码")}
-                {...pass.getInputProps("current")}
-              />
-              <PasswordInput
-                visibilityToggleButtonProps={{
-                  "aria-label": t("显示或隐藏密码"),
-                }}
-                label={t("新密码")}
-                {...pass.getInputProps("password")}
-              />
-            </>
-          ) : (
-            t("所有浏览器都将退出登录。")
-          )}
-          {err && <Alert color="red">{msg(err)}</Alert>}
-          <Group justify="flex-end">
-            <Button
-              variant="default"
-              data-autofocus
-              onClick={() => guard(close)}
+            <Tabs
+              key={page}
+              value={tab ?? null}
+              onChange={(v) => {
+                if (v) navigate(page, v);
+              }}
+              keepMounted={false}
+              activateTabWithKeyboard={false}
             >
-              {t("取消")}
-            </Button>
-            <Button
-              loading={busy}
-              onClick={() =>
-                perform(async () => {
-                  if (dialog === "修改密码")
-                    await call("password", "PUT", pass.getValues());
-                  else await call("sessions", "DELETE");
-                  expire();
-                  close();
-                })
-              }
-            >
-              {t("确认")}
-            </Button>
-          </Group>
-        </Stack>
-      </Modal>
-    </div>
+              {tabs.length > 0 && (
+                <Tabs.List
+                  className="sections"
+                  mb="md"
+                  style={{
+                    "--tab-count": tabs.length,
+                    "--tab-index": tabs.findIndex(([key]) => key === tab),
+                  }}
+                >
+                  {tabs.map(([key, label]) => (
+                    <Tabs.Tab
+                      data-dirty={marked(page + "/" + key)}
+                      key={key}
+                      value={key}
+                    >
+                      {msg(label)}
+                    </Tabs.Tab>
+                  ))}
+                </Tabs.List>
+              )}
+              {!x ? (
+                <Loader />
+              ) : page === "logs" ? (
+                <Suspense fallback={<Loader />}>
+                  <Logs
+                    revision={logRevision}
+                    initialSource={idleLogs ? "idle" : "barenas"}
+                  />
+                </Suspense>
+              ) : page === "power" ? (
+                <Suspense fallback={<Loader />}>
+                  <Power
+                    online={online}
+                    viewLogs={() => navigate("logs", "idle")}
+                    editSchedule={() => navigate("power", "auto")}
+                  />
+                </Suspense>
+              ) : page === "ups" ? (
+                <Suspense fallback={<Loader />}>
+                  <UPS online={online} />
+                </Suspense>
+              ) : page === "docker" ? (
+                <Suspense fallback={<Loader />}>
+                  <Docker online={online} stage={dockerStage} />
+                </Suspense>
+              ) : page === "shares" ? (
+                <Suspense fallback={<Loader />}>
+                  <Shares key={tab} online={online} tab={tab!} />
+                </Suspense>
+              ) : page === "storage" || page === "spaces" ? (
+                <Suspense fallback={<Loader />}>
+                  <Storage page={page} online={online} />
+                </Suspense>
+              ) : page === "settings" ? (
+                <>
+                  <Tabs.Panel value="general">
+                    <Paper>
+                      <LanguagePicker />
+                      <div className="speed">
+                        <span>{t("版本")}</span>
+                        {x.version}
+                      </div>
+                    </Paper>
+                    <Paper mt="md">
+                      <Stack>
+                        <div className="speed">
+                          <b>{t("账号")}</b>
+                          {user}
+                        </div>
+                        <div className="settings-grid">
+                          <PasswordInput
+                            id="current-password"
+                            autoComplete="current-password"
+                            visibilityToggleButtonProps={{
+                              "aria-label": t("显示或隐藏密码"),
+                            }}
+                            label={t("当前密码")}
+                            {...pass.getInputProps("current")}
+                          />
+                          <PasswordInput
+                            autoComplete="new-password"
+                            visibilityToggleButtonProps={{
+                              "aria-label": t("显示或隐藏密码"),
+                            }}
+                            label={t("新密码")}
+                            {...pass.getInputProps("password")}
+                          />
+                        </div>
+                        {pass.isDirty() && (
+                          <ActionBar
+                            reset={close}
+                            apply={() => open("修改密码")}
+                            disabled={
+                              !pass.values.current ||
+                              !pass.values.password ||
+                              !online
+                            }
+                          />
+                        )}
+                      </Stack>
+                    </Paper>
+                    {tab === "general" && (
+                      <Components online={online} initial={select} />
+                    )}
+                  </Tabs.Panel>
+                  <Tabs.Panel value="maintenance">
+                    <Suspense fallback={<Loader />}>
+                      <Maintenance />
+                    </Suspense>
+                  </Tabs.Panel>
+                </>
+              ) : (
+                <Overview navigate={navigate} x={x} />
+              )}
+            </Tabs>
+          </div>
+        </main>
+        <Modal
+          closeButtonProps={{ "aria-label": t("关闭窗口") }}
+          opened={!!dialog}
+          onClose={() => open("")}
+          title={msg(dialog)}
+          centered
+        >
+          <Stack>
+            {t("所有浏览器都将退出登录。")}
+            {err && <Alert color="red">{msg(err)}</Alert>}
+            <Group justify="flex-end">
+              <Button variant="default" data-autofocus onClick={() => open("")}>
+                {t("取消")}
+              </Button>
+              <Button
+                loading={busy}
+                onClick={() =>
+                  perform(async () => {
+                    if (dialog === "修改密码")
+                      await call("password", "PUT", pass.getValues());
+                    else await call("sessions", "DELETE");
+                    expire();
+                    close();
+                  })
+                }
+              >
+                {t("确认")}
+              </Button>
+            </Group>
+          </Stack>
+        </Modal>
+      </div>
+    </Drafts.Provider>
   );
 }
 function App() {

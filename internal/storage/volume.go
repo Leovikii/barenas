@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"barenas/internal/native"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -31,6 +32,7 @@ type Operation struct {
 	Confirm  string
 }
 type Result struct {
+	Changes  native.Changes
 	Revision string `json:"revision,omitempty"`
 	Error    string `json:"error,omitempty"`
 }
@@ -60,7 +62,7 @@ func (d Device) canFormat(devices []Device) bool {
 }
 
 func selectDevice(devices []Device, v Volume) (Device, error) {
-	if !mountPoint.MatchString(v.Target) || !diskName.MatchString(v.Name) || v.Size == 0 || (v.FS != "ext4" && v.FS != "xfs") {
+	if (v.Action == "format" && v.Target != "") || (v.Action != "format" && !mountPoint.MatchString(v.Target)) || !diskName.MatchString(v.Name) || v.Size == 0 || (v.FS != "ext4" && v.FS != "xfs") {
 		return Device{}, errors.New("请核对磁盘、文件系统和挂载路径")
 	}
 	var target Device
@@ -181,8 +183,12 @@ func operate(ctx context.Context, op Operation) (Result, error) {
 	if err != nil {
 		return Result{}, errors.New("无法读取 fstab")
 	}
-	if _, err = editTable(string(before), v); err != nil {
-		return Result{}, err
+	after := string(before)
+	if v.Action != "format" {
+		after, err = editTable(string(before), v)
+		if err != nil {
+			return Result{}, err
+		}
 	}
 	if v.Action == "unmount" || v.Action == "delete" || v.Action == "update" {
 		if err = checkConsumers(ctx, v.Target); err != nil {
@@ -194,7 +200,7 @@ func operate(ctx context.Context, op Operation) (Result, error) {
 			return Result{}, err
 		}
 	} else {
-		if v.Action != "unmount" {
+		if v.Action == "mount" {
 			if err = emptyTarget(v.Target); err != nil {
 				return Result{}, err
 			}
@@ -224,24 +230,17 @@ func operate(ctx context.Context, op Operation) (Result, error) {
 	}
 	revision := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%#v:%s", spec, d, before))))
 	if op.Revision == "" {
-		return Result{Revision: revision}, nil
+		result := Result{Revision: revision}
+		result.Changes.Diff("/etc/fstab", string(before), after)
+		return result, nil
 	}
 	if op.Revision != revision || op.Confirm != v.ID {
 		return Result{}, errors.New("确认无效或配置已变化，请重新预览")
 	}
 	if v.Action == "format" {
-		v, err = initialize(ctx, d, v)
-		if err != nil {
-			return Result{}, err
-		}
+		return Result{}, initialize(ctx, d, v)
 	}
-	if err = changeMount(ctx, string(before), v); err != nil {
-		if op.Volume.Action == "format" {
-			return Result{}, fmt.Errorf("格式化已完成，请单独挂载。%w", err)
-		}
-		return Result{}, err
-	}
-	return Result{}, nil
+	return Result{}, changeMount(ctx, string(before), v)
 }
 
 func verifyUUID(ctx context.Context, v Volume) error {
@@ -259,34 +258,34 @@ func verifyUUID(ctx context.Context, v Volume) error {
 
 const gptScript = "label: gpt\ntype=linux\n"
 
-func initialize(ctx context.Context, d Device, v Volume) (Volume, error) {
+func initialize(ctx context.Context, d Device, v Volume) error {
 	devices, err := Devices(ctx)
 	again, check := selectDevice(devices, v)
 	if err != nil || check != nil || again.Seq != d.Seq {
-		return Volume{}, unsafeDisk
+		return unsafeDisk
 	}
 	if err = checkBlank(ctx, again); err != nil {
-		return Volume{}, err
+		return err
 	}
 	path := fmt.Sprintf("/dev/disk/by-diskseq/%d", d.Seq)
 	if actual, err := filepath.EvalSymlinks(path); err != nil || actual != "/dev/"+d.Name {
-		return Volume{}, unsafeDisk
+		return unsafeDisk
 	}
 	cmd := exec.CommandContext(ctx, "/usr/sbin/sfdisk", "--lock=nonblock", "--wipe=never", "--wipe-partitions=never", path)
 	cmd.Stdin = strings.NewReader(gptScript)
 	if cmd.Run() != nil {
-		return Volume{}, errors.New("分区未能确认，请重新检查磁盘")
+		return errors.New("分区未能确认，请重新检查磁盘")
 	}
 	part := d.Name + "1"
 	if nvme.MatchString(d.Name) {
 		part = d.Name + "p1"
 	}
 	if run(ctx, "/usr/bin/udevadm", "settle", "--timeout=15") != nil {
-		return Volume{}, errors.New("分区完成，设备尚未就绪")
+		return errors.New("分区完成，设备尚未就绪")
 	}
 	devices, err = Devices(ctx)
 	if err != nil {
-		return Volume{}, unsafeDisk
+		return unsafeDisk
 	}
 	var p Device
 	found := false
@@ -296,23 +295,23 @@ func initialize(ctx context.Context, d Device, v Volume) (Volume, error) {
 		}
 		if item.Parent == d.Name {
 			if item.Name != part || item.Type != "part" || item.ReadOnly || len(item.Mounts) > 0 || item.FileSystem != "" || item.UUID != "" || item.Size == 0 {
-				return Volume{}, unsafeDisk
+				return unsafeDisk
 			}
 			p = item
 		}
 	}
 	if !found || p.Name == "" || checkBlank(ctx, p) != nil {
-		return Volume{}, errors.New("分区完成，无法确认新分区为空，已停止")
+		return errors.New("分区完成，无法确认新分区为空，已停止")
 	}
 	partPath := path + "-part1"
 	if actual, err := filepath.EvalSymlinks(partPath); err != nil || actual != "/dev/"+part {
-		return Volume{}, unsafeDisk
+		return unsafeDisk
 	}
 	if run(ctx, "/usr/sbin/mkfs."+v.FS, partPath) != nil {
-		return Volume{}, errors.New("分区完成，格式化未能确认，请重新检查")
+		return errors.New("分区完成，格式化未能确认，请重新检查")
 	}
 	if run(ctx, "/usr/bin/udevadm", "settle", "--timeout=15") != nil {
-		return Volume{}, errors.New("格式化完成，请稍后单独挂载")
+		return errors.New("格式化完成，请稍后单独挂载")
 	}
 	for range 10 {
 		devices, err = Devices(ctx)
@@ -322,12 +321,12 @@ func initialize(ctx context.Context, d Device, v Volume) (Volume, error) {
 		for _, item := range devices {
 			if item.Name == part && item.Parent == d.Name && item.FileSystem == v.FS && item.UUID != "" {
 				v.Name, v.ID, v.Size, v.Action = part, item.UUID, item.Size, "mount"
-				if _, err = selectDevice(devices, v); err == nil && verifyUUID(ctx, v) == nil {
-					return v, nil
+				if item.Type == "part" && !item.ReadOnly && len(item.Mounts) == 0 && uuid.MatchString(v.ID) && verifyUUID(ctx, v) == nil {
+					return nil
 				}
 			}
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	return Volume{}, errors.New("格式化完成，无法确认 UUID，请重新检查")
+	return errors.New("格式化完成，无法确认 UUID，请重新检查")
 }

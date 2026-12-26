@@ -5,6 +5,16 @@ npm --prefix web run build
 CGO_ENABLED=0 go build -trimpath -o build/barenas ./cmd/barenas
 CGO_ENABLED=0 go build -trimpath -o build/barenas-helper ./cmd/barenas-helper
 version=$(build/barenas version | sed 's/-/~/')
+case "$version" in
+    *~*) ;;
+    *)
+        if grep -rn 'PRE_RELEASE_[C]OMPAT' cmd internal web/src packaging templates; then
+            echo "Remove pre-release compatibility code before stable packaging" >&2
+            exit 1
+        else
+            test "$?" -eq 1
+        fi ;;
+esac
 arch=$(dpkg --print-architecture)
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
@@ -22,7 +32,7 @@ Package: barenas
 Version: $version
 Architecture: $arch
 Maintainer: BareNAS developers <barenas@localhost>
-Depends: systemd, init-system-helpers
+Depends: systemd, init-system-helpers, util-linux
 Description: Web interface for Debian NAS administration
 EOF
 dpkg-deb --root-owner-group --build "$stage" build/

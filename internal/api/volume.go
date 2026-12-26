@@ -96,7 +96,7 @@ func (s *Server) volume(w http.ResponseWriter, r *http.Request) {
 	}
 	s.plans[owner] = preview{op, token, time.Now().Add(5 * time.Minute)}
 	s.mu.Unlock()
-	send(w, 200, map[string]string{"token": token})
+	send(w, 200, map[string]any{"token": token, "changes": result.Changes})
 }
 func (s *Server) notifyStorage() {
 	s.mu.Lock()

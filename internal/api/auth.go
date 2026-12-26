@@ -64,7 +64,7 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 		if a.Name != "" {
 			state = local("管理员已创建", "Admin configured")
 		}
-		send(w, 200, map[string]string{"message": "WebUI " + Address + " · " + state})
+		send(w, 200, map[string]string{"message": "WebUI " + Address + " — " + state})
 	}
 }
 

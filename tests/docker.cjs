@@ -9,12 +9,17 @@ async function main() {
     page.setDefaultTimeout(45000);
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).click();
-    async function apply(label = "确认") {
+    async function apply(label = "确认", diff = label === "保存") {
       const res = page.waitForResponse(
-        (r) => r.url().endsWith("/docker") && r.request().method() === "POST",
+        (r) =>
+          r.url().endsWith("/v1/docker") && r.request().method() === "POST",
         { timeout: 235000 },
       );
       await click(label);
+      if (diff) {
+        await page.getByText("变更预览").waitFor();
+        await click("确认应用");
+      }
       const r = await res;
       if (!r.ok()) throw Error(await r.text());
       await page.getByRole("dialog").waitFor({ state: "hidden" });
@@ -24,25 +29,48 @@ async function main() {
     await page.getByLabel("用户名").fill("test");
     await page.locator("input[type=password]").fill(password);
     await click(create ? "创建并登录" : "登录");
+    if (create && !pool) {
+      for (const name of ["存储管理", "文件共享", "电源管理"])
+        await page.getByRole("checkbox", { name }).uncheck();
+      await click("预览");
+      const dialog = page.getByRole("dialog");
+      await dialog.getByText(/docker-ce-cli/).waitFor();
+      if ((await dialog.innerText()).includes("samba"))
+        throw Error("unselected group");
+      await click("确认安装");
+      await dialog.waitFor({ state: "hidden", timeout: 235000 });
+      await click("安装组件");
+      if (!(await page.getByRole("checkbox", { name: "Docker" }).isDisabled()))
+        throw Error("installed group unlocked");
+    }
     await click("Docker");
     if (create) {
       if (pool) {
         await click("存储空间");
-        await click("新建存储空间");
+        await click("＋ 新建存储空间");
         await page.getByText("合并", { exact: true }).click();
-        await click("安装 mergerfs");
-        const dialog = page.getByRole("dialog");
+
+        const dialog = page.locator(".inline-editor");
         for (const name of ["/srv/data1", "/srv/data2"])
           await dialog.getByText(name, { exact: true }).click();
         await dialog.getByLabel("最小剩余空间").fill("0");
-        await click("预览");
+        await click("应用");
+        await click("确认安装");
+        await page
+          .getByRole("button", { name: "应用", exact: true })
+          .click({ timeout: 235000 });
         await click("确认新建存储空间");
         await dialog.waitFor({ state: "hidden" });
         await click("Docker");
       }
-      await click("安装 Docker");
-      await apply();
-      await click("新建项目");
+      if (pool) {
+        await click("启动服务");
+        await click("确认安装");
+        await page
+          .getByRole("dialog")
+          .waitFor({ state: "hidden", timeout: 235000 });
+      }
+      await click("＋ 新建项目");
       let observer;
       if (!process.env.VM_PRESETS) {
         observer = await b.newPage({ locale: "zh-CN" });
@@ -81,6 +109,7 @@ async function main() {
         await observer
           .getByRole("button", { name: "保存", exact: true })
           .press("Enter");
+        await observer.getByRole("button", { name: "确认应用" }).click();
         await observer.getByRole("dialog").waitFor({ state: "hidden" });
         await page.getByText(/配置已更新/).waitFor();
         if (
@@ -99,14 +128,14 @@ async function main() {
         await page.waitForFunction(() =>
           document.querySelector("textarea")?.value.includes("# saved"),
         );
-        await click("取消");
+        await click("收起");
         await page.getByRole("dialog").waitFor({ state: "hidden" });
         await observer.close();
         console.log(
           "PASS two browsers, save only, SSE conflict, preserved draft and reload",
         );
       }
-      await click("新建项目");
+      await click("＋ 新建项目");
       await page.getByLabel("模板").filter({ visible: true }).first().click();
       await page.getByRole("option", { name: "qBittorrent" }).click();
       if (process.env.VM_PRESETS) {
@@ -151,7 +180,7 @@ async function main() {
   companion:
     image: localhost:5000/localdemo:latest
 `;
-        await click("新建项目");
+        await click("＋ 新建项目");
         await page.getByLabel("项目名").fill("userimport");
         const chooser = page.waitForEvent("filechooser");
         await click("导入 YAML");
@@ -191,7 +220,7 @@ async function main() {
       }
       if (process.env.VM_PRESETS) {
         for (const name of ["OpenList", "PeerBanHelper"]) {
-          await click("新建项目");
+          await click("＋ 新建项目");
           await page
             .getByLabel("模板")
             .filter({ visible: true })
@@ -211,25 +240,24 @@ async function main() {
           await button.click();
           const res = page.waitForResponse(
             (r) =>
-              r.url().endsWith("/docker") && r.request().method() === "POST",
+              r.url().endsWith("/v1/docker") && r.request().method() === "POST",
             { timeout: 230000 },
           );
-          await click("确认");
+          await click("确认应用");
           const result = await res;
           const text = await result.text();
           if (result.status() !== 409 || !text.includes("拉取失败"))
             throw Error(text);
           await page
-            .getByRole("dialog")
-            .getByRole("button", { name: "确认", exact: true, disabled: false })
+            .getByText(/拉取失败/)
+            .first()
             .waitFor();
-          await page.keyboard.press("Escape");
           await page.getByRole("dialog").waitFor({ state: "hidden" });
           console.log("PASS offline pull", name);
         }
       }
     } else {
-      await page.getByText(/demo · running/).waitFor();
+      await page.getByText(/demo — running/).waitFor();
       const result = page.waitForResponse(
         (r) => r.url().includes("/logs?project=demo") && r.ok(),
       );
@@ -244,8 +272,7 @@ async function main() {
       );
       await page.getByRole("switch", { name: "实时跟随" }).click();
       await stream;
-      await page.keyboard.press("Escape");
-      await page.getByRole("dialog").waitFor({ state: "hidden" });
+      await click("收起");
       console.log("PASS compose logs");
       await page
         .getByRole("button", { name: "编辑", exact: true })
@@ -261,7 +288,7 @@ async function main() {
       await click("保存");
       await page.getByText(/仅支持镜像/).waitFor();
       await page
-        .getByRole("button", { name: "取消", exact: true, disabled: false })
+        .getByRole("button", { name: "复位", exact: true, disabled: false })
         .waitFor();
       await require("./draft.cjs")(page, yaml);
       await yaml.fill(original + "    restart: unless-stopped\n");
@@ -270,13 +297,8 @@ async function main() {
         .getByRole("button", { name: "重启", exact: true })
         .first()
         .click();
-      await click("确认");
+      await click("确认应用");
       await page.getByText(/部署与配置不一致/).waitFor();
-      await page
-        .getByRole("dialog")
-        .getByRole("button", { name: "确认", exact: true, disabled: false })
-        .waitFor();
-      await page.keyboard.press("Escape");
       await page.getByRole("dialog").waitFor({ state: "hidden" });
       console.log("PASS reject privileged, edit and stale restart");
       for (const label of [
@@ -292,19 +314,19 @@ async function main() {
           .first()
           .click();
         if (label === "部署或更新") {
-          const dialog = page.getByRole("dialog");
+          const dialog = page;
           await Promise.all([
-            dialog.getByText("demo · 拉取镜像", { exact: true }).waitFor(),
+            dialog.getByText("demo — 拉取镜像", { exact: true }).waitFor(),
             dialog
-              .getByText("demo · 启动并检查服务", { exact: true })
+              .getByText("demo — 启动并检查服务", { exact: true })
               .waitFor(),
-            apply(),
+            apply("确认应用", false),
           ]);
           await page
-            .getByText("demo · 启动并检查服务", { exact: true })
+            .getByText("demo — 启动并检查服务", { exact: true })
             .waitFor({ state: "hidden" });
           console.log("PASS deployment progress");
-        } else await apply();
+        } else await apply("确认应用", false);
         console.log("PASS", label);
       }
     }

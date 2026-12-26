@@ -1,6 +1,7 @@
 package docker
 
 import (
+	"barenas/internal/native"
 	"barenas/internal/storage"
 	templates "barenas/templates/docker"
 	"cmp"
@@ -160,7 +161,10 @@ func preset(r Request, targets []storage.Target) (string, error) {
 	}
 	return y, nil
 }
-func prepare(ctx context.Context, p project, paths []string, targets []storage.Target, c Config, create bool) error {
+
+var qbitFiles = []string{"qBittorrent.conf", "categories.json"}
+
+func prepare(ctx context.Context, p project, paths []string, targets []storage.Target, c Config, create bool, preview *native.Changes) error {
 	// Recognize only exact generated files, including projects saved before deployment.
 	for name := range p.model.Services {
 		req := Request{Name: p.name, Template: name}
@@ -180,6 +184,27 @@ func prepare(ctx context.Context, p project, paths []string, targets []storage.T
 		y, e := preset(req, targets)
 		if e != nil || y != c.YAML {
 			continue
+		}
+		if preview != nil {
+			for _, path := range paths {
+				if _, err := os.Lstat(path); os.IsNotExist(err) {
+					preview.Actions = append(preview.Actions, "mkdir "+path)
+				}
+			}
+			if name == "qbittorrent" {
+				dir := root + p.name + "/config"
+				entries, err := os.ReadDir(dir)
+				if os.IsNotExist(err) || err == nil && len(entries) == 0 {
+					for _, file := range qbitFiles {
+						data, err := templates.Files.ReadFile(name + "/" + file)
+						if err != nil {
+							return err
+						}
+						preview.Diff(dir+"/qBittorrent/"+file, "", string(data))
+					}
+				}
+			}
+			return nil
 		}
 		uid := map[string]int{"qbittorrent": 911, "openlist": 1001}[name]
 		for _, path := range paths {
@@ -204,7 +229,7 @@ func prepare(ctx context.Context, p project, paths []string, targets []storage.T
 			return badPath
 		}
 		defer os.RemoveAll(dir)
-		for _, file := range []string{"qBittorrent.conf", "categories.json"} {
+		for _, file := range qbitFiles {
 			data, err := templates.Files.ReadFile(name + "/" + file)
 			if err != nil || os.WriteFile(dir+"/"+file, data, 0600) != nil || os.Chown(dir+"/"+file, 911, 911) != nil {
 				return badPath

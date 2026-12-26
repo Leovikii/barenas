@@ -89,7 +89,7 @@ export function useLocations(
   const choices = [...merged, ...single];
   function available(path: string) {
     const bytes = space?.[path];
-    return bytes === undefined ? "" : " · " + size(bytes) + t(" 可用");
+    return bytes === undefined ? "" : " — " + size(bytes) + t(" 可用");
   }
   function group(label: string, rows: Target[]) {
     return {

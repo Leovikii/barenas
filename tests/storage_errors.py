@@ -8,7 +8,7 @@ def exercise(send, wait, password):
     def volume(i):
         d=next(row for row in api() if row["type"]=="disk" and row["wwn"]==f"0x500000000000000{i}")
         assert d["size"]==768<<20 and not d["mountpoints"]
-        return dict(action="format",name=d["name"],id=d["wwn"],size=d["size"],fs="ext4",target=f"/srv/test{i}")
+        return dict(action="format",name=d["name"],id=d["wwn"],size=d["size"],fs="ext4",target="")
     def preview(v,client=api):
         return dict(token=client(v,"storage/preview")["token"],confirm=v["id"])
     bad=volume(3)
@@ -34,10 +34,12 @@ def exercise(send, wait, password):
     with ThreadPoolExecutor(2) as pool:
         results=list(pool.map(apply,[api,other],[initial,second]))
     assert sorted(results)==[False,True],results
-    guest("mountpoint /srv/test4; test $(grep -c /srv/test4 /etc/fstab) = 1")
+    part4, = [row for row in api() if row["pkname"]==v["name"]]
+    assert part4["uuid"] and not part4["mountpoints"]
+    guest(f"test ! -e /srv/test4; ! grep -q {part4['uuid']} /etc/fstab || exit 1")
     print("PASS: unshared token and concurrent format requests",flush=True)
     interrupted=volume(5)
-    interrupted["target"]="/srv/failure"
+
     body=preview(interrupted)
     # Hold the real formatter at entry so disconnection cannot race request delivery.
     guest("""tool=$(readlink -f /usr/sbin/mkfs.ext4); mkdir /usr/local/fixture; cp "$tool" /usr/local/fixture/mkfs.ext4; printf '%s\\n' '#!/bin/sh' 'touch /run/format-ready' 'for i in $(seq 1 30); do if test -f /run/continue; then exec /usr/local/fixture/mkfs.ext4 "$@"; fi; sleep 1; done' 'exit 1' >/usr/local/fixture/gate; chmod 755 /usr/local/fixture/gate; mount --bind /usr/local/fixture/gate "$tool" """)
@@ -51,7 +53,7 @@ def exercise(send, wait, password):
     api(preview(mount),"storage/apply")
     guest("sha256sum -c /root/original")
     assert any(r["uuid"]==part["uuid"] and "/srv/recovery" in r["mountpoints"] for r in api())
-    print("PASS: disconnect during format, mount rollback, same UUID recovered",flush=True)
+    print("PASS: disconnect during format, no implicit mount, same UUID recovered",flush=True)
     def change(members,policy):
         current,=api(path="storage/pools")
         current.update(members=members,policy=policy)

@@ -27,14 +27,14 @@ type Disk struct {
 	Minutes                int
 }
 type Request struct {
+	Preview              *native.Changes `json:"-"`
 	Schedule             Schedule
 	Enable               bool
 	Action, Revision, ID string
-	Minutes              int
+	Timers               map[string]int
 }
 type State struct {
 	NextWake              string
-	UpdatePolicy          bool
 	Auto, Hold            bool
 	Schedule              Schedule
 	AutoRevision, Reason  string
@@ -110,17 +110,6 @@ func (s *State) handle(ctx context.Context, r Request) error {
 	}
 	_, e := os.Stat("/usr/sbin/hd-idle")
 	s.Installed = e == nil
-	if r.Action == "install" && !s.Installed {
-		// Debian starts hd-idle on installation. Prevent its global default from reaching every disk.
-		if _, err := os.Lstat("/run/systemd/system/hd-idle.service"); !os.IsNotExist(err) || !service(ctx, "mask", "--runtime") {
-			return errors.New("无法临时屏蔽 hd-idle")
-		}
-		ok := native.Install(ctx, "hd-idle")
-		if !service(ctx, "unmask", "--runtime") || !ok || !service(ctx, "disable", "--now") {
-			return errors.New("hd-idle 安装失败")
-		}
-		return nil
-	}
 	var data []byte
 	if s.Installed {
 		data, e = os.ReadFile(defaults)
@@ -138,7 +127,7 @@ func (s *State) handle(ctx context.Context, r Request) error {
 	if e != nil {
 		return e
 	}
-	found := false
+	found := 0
 	var args strings.Builder
 	for _, d := range disks {
 		if d.Type != "disk" || !idOK.MatchString(d.WWN) || strings.HasPrefix(d.Name, "nvme") || d.Transport == "sas" {
@@ -155,9 +144,12 @@ func (s *State) handle(ctx context.Context, r Request) error {
 		}
 		m := timers[d.WWN]
 		delete(timers, d.WWN)
-		if r.ID == d.WWN {
-			found = true
-			m = r.Minutes
+		if minutes, ok := r.Timers[d.WWN]; ok {
+			if minutes < 0 || minutes > 1440 {
+				return changed
+			}
+			found++
+			m = minutes
 		}
 		state := "未知"
 		if r.Action == "list" && d.Transport == "sata" {
@@ -177,7 +169,7 @@ func (s *State) handle(ctx context.Context, r Request) error {
 	if r.Action == "list" {
 		return nil
 	}
-	if r.Action != "idle" || !s.Installed || !found || r.Minutes < 0 || r.Minutes > 1440 || s.Revision != r.Revision || len(timers) != 0 {
+	if r.Action != "idle" || !s.Installed || found == 0 || found != len(r.Timers) || s.Revision != r.Revision || len(timers) != 0 {
 		return changed
 	}
 	before, e := os.ReadFile(defaults)
@@ -187,6 +179,11 @@ func (s *State) handle(ctx context.Context, r Request) error {
 	enabled := service(ctx, "is-enabled", "--quiet")
 	active := args.Len() > 0
 	next := fmt.Sprintf("START_HD_IDLE=%t\n%s%s\"\n", active, prefix, args.String())
+	if c := r.Preview; c != nil {
+		c.Diff(defaults, string(data), next)
+		c.Actions = []string{map[bool]string{true: "systemctl enable hd-idle → restart", false: "systemctl disable --now hd-idle"}[active]}
+		return nil
+	}
 	if e = write(defaults+".barenas.bak", data); e != nil {
 		return e
 	}

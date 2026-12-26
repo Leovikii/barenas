@@ -18,6 +18,7 @@ import (
 )
 
 type Request struct {
+	Preview *native.Changes `json:"-"`
 	Config
 	Action, Name, Revision, Template, Disk, Cache, Directory, CacheDirectory string
 	Alternate                                                                bool
@@ -61,7 +62,7 @@ func portBusy(port int) bool {
 	}
 	return false
 }
-func install(ctx context.Context) error {
+func PrepareSource() error {
 	fail := errors.New("Docker 安装失败，请检查 Debian 13 软件源和 APT 日志")
 	data, e := os.ReadFile("/etc/os-release")
 	if e != nil || !strings.Contains(string(data), "VERSION_CODENAME=trixie") {
@@ -87,9 +88,7 @@ func install(ctx context.Context) error {
 			return fail
 		}
 	}
-	if !native.Install(ctx, "docker") {
-		return fail
-	}
+
 	return nil
 }
 func Handle(ctx context.Context, r Request, progress func(string)) State {
@@ -113,7 +112,7 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 		}
 		statuses := map[string][]string{}
 		if s.Running {
-			for _, line := range strings.Split(run(ctx, "docker", "ps", "-a", "--format", "{{.Label \"com.docker.compose.project\"}}|{{.Label \"com.docker.compose.service\"}} · {{.State}} {{.Ports}}"), "\n") {
+			for _, line := range strings.Split(run(ctx, "docker", "ps", "-a", "--format", "{{.Label \"com.docker.compose.project\"}}|{{.Label \"com.docker.compose.service\"}} — {{.State}} {{.Ports}}"), "\n") {
 				name, status, ok := strings.Cut(line, "|")
 				if ok {
 					statuses[name] = append(statuses[name], status)
@@ -146,9 +145,6 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 	}
 	defer lock.Close()
 	switch r.Action {
-	case "install":
-		progress("正在安装 Docker")
-		return install(ctx)
 	case "enable", "disable", "start-engine", "stop-engine":
 		args := []string{r.Action, "docker.service"}
 		if r.Action == "start-engine" {
@@ -165,12 +161,14 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 	if !nameOK.MatchString(r.Name) {
 		return errors.New("项目名仅限小写字母、数字、下划线与短横线")
 	}
+	var previous Config
 	saving := r.Action == "save" || r.Action == "deploy"
 	if r.Revision != "" {
 		c, rev, e := read(r.Name)
 		if e != nil || r.Revision != rev {
 			return conflict
 		}
+		previous = c
 		if r.Action == "edit" {
 			s.Config = c
 			return nil
@@ -218,6 +216,36 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 	if e != nil {
 		return e
 	}
+	if c := r.Preview; c != nil {
+		dir := root + r.Name + "/"
+		kind := "修改"
+		if r.Revision == "" {
+			kind = "创建"
+		}
+		if r.Action == "delete" {
+			kind = "删除"
+			c.Actions = []string{"docker compose down"}
+		}
+		if saving && r.Template != "" {
+			c.Diff(dir+"compose.yml", "", r.YAML)
+		} else if previous.YAML != r.YAML || kind == "删除" {
+			c.Masked(dir+"compose.yml", kind)
+		}
+		if _, e := os.Stat(dir + ".env"); e == nil {
+			if previous.Env != r.Env || kind == "删除" {
+				c.Masked(dir+".env", kind)
+			}
+		} else if saving {
+			c.Masked(dir+".env", "创建")
+		}
+		if r.Action == "deploy" || r.Action == "update" {
+			if err := prepare(ctx, p, paths, targets, r.Config, true, c); err != nil {
+				return err
+			}
+			c.Actions = append(c.Actions, "docker compose pull", "docker compose up -d --no-build --wait")
+		}
+		return nil
+	}
 	if saving {
 		if e = save(r); e != nil {
 			return e
@@ -228,11 +256,11 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 	}
 	switch r.Action {
 	case "deploy", "update":
-		progress(r.Name + " · 检查挂载")
-		if e = prepare(ctx, p, paths, targets, r.Config, true); e != nil {
+		progress(r.Name + " — 检查挂载")
+		if e = prepare(ctx, p, paths, targets, r.Config, true, nil); e != nil {
 			return e
 		}
-		progress(r.Name + " · 拉取镜像")
+		progress(r.Name + " — 拉取镜像")
 		if _, e = p.run(ctx, "pull"); e != nil {
 			return errors.New("配置已保存，镜像拉取失败")
 		}
@@ -254,10 +282,10 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 		if _, err = p.mounts(latest); err != nil {
 			return err
 		}
-		if err = prepare(ctx, p, paths, latest, r.Config, false); err != nil {
+		if err = prepare(ctx, p, paths, latest, r.Config, false, nil); err != nil {
 			return err
 		}
-		progress(r.Name + " · 启动并检查服务")
+		progress(r.Name + " — 启动并检查服务")
 		if _, e = p.run(ctx, "up", "-d", "--no-build", "--wait"); e != nil {
 			return errors.New("启动失败，请检查端口、挂载和容器状态")
 		}
@@ -268,7 +296,7 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 			if err != nil || !matchesDeployment(string(hashes), live) {
 				return errors.New("部署与配置不一致，请先部署或更新")
 			}
-			if e = prepare(ctx, p, paths, targets, r.Config, false); e != nil {
+			if e = prepare(ctx, p, paths, targets, r.Config, false, nil); e != nil {
 				return e
 			}
 		}

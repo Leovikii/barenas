@@ -1,6 +1,7 @@
 package ups
 
 import (
+	"barenas/internal/native"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -66,7 +67,7 @@ func initial(files map[string]string, driver, password string) (map[string]strin
 		"upsmon.conf": files["upsmon.conf"] + "\nMONITOR nas@localhost 1 localmonitor " + password + " primary\n",
 	}, nil
 }
-func setup(ctx context.Context) error {
+func setup(ctx context.Context, c *native.Changes) error {
 	before := map[string]string{}
 	names := []string{"upsd.users", "upsmon.conf", "ups.conf", "nut.conf"}
 	for _, name := range append(names, "upsd.conf") {
@@ -89,6 +90,18 @@ func setup(ctx context.Context) error {
 	next, e := initial(before, driver, rand.Text())
 	if e != nil {
 		return e
+	}
+	if c != nil {
+		for _, name := range names {
+			path := "/etc/nut/" + name
+			if name == "upsd.users" || name == "upsmon.conf" {
+				c.Masked(path, "修改")
+			} else {
+				c.Diff(path, before[name], next[name])
+			}
+		}
+		c.Actions = []string{"nut-driver, nut-server, nut-monitor"}
+		return nil
 	}
 	ctl := func(args ...string) bool { return command(ctx, "systemctl", args...) }
 	if !ctl("stop", "nut-driver-enumerator.path") {

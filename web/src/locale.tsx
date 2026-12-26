@@ -38,14 +38,9 @@ function systemLanguage(): Locale {
 function english(value: string): string {
   if (Object.hasOwn(en, value)) return en[value as Key];
   const progress = value.match(
-    /^([a-z0-9_-]+ · )(检查挂载|拉取镜像|启动并检查服务)$/,
+    /^([a-z0-9_-]+ — )(检查挂载|拉取镜像|启动并检查服务)$/,
   );
   if (progress) return progress[1] + english(progress[2]);
-  const formatted = "格式化已完成，请单独挂载。";
-  if (value.startsWith(formatted))
-    return (
-      "Formatted. Mount separately. " + english(value.slice(formatted.length))
-    );
   return value
     .replace(/^缺少 /, "Missing ")
     .replace(/^本机策略文件已变更，请核对 /, "Local policy changed. Check ")

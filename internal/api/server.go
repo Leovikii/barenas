@@ -2,9 +2,13 @@ package api
 
 import (
 	"barenas/internal/config"
+	"barenas/internal/docker"
 	"barenas/internal/monitor"
 	"barenas/internal/native"
+	"barenas/internal/power"
+	"barenas/internal/samba"
 	"barenas/internal/storage"
+	"barenas/internal/ups"
 	"context"
 	"encoding/json"
 	"errors"
@@ -215,10 +219,34 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /docker", s.docker)
 	mux.HandleFunc("GET /shares", s.shares)
 	mux.HandleFunc("POST /shares", s.shares)
-	mux.HandleFunc("GET /storage/tools", func(w http.ResponseWriter, r *http.Request) { send(w, 200, native.MissingTools()) })
-	mux.HandleFunc("POST /storage/tools", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /preview/{module}", func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("module")
+		req := map[string]any{"docker": &docker.Request{}, "samba": &samba.Request{}, "power": &power.Request{}, "ups": &ups.Request{}}[name]
+		if req == nil || config.Decode(http.MaxBytesReader(w, r.Body, 131072), req) != nil {
+			fail(w, 400, "请求格式错误")
+			return
+		}
+		var changes native.Changes
+		if !helper(w, r, map[string]any{"Preview": true, name: req}, &changes, 30*time.Second) {
+			return
+		}
+		if changes.Error != "" {
+			fail(w, 409, changes.Error)
+			return
+		}
+		send(w, 200, changes)
+	})
+	mux.HandleFunc("GET /components", func(w http.ResponseWriter, r *http.Request) {
+		status, err := native.Components(r.Context())
+		if err != nil {
+			fail(w, 503, err.Error())
+			return
+		}
+		send(w, 200, status)
+	})
+	mux.HandleFunc("POST /components", func(w http.ResponseWriter, r *http.Request) {
 		var result storage.Result
-		s.manage(w, r, "tools", &native.ToolRequest{}, &result, &result.Error)
+		s.manage(w, r, "components", &native.Selection{}, &result, &result.Error)
 	})
 	mux.HandleFunc("POST /storage/preview", s.volume)
 	mux.HandleFunc("POST /storage/apply", s.volume)

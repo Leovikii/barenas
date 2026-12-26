@@ -28,6 +28,7 @@ async function main() {
     const rows = async () =>
       await (await page.request.get(url + "/api/v1/storage")).json();
     const dialog = page.getByRole("dialog");
+    const editor = page.locator(".inline-editor");
     async function submit(name) {
       const response = page.waitForResponse(
         (r) =>
@@ -35,17 +36,30 @@ async function main() {
           r.request().method() === "POST",
         { timeout: 235000 },
       );
+      console.log("Submit", name);
       await click(name);
       const r = await response;
       if (!r.ok()) throw Error(await r.text());
     }
-    const missing = async () =>
-      (await page.request.get(url + "/api/v1/storage/tools")).json();
+    const missing = async () => {
+      const s = await (
+        await page.request.get(url + "/api/v1/components")
+      ).json();
+      return Object.fromEntries(
+        Object.entries(s.Features).map(([k, v]) => [
+          k,
+          v.filter((p) => !s.Installed[p]),
+        ]),
+      );
+    };
     const before = await missing();
     assert(before.xfs.includes("xfsprogs") && before.pool.includes("mergerfs"));
     assert.equal(
       (
-        await post("tools", { feature: "xfs", packages: ["docker-ce"] })
+        await page.request.post(url + "/api/v1/components", {
+          headers: { Origin: url },
+          data: { Features: ["xfs"], Packages: ["docker-ce"] },
+        })
       ).status(),
       409,
     );
@@ -53,7 +67,16 @@ async function main() {
     async function install(feature) {
       const packages = (await missing())[feature];
       if (!packages.length) return;
-      await submit("安装 " + packages.join("、"));
+      await click(feature === "health" ? "读取健康信息" : "应用");
+      const r = page.waitForResponse(
+        (r) =>
+          r.url().endsWith("/components") && r.request().method() === "POST",
+        { timeout: 235000 },
+      );
+      await click("确认安装");
+      const result = await r;
+      assert(result.ok(), await result.text());
+      await dialog.waitFor({ state: "hidden" });
       assert.deepEqual((await missing())[feature], []);
       console.log("PASS: installed", feature, packages);
     }
@@ -105,28 +128,30 @@ async function main() {
       const target = "/srv/data" + i;
       await page
         .locator('[data-device="' + disk.name + '"]')
-        .getByText("初始化并挂载")
+        .getByText("格式化")
         .click();
-      if (i === 2) {
-        await dialog.locator("input").first().click();
-        await page.getByRole("option", { name: "ext4" }).click();
-      }
+      assert.equal(await page.getByLabel("挂载目录").count(), 0);
+      await editor.getByRole("combobox").click();
+      await page
+        .getByRole("option", { name: i === 1 ? "xfs" : "ext4" })
+        .click();
       await install(i === 1 ? "xfs" : "ext4");
-      await page.getByLabel("挂载目录").fill(target);
-      await submit("预览");
+      await submit("应用");
+      assert.equal(await dialog.getByText(/fstab/).count(), 0);
       await page.getByLabel("输入完整 WWN 确认").fill("wrong");
       assert(
-        await dialog
-          .getByRole("button", { name: "确认初始化并挂载" })
-          .isDisabled(),
+        await dialog.getByRole("button", { name: "确认格式化" }).isDisabled(),
       );
       await page.getByLabel("输入完整 WWN 确认").fill(disk.wwn);
       await require("./draft.cjs")(page, page.getByLabel("输入完整 WWN 确认"));
-      await submit("确认初始化并挂载");
+      await submit("确认格式化");
       await dialog.waitFor({ state: "hidden" });
       const after = await rows();
       assert.equal(after.find((d) => d.name === disk.name).canFormat, false);
-      const part = after.find((d) => d.mountpoints.includes(target));
+      const part = after.find((d) => d.pkname === disk.name);
+      assert.deepEqual(part.mountpoints, []);
+      await click("存储空间");
+      await mount(part, target);
       assert.equal(part?.fstype, i === 1 ? "xfs" : "ext4");
       assert.equal(part.pkname, disk.name);
       await observer
@@ -134,7 +159,6 @@ async function main() {
         .getByText(new RegExp(target))
         .waitFor({ timeout: 15000 });
       console.log("PASS: format", part.fstype);
-      await click("存储空间");
       const panel = page.locator('[data-device="' + part.name + '"]');
       await panel.getByText("卸载", { exact: true }).click();
       await submit("预览");
@@ -162,8 +186,13 @@ async function main() {
         second = part;
         break;
       }
-      await click("新建存储空间");
-      await dialog
+      await mount(part, target);
+      console.log("PASS: remount", part.fstype);
+      await click("磁盘管理");
+    }
+    async function mount(part, target) {
+      await click("＋ 新建存储空间");
+      await editor
         .getByLabel("磁盘", { exact: true })
         .filter({ visible: true })
         .first()
@@ -172,24 +201,23 @@ async function main() {
         .getByRole("option", { name: new RegExp("/dev/" + part.name) })
         .click();
       await page.getByLabel("挂载目录").fill(target);
-      await submit("预览");
+      await submit("应用");
       await submit("确认新建存储空间");
       await dialog.waitFor({ state: "hidden" });
       assert.equal(
         (await rows()).find((d) => d.mountpoints.includes(target)).uuid,
         part.uuid,
       );
-      console.log("PASS: remount", part.fstype);
-      await click("磁盘管理");
     }
     async function createPool(mixed = false) {
-      await click("新建存储空间");
-      await dialog.getByText("合并", { exact: true }).click();
-      await install("pool");
-      await dialog.getByText("/srv/data1", { exact: true }).click();
+      await click("＋ 新建存储空间");
+      await editor.getByText("合并", { exact: true }).click();
+
+      await editor.getByText("/srv/data1", { exact: true }).click();
       if (mixed) {
-        await dialog.getByText(new RegExp("/dev/" + second.name)).click();
-        await dialog.getByLabel(/成员挂载点/).fill("/srv/data2");
+        await editor.getByText(new RegExp("/dev/" + second.name)).click();
+        await editor.getByLabel(/成员挂载点/).fill("/srv/data2");
+        await install("pool");
         const target = "/srv/failure";
         const preview = await post("preview", {
           action: "create",
@@ -224,9 +252,10 @@ async function main() {
         assert(diskRows.some((d) => d.mountpoints.includes("/srv/data1")));
         assert(!diskRows.some((d) => d.mountpoints.includes("/srv/data2")));
         console.log("PASS: mixed merge rollback preserved existing mount");
-      } else await dialog.getByText("/srv/data2", { exact: true }).click();
-      await dialog.getByLabel("最小剩余空间").fill("0");
-      await submit("预览");
+      } else await editor.getByText("/srv/data2", { exact: true }).click();
+      await editor.getByLabel("最小剩余空间").fill("0");
+      await install("pool");
+      await submit("应用");
       await submit("确认新建存储空间");
       await dialog.waitFor({ state: "hidden" });
     }
@@ -257,8 +286,8 @@ async function main() {
     console.log("PASS: member protected");
     console.log("PASS: pool created");
     await click("编辑");
-    await dialog.getByText("/srv/data2", { exact: true }).click();
-    await submit("预览");
+    await editor.getByText("/srv/data2", { exact: true }).click();
+    await submit("应用");
     await submit("确认编辑合并空间");
     await dialog.waitFor({ state: "hidden" });
     await page.getByText("/srv/data2", { exact: true }).waitFor();

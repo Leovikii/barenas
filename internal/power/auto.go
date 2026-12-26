@@ -22,21 +22,6 @@ var policy string
 
 var script = []byte(wake + "\n" + policy)
 
-func knownScript(data []byte) bool {
-	if string(data) == string(script) {
-		return true
-	}
-	switch fmt.Sprintf("%x", sha256.Sum256(data)) {
-	case "74ab54fe5a49de2447d652ba92b2ae26be209adf719a95d8cd3efb136ad0b10e", // dev.5
-		"7b20a6cdbe0d73f2ea2b572f985e558c2232aeef8405391b475ff5503ff85d04", // dev.6
-		"f16d69c1677f717b71d27d1df104529432fe9793d63f74e2e1d83d3f309cde59", // dev.7–8
-		"5595b2537dfd3174edecf1f9d868f65894d673b83cc022d4f9c9f96ce096a04e", // dev.9–10
-		"5a3d844741ab9f54f93c1324a5470f374bc0e3879931d42a852e0ccd89328c35": // dev.11–15
-		return true
-	}
-	return false
-}
-
 const serviceFile = "/etc/systemd/system/barenas-auto.service"
 const timerFile = "/etc/systemd/system/barenas-auto.timer"
 const program = "/etc/barenas-auto.sh"
@@ -142,7 +127,7 @@ func (s *State) automatic(ctx context.Context, r Request) error {
 	}
 	if old[serviceFile] != nil {
 		s.Schedule, err = parseSchedule(string(old[serviceFile]))
-		if err != nil || s.Schedule.timer() != string(old[timerFile]) || !knownScript(old[program]) {
+		if err != nil || s.Schedule.timer() != string(old[timerFile]) || string(old[program]) != string(script) {
 			return errors.New("请核对本机自动关机文件")
 		}
 	} else if old[timerFile] != nil || old[program] != nil {
@@ -151,7 +136,6 @@ func (s *State) automatic(ctx context.Context, r Request) error {
 	s.AutoRevision = fmt.Sprintf("%x-%t-%t", sha256.Sum256(old[serviceFile]), s.Auto, s.Hold)
 	if r.Action == "list" {
 		if s.Auto && old[serviceFile] != nil {
-			s.UpdatePolicy = string(old[program]) != string(script)
 			cmd := exec.CommandContext(ctx, "/bin/sh", "-c", wake+"\nalarm=$(next_wake) && date -d \"@$alarm\" '+%F %R %Z'")
 			cmd.Env = []string{"PATH=/usr/bin:/bin", "DAYS=" + s.Schedule.Days, "WAKE=" + s.Schedule.WakeTime}
 			if out, err := cmd.Output(); err == nil {
@@ -194,6 +178,13 @@ func (s *State) automatic(ctx context.Context, r Request) error {
 		}
 	}
 	next := map[string][]byte{program: script, serviceFile: []byte(r.Schedule.unit()), timerFile: []byte(r.Schedule.timer())}
+	if c := r.Preview; c != nil {
+		for _, file := range []string{serviceFile, timerFile, program} {
+			c.Diff(file, string(old[file]), string(next[file]))
+		}
+		c.Actions = []string{"systemctl enable --now barenas-auto.timer"}
+		return nil
+	}
 	for file, b := range next {
 		if write(file, b) != nil {
 			err = changed

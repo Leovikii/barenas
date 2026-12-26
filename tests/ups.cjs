@@ -12,10 +12,11 @@ async function main() {
     async function apply(label = "确认") {
       const res = page.waitForResponse(
         (r) =>
-          /\/(ups|power)$/.test(r.url()) && r.request().method() === "POST",
+          /\/v1\/(ups|power)$/.test(r.url()) && r.request().method() === "POST",
         { timeout: 235000 },
       );
-      await click(label);
+      await click("应用");
+      await click("确认应用");
       const r = await res;
       if (!r.ok()) throw Error(await r.text());
       await page.getByRole("dialog").waitFor({ state: "hidden" });
@@ -61,12 +62,8 @@ async function main() {
             window.frameGaps = gaps;
             window.sampleFrame(performance.now());
           });
-          await page.locator(".user").click();
-          await page.getByText("修改密码", { exact: true }).click();
-          const dialog = page.getByRole("dialog");
-          await dialog.waitFor();
-          await page.keyboard.press("Escape");
-          await dialog.waitFor({ state: "hidden" });
+          await page.getByRole("button", { name: "刷新" }).click();
+          await page.getByLabel("日志记录").waitFor();
           await follow.click();
           const log = page.getByLabel("日志记录");
           await log.waitFor();
@@ -125,17 +122,21 @@ async function main() {
     }
     await click("UPS");
     if (create) {
-      await click("安装 NUT");
-      await apply();
+      await click("连接 USB UPS");
+      await click("确认安装");
+      await page
+        .getByRole("dialog")
+        .waitFor({ state: "hidden", timeout: 235000 });
     } else {
       await page.getByText("市电供电").waitFor();
       await page.getByText("98%").waitFor();
-      await click("设置断电保护");
+      const protection = page.getByRole("switch", { name: "附加保护" });
+      if (!(await protection.isChecked())) await protection.click();
       await page.getByLabel("断电延时（秒）").fill("900");
       await require("./draft.cjs")(page, page.getByLabel("断电延时（秒）"));
       await page.getByLabel("剩余电量（%）").fill("10");
       await apply();
-      await page.getByText("停用附加保护").waitFor();
+      if (!(await protection.isChecked())) throw Error("protection disabled");
       await click("系统设置");
       await page.getByRole("tab", { name: "系统维护" }).click();
       await page.getByText("SSD TRIM", { exact: true }).waitFor();
@@ -147,13 +148,26 @@ async function main() {
       await page.getByRole("switch", { name: "实时跟随" }).click();
       console.log("PASS timers and journal");
       await click("电源策略");
-      await click("安装 hd-idle");
+
+      const switches = page.getByRole("switch", { name: /自动休眠/ });
+      await switches.first().waitFor();
+      const count = await switches.count();
+      if (count < 2) throw Error("expected two test disks");
+      for (let i = 0; i < count; i++) await switches.nth(i).press("Space");
+      const fields = page.getByLabel(/空闲时间（分钟）/);
+      await fields.first().fill("30");
+      await require("./draft.cjs")(page, fields.first());
+      await click("应用");
+      await click("确认安装");
+      await page
+        .getByRole("dialog")
+        .waitFor({ state: "hidden", timeout: 235000 });
       await apply();
-      await page.getByRole("button", { name: "不休眠" }).first().click();
-      await page.getByLabel("空闲时间（分钟）").fill("30");
-      await require("./draft.cjs")(page, page.getByLabel("空闲时间（分钟）"));
-      await apply();
-      await page.getByText("30 分钟", { exact: true }).waitFor();
+      const powerData = await (
+        await page.request.get("http://127.0.0.1/api/v1/power")
+      ).json();
+      if (!powerData.Disks.every((d) => d.Minutes === 30))
+        throw Error("multi-disk standby not saved");
       const idleLog = page.waitForResponse(
         (r) => r.url().endsWith("logs?source=idle") && r.ok(),
       );
@@ -173,20 +187,22 @@ async function main() {
       await click("电源策略");
       await page.getByRole("tab", { name: "定时唤醒" }).click();
       if (
-        await page.getByRole("button", { name: "安装 ethtool" }).isVisible()
+        await page.getByRole("button", { name: "检测网络唤醒" }).isVisible()
       ) {
-        await click("安装 ethtool");
-        await apply();
+        await click("检测网络唤醒");
+        await click("确认安装");
+        await page
+          .getByRole("dialog")
+          .waitFor({ state: "hidden", timeout: 235000 });
       }
       await page.getByText("不支持或无法读取").first().waitFor();
       console.log("PASS unsupported WOL");
       await page.getByRole("tab", { name: "自动关机" }).click();
-      const auto = page.getByRole("button", { name: "设置自动关机" });
+      const auto = page.getByRole("switch", { name: "自动关机", exact: true });
       if (await auto.isEnabled()) {
         await auto.click();
         await page.getByRole("switch", { name: "做种时保持开机" }).click();
         await apply();
-        await auto.click();
         if (
           !(await page
             .getByRole("switch", { name: "做种时保持开机" })
@@ -212,16 +228,15 @@ async function main() {
           (await second.request.get(api + "power")).json();
         const before = await power();
         if (!before.Auto || before.Hold) throw Error("unexpected timer state");
-        if (
-          before.UpdatePolicy ||
-          !/^\d{4}-\d{2}-\d{2} 08:00 \S+$/.test(before.NextWake)
-        )
+        if (!/^\d{4}-\d{2}-\d{2} 08:00 \S+$/.test(before.NextWake))
           throw Error("invalid wake preview " + before.NextWake);
         await page.getByRole("tab", { name: "定时唤醒" }).click();
         await page.getByText(before.NextWake, { exact: false }).waitFor();
         await page.getByRole("tab", { name: "自动关机" }).click();
         console.log("PASS planned wake", before.NextWake);
-        await page.getByRole("switch", { name: "保持开机至重启" }).click();
+        await page
+          .getByRole("switch", { name: "保持开机至重启" })
+          .press("Space");
         await apply();
         const stale = async (Action, Revision) => {
           const response = await second.request.post(api + "power", {
@@ -236,7 +251,7 @@ async function main() {
         await stale("disable-auto", before.AutoRevision);
         const held = await power();
         if (!held.Auto || !held.Hold) throw Error("stale disable removed hold");
-        await click("停用自动关机");
+        await auto.click();
         await apply();
         await stale("auto", held.AutoRevision);
         const disabled = await power();

@@ -18,12 +18,13 @@ import (
 const config = "/etc/samba/smb.conf"
 
 type Request struct {
-	Action   string `json:"action"`
-	Revision string `json:"revision"`
-	Share    Share  `json:"share"`
-	User     string `json:"user"`
-	Password string `json:"password"`
-	Enabled  bool   `json:"enabled"`
+	Preview  *native.Changes `json:"-"`
+	Action   string          `json:"action"`
+	Revision string          `json:"revision"`
+	Share    Share           `json:"share"`
+	User     string          `json:"user"`
+	Password string          `json:"password"`
+	Enabled  bool            `json:"enabled"`
 }
 type State struct {
 	Installed          bool             `json:"installed"`
@@ -47,7 +48,9 @@ func installed(path string) bool { _, err := os.Stat(path); return err == nil }
 func status(ctx context.Context) (State, string, string, error) {
 	s := State{Installed: installed("/usr/sbin/smbd"), DiscoveryInstalled: installed("/usr/sbin/wsdd2"), Users: []string{}, Shares: []Share{}, Targets: []storage.Target{}}
 	if !s.Installed {
-		return s, "", "", nil
+		var err error
+		s.Targets, err = storage.Targets(ctx)
+		return s, "", "", err
 	}
 	s.Running = active(ctx, "smbd.service")
 	s.Discovery = s.DiscoveryInstalled && active(ctx, "wsdd2.service")
@@ -115,16 +118,13 @@ func toggle(ctx context.Context, unit string, on bool) error {
 }
 func apply(ctx context.Context, s State, r Request, before, base string) error {
 	if !s.Installed {
-		if r.Action != "install" || !native.Install(ctx, "samba") || !installed("/usr/sbin/smbd") {
-			return errors.New("未能安装 Samba，请检查 APT")
-		}
-		return toggle(ctx, "smbd.service", true)
+		return errors.New("未能安装 Samba，请检查 APT")
 	}
 	switch r.Action {
 	case "service":
 		return toggle(ctx, "smbd.service", r.Enabled)
 	case "discovery":
-		if !s.DiscoveryInstalled && (!r.Enabled || !native.Install(ctx, "wsdd2")) {
+		if !s.DiscoveryInstalled {
 			return errors.New("未安装 wsdd2")
 		}
 		return toggle(ctx, "wsdd2.service", r.Enabled)
@@ -160,6 +160,16 @@ func apply(ctx context.Context, s State, r Request, before, base string) error {
 		}
 	}
 	next := compose(base, s.Shares)
+	if c := r.Preview; c != nil {
+		c.Diff(config, before, next)
+		if r.Action != "delete" {
+			c.Actions = append(c.Actions, sh.Path+"/"+sh.Name)
+		}
+		if s.Running {
+			c.Actions = append(c.Actions, "systemctl reload smbd")
+		}
+		return nil
+	}
 	return writeConfig(ctx, before, next, sh, r.Action, s.Running)
 }
 
