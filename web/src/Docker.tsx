@@ -1,8 +1,10 @@
+import { LoadingState, EmptyState } from "./feedback";
 import {
   Alert,
   Button,
   Group,
   Loader,
+  Badge,
   Paper,
   Select,
   Stack,
@@ -14,7 +16,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { call } from "./api";
 import { useReview } from "./Components";
-import { ServiceHeader } from "./draft";
+import { ServiceHeader, useUnloadWarning } from "./draft";
 import { useLocale } from "./locale";
 import { useLocations, type Target } from "./spaces";
 
@@ -23,6 +25,12 @@ const apps = {
   qbittorrent: "qBittorrent",
   peerbanhelper: "PeerBanHelper",
   openlist: "OpenList",
+};
+const info: Record<string, [string, string]> = {
+  dockge: ["管理 Compose 项目", "5001"],
+  qbittorrent: ["BT 下载", "8080, 6881 TCP/UDP"],
+  peerbanhelper: ["过滤异常节点", "9898"],
+  openlist: ["聚合文件存储", "5244"],
 };
 const states: Record<string, string> = {
   running: "运行中",
@@ -90,9 +98,20 @@ export default function Docker({
     staleTime: 0,
   });
   const review = useReview(online);
+  const [template, choose] = useState<keyof typeof apps>();
+  const progress = stage && online && (
+    <Group role="status">
+      <Loader size="xs" />
+      {msg(stage)}
+    </Group>
+  );
   const [message, report] = useState("");
   if (!s)
-    return error ? <Alert color="red">{msg(error.message)}</Alert> : <Loader />;
+    return error ? (
+      <Alert color="red">{msg(error.message)}</Alert>
+    ) : (
+      <LoadingState />
+    );
   const disabled = !online || review.busy || !!stage || !!error;
   async function submit(Template?: string, Disk = "", Cache = "") {
     if (!s) return;
@@ -108,6 +127,7 @@ export default function Docker({
         async () => {
           try {
             await call("docker", "POST", body, true);
+            choose(undefined);
           } finally {
             await refetch({ cancelRefetch: false });
           }
@@ -141,18 +161,15 @@ export default function Docker({
         disabled={disabled}
         toggle={() => submit()}
       />
-      {(error || message) && (
+      {(error || (!template && message)) && (
         <Alert color="red">{msg(error?.message || message)}</Alert>
-      )}
-      {stage && online && (
-        <Text role="status" c="pink">
-          {msg(stage)}
-        </Text>
       )}
       {s.ListError && <Alert color="red">{t("无法读取容器列表")}</Alert>}
       <Tabs.Panel value="apps">
-        {!s.Running || s.ListError ? null : !s.Containers.length ? (
-          <Text c="dimmed">{t("暂无容器")}</Text>
+        {s.ListError ? null : !s.Running ? (
+          <EmptyState>{t("请在页顶开启 Docker")}</EmptyState>
+        ) : !s.Containers.length ? (
+          <EmptyState>{t("暂无容器")}</EmptyState>
         ) : (
           <Paper>
             <Table style={{ tableLayout: "fixed", overflowWrap: "anywhere" }}>
@@ -168,9 +185,19 @@ export default function Docker({
                   <Table.Tr key={c.Name}>
                     <Table.Td>{c.Name}</Table.Td>
                     <Table.Td>
-                      {Object.hasOwn(states, c.State)
-                        ? msg(states[c.State])
-                        : c.State}
+                      <Badge
+                        color={
+                          c.State === "running"
+                            ? "green"
+                            : c.State === "dead"
+                              ? "red"
+                              : "gray"
+                        }
+                      >
+                        {Object.hasOwn(states, c.State)
+                          ? msg(states[c.State])
+                          : c.State}
+                      </Badge>
                     </Table.Td>
                     <Table.Td>{c.Ports || "—"}</Table.Td>
                   </Table.Tr>
@@ -182,30 +209,98 @@ export default function Docker({
       </Tabs.Panel>
       <Tabs.Panel value="presets">
         {presets && (
-          <Presets
-            s={s}
-            disabled={disabled || s.ListError || (s.Installed && !s.Running)}
-            submit={submit}
-          />
+          <Paper>
+            {Object.entries(apps).map(([key, name]) => {
+              const state = s.Presets[key];
+              return (
+                <div className="setting-line preset" key={key}>
+                  <b>{name}</b>
+                  <div>
+                    {msg(info[key][0])}
+                    <Text size="xs" c="dimmed">
+                      {t("默认端口")} {info[key][1]}
+                    </Text>
+                  </div>
+                  {state ? (
+                    <Badge color={state === "deployed" ? "green" : "red"}>
+                      {state === "deployed" ? t("已部署") : t("名称冲突")}
+                    </Badge>
+                  ) : (
+                    <Button
+                      variant="light"
+                      disabled={
+                        disabled || s.ListError || (s.Installed && !s.Running)
+                      }
+                      onClick={() => {
+                        report("");
+                        if (key === "qbittorrent" || key === "openlist")
+                          choose(key);
+                        else void submit(key);
+                      }}
+                    >
+                      {t("部署")}
+                    </Button>
+                  )}
+                </div>
+              );
+            })}
+          </Paper>
         )}
       </Tabs.Panel>
-      {review.modal}
+      {!review.panel && progress}
+      {review.modal(
+        template
+          ? {
+              title: apps[template],
+              close: () => {
+                choose(undefined);
+                report("");
+              },
+              form: (
+                <Paths
+                  s={s}
+                  template={template}
+                  disabled={
+                    disabled ||
+                    s.ListError ||
+                    (s.Installed && !s.Running) ||
+                    !!s.Presets[template]
+                  }
+                  message={message}
+                  cancel={() => {
+                    choose(undefined);
+                    report("");
+                  }}
+                  submit={submit}
+                />
+              ),
+            }
+          : undefined,
+        progress,
+      )}
     </Stack>
   );
 }
-function Presets({
+function Paths({
   s,
+  template,
   disabled,
+  message,
+  cancel,
   submit,
 }: {
   s: State;
+  template: string;
   disabled: boolean;
-  submit: (name: string, disk: string, cache: string) => void;
+  message: string;
+  cancel: () => void;
+  submit: (key: string, disk: string, cache: string) => void;
 }) {
   const [download, setDownload] = useState<string>();
   const [cache, setCache] = useState("");
   const [local, setLocal] = useState("");
-  const { t } = useLocale();
+  const { t, msg } = useLocale();
+  useUnloadWarning(!!download || !!cache || !!local);
   const { paths, only, available } = useLocations(s.Targets, s.Space);
   const disk = download ?? only?.path ?? "";
   const valid = (path: string) => s.Targets.some((t) => t.path === path);
@@ -233,62 +328,38 @@ function Presets({
       />
     );
   }
+  const q = template === "qbittorrent",
+    o = !q;
   return (
-    <Paper>
-      <Stack>
-        {Object.entries(apps).map(([key, name]) => {
-          const q = key === "qbittorrent",
-            o = key === "openlist",
-            status = s.Presets[key];
-          return (
-            <div key={key} className="setting-line preset">
-              <b>{name}</b>
-              {status ? (
-                <Text style={{ gridColumn: "-2" }} size="sm" c="dimmed">
-                  {status === "deployed" ? t("已部署") : t("名称冲突")}
-                </Text>
-              ) : (
-                <>
-                  <div className="settings-grid">
-                    {q && mount(t("下载目录"), disk, setDownload, "/Downloads")}
-                    {q &&
-                      mount(
-                        t("下载缓存"),
-                        cache,
-                        setCache,
-                        "/qbittorrent/incomplete",
-                        t("系统盘") + available("/opt/docker/"),
-                        "/opt/docker/qbittorrent/incomplete",
-                      )}
-                    {o &&
-                      mount(
-                        t("本地存储"),
-                        local,
-                        setLocal,
-                        "/openlist/storage",
-                        t("不挂载"),
-                      )}
-                  </div>
-                  <Button
-                    size="xs"
-                    variant="light"
-                    disabled={
-                      disabled ||
-                      (q && (!valid(disk) || (!!cache && !valid(cache)))) ||
-                      (o && !!local && !valid(local))
-                    }
-                    onClick={() =>
-                      submit(key, q ? disk : o ? local : "", q ? cache : "")
-                    }
-                  >
-                    {t("部署")}
-                  </Button>
-                </>
-              )}
-            </div>
-          );
-        })}
-      </Stack>
-    </Paper>
+    <Stack>
+      {q && mount(t("下载目录"), disk, setDownload, "/Downloads")}
+      {q &&
+        mount(
+          t("下载缓存"),
+          cache,
+          setCache,
+          "/qbittorrent/incomplete",
+          t("系统盘") + available("/opt/docker/"),
+          "/opt/docker/qbittorrent/incomplete",
+        )}
+      {o &&
+        mount(t("本地存储"), local, setLocal, "/openlist/storage", t("不挂载"))}
+      {message && <Alert color="red">{msg(message)}</Alert>}
+      <Group justify="end">
+        <Button variant="default" onClick={cancel}>
+          {t("取消")}
+        </Button>
+        <Button
+          disabled={
+            disabled ||
+            (q && (!valid(disk) || (!!cache && !valid(cache)))) ||
+            (o && !!local && !valid(local))
+          }
+          onClick={() => submit(template, q ? disk : local, q ? cache : "")}
+        >
+          {t("预览")}
+        </Button>
+      </Group>
+    </Stack>
   );
 }

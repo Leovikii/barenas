@@ -1,3 +1,4 @@
+import { LoadingState, EmptyState, notify } from "./feedback";
 import { useLocale } from "./locale";
 import {
   Alert,
@@ -6,9 +7,10 @@ import {
   Select,
   Stack,
   Switch,
-  Text,
+  TextInput,
+  Button,
 } from "@mantine/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { call } from "./api";
 const sources = {
   system: "系统",
@@ -20,9 +22,11 @@ const sources = {
   maintenance: "磁盘维护",
 };
 export default function Logs({
+  loading,
   revision,
   initialSource = "barenas",
 }: {
+  loading: (busy: boolean) => void;
   revision: number;
   initialSource?: keyof typeof sources;
 }) {
@@ -31,14 +35,26 @@ export default function Logs({
     [follow, toggle] = useState(false),
     [lines, set] = useState<string[]>([]),
     [error, report] = useState("");
+  const [pending, wait] = useState(true),
+    [keyword, filter] = useState("");
+  const visible = keyword
+    ? lines.filter((l) => l.toLowerCase().includes(keyword.toLowerCase()))
+    : lines;
   const view = useRef<HTMLPreElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     let valid = true;
+    wait(true);
+    loading(true);
+    function done() {
+      wait(false);
+      loading(false);
+    }
     set([]);
     report("");
     const path = "logs?source=" + encodeURIComponent(source);
     function update(v: { Error: string; Lines: string[] }) {
       if (!valid) return;
+      done();
       if (
         v?.Error ||
         !Array.isArray(v?.Lines) ||
@@ -54,7 +70,10 @@ export default function Logs({
       call(path)
         .then(update)
         .catch((e) => {
-          if (valid) report(e.message);
+          if (valid) {
+            done();
+            report(e.message);
+          }
         });
       return () => {
         valid = false;
@@ -62,20 +81,30 @@ export default function Logs({
     }
     const stream = new EventSource("/api/v1/" + path + "&follow=1");
     stream.onopen = () => {
+      done();
       set([]);
       report("");
     };
-    stream.onmessage = (e) => update(JSON.parse(e.data));
-    stream.onerror = () => report("日志连接中断");
+    stream.onmessage = (e) => {
+      try {
+        update(JSON.parse(e.data));
+      } catch {
+        report("日志格式错误");
+      }
+    };
+    stream.onerror = () => {
+      done();
+      report("日志连接中断");
+    };
     return () => {
       valid = false;
       stream.close();
     };
-  }, [source, follow, revision]);
+  }, [source, follow, revision, loading]);
   useEffect(() => {
     if (follow && view.current)
       view.current.scrollTop = view.current.scrollHeight;
-  }, [lines, follow]);
+  }, [lines, follow, keyword]);
   return (
     <Stack>
       <Group justify="space-between">
@@ -97,9 +126,49 @@ export default function Logs({
           onChange={() => toggle(!follow)}
         />
       </Group>
+      <Group gap="xs">
+        <TextInput
+          flex={1}
+          miw={120}
+          aria-label={t("筛选日志")}
+          placeholder={t("筛选日志")}
+          value={keyword}
+          onChange={(e) => filter(e.currentTarget.value)}
+        />
+        <Button
+          variant="default"
+          disabled={!visible.length}
+          onClick={async () => {
+            try {
+              if (navigator.clipboard)
+                await navigator.clipboard.writeText(visible.join("\n"));
+              else {
+                const selection = window.getSelection()!;
+                selection.selectAllChildren(view.current!);
+                if (!document.execCommand("copy")) throw Error();
+                selection.removeAllRanges();
+              }
+              notify("已复制");
+            } catch {
+              report("请手动复制");
+            }
+          }}
+        >
+          {t("复制")}
+        </Button>
+        <Button
+          variant="default"
+          disabled={!lines.length}
+          onClick={() => set([])}
+        >
+          {t("清空视图")}
+        </Button>
+      </Group>
       {error && <Alert color="red">{msg(error)}</Alert>}
       <Paper>
-        {lines.length ? (
+        {pending ? (
+          <LoadingState />
+        ) : visible.length ? (
           <pre
             ref={view}
             aria-label={t("日志记录")}
@@ -109,15 +178,15 @@ export default function Logs({
               overflowWrap: "anywhere",
               fontSize: 13,
               lineHeight: 1.7,
-              maxHeight: "60vh",
+              height: "max(220px,calc(100dvh - 330px))",
               overflowY: "auto",
               margin: 0,
             }}
           >
-            {lines.join("\n")}
+            {visible.join("\n")}
           </pre>
         ) : (
-          <Text c="dimmed">{t("暂无记录")}</Text>
+          !error && <EmptyState>{t("暂无记录")}</EmptyState>
         )}
       </Paper>
     </Stack>

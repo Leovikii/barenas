@@ -1,5 +1,6 @@
+import { LoadingState, EmptyState } from "./feedback";
 import { useLocale } from "./locale";
-import { Alert, Loader, Paper, Stack, Text } from "@mantine/core";
+import { Alert, Badge, Paper, Table } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { call } from "./api";
 type Timer = {
@@ -32,51 +33,60 @@ export default function Maintenance() {
     staleTime: 0,
   });
   if (!data)
-    return error ? <Alert color="red">{msg(error.message)}</Alert> : <Loader />;
+    return error ? (
+      <Alert color="red">{msg(error.message)}</Alert>
+    ) : (
+      <LoadingState />
+    );
+  if (!data.length) return <EmptyState />;
   return (
-    <Stack>
-      {data.map((timer) => (
-        <Paper key={timer.Name}>
-          <div className="speed">
-            <b>{timer.Name === "fstrim" ? "SSD TRIM" : t("XFS 检查")}</b>
-            <Text>
-              {timer.Enabled === "missing"
-                ? t("未安装")
-                : timer.Enabled === "enabled"
-                  ? t("已启用")
-                  : timer.Enabled === "disabled"
-                    ? t("已禁用")
-                    : timer.Enabled || t("未知")}
-            </Text>
-          </div>
-          {timer.Enabled !== "missing" && (
-            <>
-              <div className="speed">
-                <span>{t("上次触发")}</span>
-                {timer.Last || t("无记录")}
-              </div>
-              <div className="speed">
-                <span>{t("下次计划")}</span>
-                {timer.Next || "—"}
-              </div>
-              <div className="speed">
-                <span>{t("执行结果")}</span>
-                {["active", "activating"].includes(timer.State)
-                  ? t("运行中")
-                  : timer.Result === "success"
-                    ? t("成功")
-                    : timer.Result || t("无记录")}
-              </div>
-              {timer.Finished && (
-                <div className="speed">
-                  <span>{t("完成时间")}</span>
-                  {timer.Finished}
-                </div>
-              )}
-            </>
-          )}
-        </Paper>
-      ))}
-    </Stack>
+    <Paper>
+      <Table.ScrollContainer minWidth={640}>
+        <Table>
+          <Table.Thead>
+            <Table.Tr>
+              {[
+                t("任务"),
+                t("状态"),
+                t("上次触发"),
+                t("下次计划"),
+                t("执行结果"),
+              ].map((k) => (
+                <Table.Th key={k}>{k}</Table.Th>
+              ))}
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {data.map((timer) => (
+              <Table.Tr key={timer.Name}>
+                <Table.Td>
+                  {timer.Name === "fstrim" ? "SSD TRIM" : t("XFS 检查")}
+                </Table.Td>
+                <Table.Td>
+                  <Badge color={timer.Enabled === "enabled" ? "green" : "gray"}>
+                    {timer.Enabled === "missing"
+                      ? t("未安装")
+                      : timer.Enabled === "enabled"
+                        ? t("已启用")
+                        : timer.Enabled === "disabled"
+                          ? t("已禁用")
+                          : timer.Enabled || t("未知")}
+                  </Badge>
+                </Table.Td>
+                <Table.Td>{timer.Last || t("暂无记录")}</Table.Td>
+                <Table.Td>{timer.Next || "—"}</Table.Td>
+                <Table.Td>
+                  {["active", "activating"].includes(timer.State)
+                    ? t("运行中")
+                    : timer.Result === "success"
+                      ? t("成功")
+                      : timer.Result || t("暂无记录")}
+                </Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Table>
+      </Table.ScrollContainer>
+    </Paper>
   );
 }

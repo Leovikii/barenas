@@ -19,7 +19,7 @@ async function main() {
         r.url() === url + "/api/v1/shares" && r.request().method() === "POST",
       { timeout: 235000 },
     );
-    if (label === "应用") await click("应用");
+    if (label === "应用") await click("预览");
     await click("确认应用");
     const r = await response;
     if (!r.ok()) throw Error(await r.text());
@@ -29,8 +29,11 @@ async function main() {
   try {
     await page.goto(url);
     await page.getByLabel("用户名").fill("test");
-    await page.locator("input[type=password]").fill(password);
+    await page.locator("input[type=password]").first().fill(password);
+    if (phase === "create")
+      await page.locator("input[type=password]").last().fill(password);
     await click(phase === "create" ? "创建并登录" : "登录");
+    if (phase === "create") await page.getByLabel("关闭引导").click();
     await click("文件共享");
     if (phase === "create") {
       await page.getByRole("switch", { name: "Samba 服务" }).press("Space");
@@ -85,7 +88,7 @@ async function main() {
       assert.match((await r.json()).error, /共享/);
       await tab("网络发现");
       await page.getByRole("switch", { name: "Windows 网络发现" }).click();
-      await click("应用");
+
       await click("确认安装");
       await dialog.waitFor({ state: "hidden", timeout: 235000 });
       assert(
@@ -108,7 +111,7 @@ async function main() {
       await apply();
       await tab("网络发现");
       await page.getByRole("switch", { name: "Windows 网络发现" }).click();
-      await apply("应用");
+      await apply();
       for (const checked of [true, false]) {
         const service = page.getByRole("switch", { name: "Samba 服务" });
         assert.equal(await service.isChecked(), checked);

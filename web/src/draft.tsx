@@ -1,5 +1,13 @@
 import { useLocale } from "./locale";
-import { Button, Group, Text, Portal, Switch } from "@mantine/core";
+import {
+  Alert,
+  Badge,
+  Button,
+  Group,
+  Text,
+  Portal,
+  Switch,
+} from "@mantine/core";
 import {
   createContext,
   useContext,
@@ -80,10 +88,7 @@ export function ServiceHeader({
         disabled={disabled}
         onChange={toggle}
         label={
-          <Text
-            size="sm"
-            c={failed ? "red" : running ? "var(--green)" : "dimmed"}
-          >
+          <Badge color={failed ? "red" : running ? "green" : "gray"}>
             {!installed
               ? t("未安装")
               : failed
@@ -91,7 +96,7 @@ export function ServiceHeader({
                 : running
                   ? t("运行中")
                   : t("已停止")}
-          </Text>
+          </Badge>
         }
       />
     </Portal>
@@ -102,58 +107,28 @@ export function ActionBar({
   reset,
   apply,
   disabled,
-  busy,
-  children,
 }: {
   reset: () => void;
-  apply?: () => void;
+  apply: () => void;
   disabled?: boolean;
-  busy?: boolean;
-  children?: ReactNode;
 }) {
   const { t } = useLocale();
   return (
-    <PageActions>
+    <Portal target="#policy-actions">
       <Group className="action-bar" gap="xs">
         <Text role="status" size="sm" c="dimmed" mr="auto">
           {t("有未应用的修改")}
         </Text>
-        <Button variant="default" disabled={busy} onClick={reset}>
+        <Button variant="default" onClick={reset}>
           {t("复位")}
         </Button>
-        {apply && (
-          <Button disabled={disabled} loading={busy} onClick={apply}>
-            {t("应用")}
-          </Button>
-        )}
-        {children}
-      </Group>
-    </PageActions>
-  );
-}
-export function InlineEditor({
-  title,
-  close,
-  children,
-}: {
-  title: string;
-  close: () => void;
-  children: ReactNode;
-}) {
-  const { t } = useLocale();
-  return (
-    <section className="inline-editor" aria-label={title}>
-      <Group justify="space-between" mb="xs">
-        <b>{title}</b>
-        <Button size="xs" variant="subtle" onClick={close}>
-          {t("收起")}
+        <Button disabled={disabled} onClick={apply}>
+          {t("应用")}
         </Button>
       </Group>
-      {children}
-    </section>
+    </Portal>
   );
 }
-
 export function useDraft<T>(initial: T) {
   const [original, reset] = useState(initial);
   const [draft, edit] = useState(initial);
@@ -166,21 +141,54 @@ export function useDraft<T>(initial: T) {
     begin,
     edit,
     original !== draft && JSON.stringify(original) !== JSON.stringify(draft),
-    original,
   ] as const;
 }
 
-export function useUnloadWarning(dirty: boolean, sensitive = false) {
+export function useUnloadWarning(dirty: boolean) {
   useEffect(() => {
     if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener("beforeunload", warn);
-    if (sensitive) window.addEventListener("barenas:leave", warn);
-    return () => {
-      window.removeEventListener("beforeunload", warn);
-      window.removeEventListener("barenas:leave", warn);
-    };
-  }, [dirty, sensitive]);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+}
+export function useLeavePrompt(dirty: boolean, close: () => void) {
+  const { t } = useLocale();
+  const [leave, set] = useState<() => void>();
+  useUnloadWarning(dirty);
+  useEffect(() => {
+    if (!dirty) {
+      set(undefined);
+      return;
+    }
+    function warn(e: Event) {
+      e.preventDefault();
+      set(() => (e as CustomEvent<() => void>).detail);
+    }
+    window.addEventListener("barenas:leave", warn);
+    return () => window.removeEventListener("barenas:leave", warn);
+  }, [dirty]);
+  return (
+    leave && (
+      <Alert color="yellow">
+        {t("有未应用的修改")}
+        <Group mt="xs">
+          <Button variant="default" onClick={() => set(undefined)}>
+            {t("返回")}
+          </Button>
+          <Button
+            color="red"
+            onClick={() => {
+              close();
+              leave();
+            }}
+          >
+            {t("放弃修改并离开")}
+          </Button>
+        </Group>
+      </Alert>
+    )
+  );
 }
 
 export function useField<T>(id: string, current: T) {

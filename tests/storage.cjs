@@ -13,10 +13,12 @@ async function main() {
     page.on("pageerror", (e) => console.error(e.message));
     await page.getByLabel("用户名").fill("test");
     const password = JSON.parse(readFileSync(0, "utf8"));
-    await page.locator("input[type=password]").fill(password);
+    await page.locator("input[type=password]").first().fill(password);
+    await page.locator("input[type=password]").last().fill(password);
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).click();
     await click("创建并登录");
+    await page.getByLabel("关闭引导").click();
     await click("磁盘管理");
     const observer = await page.context().newPage();
     await observer.goto(url + "#spaces");
@@ -28,7 +30,7 @@ async function main() {
     const rows = async () =>
       await (await page.request.get(url + "/api/v1/storage")).json();
     const dialog = page.getByRole("dialog");
-    const editor = page.locator(".inline-editor");
+    const editor = dialog;
     async function submit(name) {
       const response = page.waitForResponse(
         (r) =>
@@ -67,7 +69,7 @@ async function main() {
     async function install(feature) {
       const packages = (await missing())[feature];
       if (!packages.length) return;
-      await click(feature === "health" ? "读取健康信息" : "应用");
+      await click(feature === "health" ? "读取健康信息" : "预览");
       const r = page.waitForResponse(
         (r) =>
           r.url().endsWith("/components") && r.request().method() === "POST",
@@ -76,7 +78,8 @@ async function main() {
       await click("确认安装");
       const result = await r;
       assert(result.ok(), await result.text());
-      await dialog.waitFor({ state: "hidden" });
+      if (feature === "health") await dialog.waitFor({ state: "hidden" });
+      else await dialog.getByText("预览", { exact: true }).waitFor();
       assert.deepEqual((await missing())[feature], []);
       console.log("PASS: installed", feature, packages);
     }
@@ -111,7 +114,7 @@ async function main() {
         await page
           .locator(".mantine-Paper-root")
           .filter({ hasText: "/dev/" + disk.name })
-          .locator(".speed")
+          .locator(".kv-row")
           .filter({ hasText: expected })
           .waitFor({ timeout: 30000 });
       }
@@ -136,7 +139,7 @@ async function main() {
         .getByRole("option", { name: i === 1 ? "xfs" : "ext4" })
         .click();
       await install(i === 1 ? "xfs" : "ext4");
-      await submit("应用");
+      await submit("预览");
       assert.equal(await dialog.getByText(/fstab/).count(), 0);
       await page.getByLabel("输入完整 WWN 确认").fill("wrong");
       assert(
@@ -161,7 +164,7 @@ async function main() {
       console.log("PASS: format", part.fstype);
       const panel = page.locator('[data-device="' + part.name + '"]');
       await panel.getByText("卸载", { exact: true }).click();
-      await submit("预览");
+
       await submit("确认卸载");
       await dialog.waitFor({ state: "hidden" });
       if (i === 1) {
@@ -201,7 +204,7 @@ async function main() {
         .getByRole("option", { name: new RegExp("/dev/" + part.name) })
         .click();
       await page.getByLabel("挂载目录").fill(target);
-      await submit("应用");
+      await submit("预览");
       await submit("确认新建存储空间");
       await dialog.waitFor({ state: "hidden" });
       assert.equal(
@@ -255,7 +258,7 @@ async function main() {
       } else await editor.getByText("/srv/data2", { exact: true }).click();
       await editor.getByLabel("最小剩余空间").fill("0");
       await install("pool");
-      await submit("应用");
+      await submit("预览");
       await submit("确认新建存储空间");
       await dialog.waitFor({ state: "hidden" });
     }
@@ -287,13 +290,13 @@ async function main() {
     console.log("PASS: pool created");
     await click("编辑");
     await editor.getByText("/srv/data2", { exact: true }).click();
-    await submit("应用");
+    await submit("预览");
     await submit("确认编辑合并空间");
     await dialog.waitFor({ state: "hidden" });
     await page.getByText("/srv/data2", { exact: true }).waitFor();
     console.log("PASS: pool updated");
     await click("删除");
-    await submit("预览");
+
     await submit("确认删除合并空间");
     await dialog.waitFor({ state: "hidden" });
     assert.deepEqual(

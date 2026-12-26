@@ -1,7 +1,8 @@
-import { Components } from "./Components";
+import { Capacity, LoadingState, notify, Notice } from "./feedback";
+import { Components, status } from "./Components";
 import { usePools, useServices, memberPaths } from "./spaces";
 import { useLocale, LanguagePicker, LanguageProvider } from "./locale";
-import { Drafts, useWorkspace, ActionBar, useUnloadWarning } from "./draft";
+import { Drafts, useWorkspace, useLeavePrompt } from "./draft";
 import { Fragment, lazy, Suspense } from "react";
 import { size } from "./size";
 import { useEffect, useState } from "react";
@@ -21,7 +22,9 @@ import {
   Progress,
   Menu,
   ActionIcon,
-  Loader,
+  Badge,
+  Checkbox,
+  CloseButton,
 } from "@mantine/core";
 import { useForm } from "@mantine/form";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
@@ -82,26 +85,30 @@ function Brand() {
 function Login({ setup }: { setup: boolean }) {
   const { t, msg } = useLocale();
   const form = useForm({
-    initialValues: { username: "", password: "" },
+    initialValues: { username: "", password: "", confirm: "" },
   });
   const [err, error] = useState("");
   return (
     <main className="center">
       <Paper className="auth" p="xl">
-        <Brand />
-        <LanguagePicker />
+        <Group justify="space-between" gap={4} wrap="nowrap">
+          <Brand />
+          <LanguagePicker />
+        </Group>
         <h1>{setup ? t("创建管理员") : t("登录")}</h1>
         <form
           onSubmit={form.onSubmit(async (values) => {
+            if (setup && values.confirm !== values.password) return;
             error("");
             try {
-              const user = await call(
-                setup ? "setup" : "session",
-                "POST",
-                values,
-              );
-              if (setup)
-                history.replaceState({ select: true }, "", "#settings/general");
+              const user = await call(setup ? "setup" : "session", "POST", {
+                username: values.username,
+                password: values.password,
+              });
+              if (setup) {
+                saveChecklist({ visible: true, checked: [] });
+                history.replaceState({ index: 0 }, "", "#overview");
+              }
               queries.setQueryData(["session"], user);
             } catch (e) {
               error((e as Error).message);
@@ -122,12 +129,38 @@ function Login({ setup }: { setup: boolean }) {
                 "aria-label": t("显示或隐藏密码"),
               }}
               label={t("密码")}
+              description={setup ? t("至少 8 字节") : undefined}
               autoComplete={setup ? "new-password" : "current-password"}
               required
               {...form.getInputProps("password")}
             />
+            {setup && (
+              <PasswordInput
+                required
+                label={t("确认密码")}
+                autoComplete="new-password"
+                visibilityToggleButtonProps={{
+                  "aria-label": t("显示或隐藏密码"),
+                }}
+                {...form.getInputProps("confirm")}
+                error={
+                  form.values.confirm &&
+                  form.values.confirm !== form.values.password
+                    ? t("两次密码不一致")
+                    : undefined
+                }
+              />
+            )}
             {err && <Alert color="red">{msg(err)}</Alert>}
-            <Button type="submit" loading={form.submitting}>
+            <Button
+              type="submit"
+              disabled={
+                setup &&
+                (new TextEncoder().encode(form.values.password).length < 8 ||
+                  form.values.password !== form.values.confirm)
+              }
+              loading={form.submitting}
+            >
               {setup ? t("创建并登录") : t("登录")}
             </Button>
             {!setup && (
@@ -140,22 +173,124 @@ function Login({ setup }: { setup: boolean }) {
   );
 }
 
-function Overview({
+const checklistKey = "barenas.setupChecklist";
+let checklist: { visible: boolean; checked: string[] } = {
+  visible: false,
+  checked: [],
+};
+try {
+  const data = JSON.parse(localStorage.getItem(checklistKey) ?? "null");
+  if (
+    typeof data?.visible === "boolean" &&
+    Array.isArray(data.checked) &&
+    data.checked.every((v: unknown) => typeof v === "string")
+  )
+    checklist = data;
+} catch {
+  /* Use tab memory. */
+}
+function saveChecklist(value: typeof checklist) {
+  checklist = value;
+  try {
+    localStorage.setItem(checklistKey, JSON.stringify(value));
+  } catch {
+    /* Use tab memory. */
+  }
+}
+type Navigate = (page: Page, section?: string) => void;
+function Checklist({
   navigate,
-  x,
+  mounted,
 }: {
-  navigate: (page: Page, section?: string) => void;
-  x: Snapshot;
+  navigate: Navigate;
+  mounted: boolean;
 }) {
+  const { t } = useLocale();
+  const [{ visible, checked }, set] = useState(checklist);
+  function update(value: typeof checklist) {
+    saveChecklist(value);
+    set(value);
+  }
+  const { data } = useQuery({
+    queryKey: ["components"],
+    queryFn: status,
+    enabled: visible,
+  });
+  if (!visible) return null;
+  const installed = data?.Groups.some(
+    (g) => g.ID !== "base" && g.Packages.every((p) => data.Installed[p]),
+  );
+  const rows = [
+    ["settings", t("系统组件"), !!installed],
+    ["spaces", t("存储空间"), mounted],
+    ["shares", t("文件共享")],
+    ["docker", "Docker"],
+    ["power", t("电源与 UPS")],
+  ] as const;
+  return (
+    <Paper mb="md">
+      <div className="card-head">
+        <b>{t("初始化清单")}</b>
+        <CloseButton
+          aria-label={t("关闭引导")}
+          onClick={() => {
+            update({ visible: false, checked });
+            notify("可在系统设置的常规设置中重新显示引导");
+          }}
+        />
+      </div>
+      {rows.map(([key, label, done]) => (
+        <Group key={key} gap="xs" my={4}>
+          <Checkbox
+            aria-label={label}
+            checked={done ?? checked.includes(key)}
+            disabled={done !== undefined}
+            onChange={(e) => {
+              const next = e.currentTarget.checked
+                ? [...checked, key]
+                : checked.filter((k) => k !== key);
+              update({ visible: true, checked: next });
+            }}
+          />
+          <Button
+            variant="subtle"
+            onClick={() =>
+              navigate(key, key === "docker" ? "presets" : undefined)
+            }
+          >
+            {label}
+          </Button>
+          {key === "spaces" && (
+            <Button
+              ml="auto"
+              variant="subtle"
+              onClick={() => navigate("storage")}
+            >
+              {t("磁盘管理")}
+            </Button>
+          )}
+          {key === "power" && (
+            <Button ml="auto" variant="subtle" onClick={() => navigate("ups")}>
+              UPS
+            </Button>
+          )}
+        </Group>
+      ))}
+    </Paper>
+  );
+}
+function Overview({ navigate, x }: { navigate: Navigate; x: Snapshot }) {
   const { t, msg, locale } = useLocale();
   const { data: services } = useServices(true);
   const { data: pools = [] } = usePools();
   const members = memberPaths(pools.filter((p) => p.mounted));
+  const volumes = services?.Volumes.filter((d) => !members.has(d.Path)) ?? [];
   const { cpuPercent: cpu, cpuTempC: temp, memory: m, network: n, root: d } = x;
   const ratio = (a: number, b: number) => (b ? (100 * a) / b : 0);
   const seconds = x.uptimeSeconds;
   return (
     <>
+      <Checklist navigate={navigate} mounted={!!services?.Volumes.length} />
       <div className="meta">
         <b>{x.hostname}</b>
         <span>{x.os}</span>
@@ -171,7 +306,9 @@ function Overview({
             <IconCpu />
             CPU
           </h3>
-          <strong>{cpu === null ? "—" : cpu.toFixed(1) + "%"}</strong>
+          <strong className="metric-value">
+            {cpu === null ? "—" : cpu.toFixed(1) + "%"}
+          </strong>
           <Progress value={cpu ?? 0} />
         </Paper>
         <Paper>
@@ -179,11 +316,11 @@ function Overview({
             <IconDeviceSdCard />
             {t("内存")}
           </h3>
-          <strong>
+          <strong className="metric-value">
             {m ? ratio(m.usedBytes, m.totalBytes).toFixed(1) + "%" : "—"}
           </strong>
           <Progress
-            color="#89b4fa"
+            color="blue"
             value={m ? ratio(m.usedBytes, m.totalBytes) : 0}
           />
           <small>{m && size(m.usedBytes) + " / " + size(m.totalBytes)}</small>
@@ -193,7 +330,9 @@ function Overview({
             <IconTemperature />
             {t("CPU 温度")}
           </h3>
-          <strong>{temp === null ? "—" : temp + " °C"}</strong>
+          <strong className="metric-value">
+            {temp === null ? "—" : temp + " °C"}
+          </strong>
           <small>{temp === null && msg(x.unavailable?.cpuTempC ?? "")}</small>
         </Paper>
       </div>
@@ -203,14 +342,14 @@ function Overview({
             <IconNetwork />
             {t("网络")}
           </h3>
-          <div className="speed">
+          <div className="kv-row">
             <span>
               <IconArrowDown />
               {t("接收")}
             </span>
             <b>{n ? size(n.rxBytesPerSecond) + "/s" : "—"}</b>
           </div>
-          <div className="speed">
+          <div className="kv-row">
             <span>
               <IconArrowUp />
               {t("发送")}
@@ -225,17 +364,11 @@ function Overview({
           </h3>
           {d ? (
             <>
-              <div className="speed">
+              <div className="kv-row">
                 <span>{t("可用")}</span>
                 <b>{size(d.availableBytes)}</b>
               </div>
-              <Progress
-                color="#a6e3a1"
-                value={ratio(d.usedBytes, d.usedBytes + d.availableBytes)}
-              />
-              <small>
-                {t("已用")} {size(d.usedBytes)}
-              </small>
+              <Capacity {...d} />
             </>
           ) : (
             "—"
@@ -244,10 +377,14 @@ function Overview({
       </div>
       {services && (
         <>
-          {services.Volumes.length > 0 && (
+          {volumes.length > 0 && (
             <Paper mt="md">
-              {services.Volumes.filter((d) => !members.has(d.Path)).map((d) => (
-                <div key={d.Path} className="speed">
+              <h3>
+                <IconDatabase />
+                {t("挂载卷")}
+              </h3>
+              {volumes.map((d) => (
+                <div key={d.Path} className="volume-row">
                   <Button
                     size="compact-sm"
                     variant="subtle"
@@ -255,42 +392,48 @@ function Overview({
                   >
                     {d.Path}
                   </Button>
-                  <b>
-                    {size(d.availableBytes)} {t("可用")}
-                  </b>
+                  <Capacity {...d} />
                 </div>
               ))}
             </Paper>
           )}
-          <Group mt="md">
+          <div className="summaries">
             {services.Standby > 0 && (
-              <Button
-                variant="light"
+              <Paper
+                component="button"
                 onClick={() => navigate("storage", "smart")}
               >
-                {t("上次检测休眠")} {services.Standby}
-                {t(" 块")}
-              </Button>
+                <IconServer />
+                {t("上次检测休眠")}{" "}
+                <Badge color="blue">
+                  {services.Standby}
+                  {t(" 块")}
+                </Badge>
+              </Paper>
             )}
             {services.UPS && (
-              <Button variant="light" onClick={() => navigate("ups")}>
+              <Paper component="button" onClick={() => navigate("ups")}>
+                <IconBatteryCharging />
                 UPS{" "}
-                {services.UPS.split(" ").includes("OB")
-                  ? t("电池供电")
-                  : services.UPS}{" "}
-                {services.Charge && services.Charge + "%"}
-              </Button>
+                <Badge
+                  color={
+                    services.UPS.split(" ").includes("OB") ? "yellow" : "green"
+                  }
+                >
+                  {services.UPS.split(" ").includes("OB")
+                    ? t("电池供电")
+                    : services.UPS}{" "}
+                  {services.Charge && services.Charge + "%"}
+                </Badge>
+              </Paper>
             )}
             {services.Failed.length > 0 && (
-              <Button
-                variant="light"
-                color="red"
-                onClick={() => navigate("logs")}
-              >
-                {t("服务异常")} {services.Failed.slice(0, 3).join(t("、"))}
-              </Button>
+              <Paper component="button" onClick={() => navigate("logs")}>
+                <Badge color="red">{t("服务异常")}</Badge>
+                {services.Failed.slice(0, 3).join(t("、"))}
+              </Paper>
             )}
-          </Group>
+          </div>
         </>
       )}
       <div className="stamp">
@@ -322,7 +465,7 @@ const sections: Partial<Record<Page, Record<string, string>>> = {
   docker: { apps: "应用列表", presets: "预设" },
   storage: { disks: "物理磁盘", smart: "SMART" },
   shares: { shares: "共享目录", users: "用户", discovery: "网络发现" },
-  power: { idle: "硬盘休眠", auto: "自动关机", wake: "定时唤醒" },
+  power: { idle: "硬盘休眠", auto: "定时开关机", wol: "网络唤醒" },
   settings: { general: "常规设置", maintenance: "系统维护" },
 };
 function currentRoute() {
@@ -336,7 +479,6 @@ function currentRoute() {
     page,
     tab,
     index: history.state?.index ?? 0,
-    select: history.state?.select === true,
     idleLogs: page === "logs" && section === "idle",
   };
 }
@@ -345,7 +487,7 @@ function Dashboard({ user }: { user: string }) {
   const [logRevision, refreshLogs] = useState(0);
   const [online, connect] = useState(false);
   const [drawer, setDrawer] = useState(false);
-  const [{ page, tab, index, idleLogs, select }, show] = useState(currentRoute);
+  const [{ page, tab, index, idleLogs }, show] = useState(currentRoute);
   const [dockerStage, setDockerStage] = useState("");
   const [busy, saving] = useState(false),
     [err, error] = useState(""),
@@ -356,7 +498,9 @@ function Dashboard({ user }: { user: string }) {
     enabled: false,
   });
   const { memory, marked } = useWorkspace();
-  useUnloadWarning(pass.isDirty(), true);
+  const [preview, review] = useState(false);
+  const prompt = useLeavePrompt(pass.isDirty() && !busy, close);
+  const [logsLoading, setLogsLoading] = useState(false);
 
   useEffect(() => {
     const wide = matchMedia("(min-width: 851px)");
@@ -369,7 +513,8 @@ function Dashboard({ user }: { user: string }) {
   useEffect(() => {
     history.replaceState({ index }, "");
     function restore() {
-      const next = currentRoute();
+      const next = currentRoute(),
+        destination = location.href;
       if (
         next.index === index &&
         next.page === page &&
@@ -378,9 +523,19 @@ function Dashboard({ user }: { user: string }) {
       )
         return;
       if (
-        !window.dispatchEvent(new Event("barenas:leave", { cancelable: true }))
+        !window.dispatchEvent(
+          new CustomEvent("barenas:leave", {
+            cancelable: true,
+            detail: () => {
+              if (next.index !== index) history.go(next.index - index);
+              else {
+                history.pushState({ index: index + 1 }, "", destination);
+                show(currentRoute());
+              }
+            },
+          }),
+        )
       ) {
-        error("请先应用或复位当前修改");
         if (next.index !== index) history.go(index - next.index);
         else history.replaceState({ index }, "", routeURL);
         return;
@@ -463,12 +618,6 @@ function Dashboard({ user }: { user: string }) {
   function navigate(to: Page, section?: string) {
     setDrawer(false);
     if (page === to && (!section || section === tab)) return;
-    if (
-      !window.dispatchEvent(new Event("barenas:leave", { cancelable: true }))
-    ) {
-      error("请先应用或复位当前修改");
-      return;
-    }
     error("");
     history.pushState(
       { index: index + 1 },
@@ -479,6 +628,7 @@ function Dashboard({ user }: { user: string }) {
   }
   function close() {
     open("");
+    review(false);
     pass.reset();
     error("");
   }
@@ -549,15 +699,7 @@ function Dashboard({ user }: { user: string }) {
               </button>
             </Menu.Target>
             <Menu.Dropdown>
-              <Menu.Item
-                onClick={() => {
-                  navigate("settings", "general");
-                  setTimeout(
-                    () => document.getElementById("current-password")?.focus(),
-                    180,
-                  );
-                }}
-              >
+              <Menu.Item onClick={() => open("修改密码")}>
                 {t("修改密码")}
               </Menu.Item>
               <Menu.Item onClick={() => open("退出所有设备")}>
@@ -595,6 +737,7 @@ function Dashboard({ user }: { user: string }) {
               <div id="page-actions" />
               <ActionIcon
                 aria-label={t("刷新")}
+                loading={busy || (page === "logs" && logsLoading)}
                 variant="subtle"
                 onClick={() =>
                   perform(async () => {
@@ -618,7 +761,13 @@ function Dashboard({ user }: { user: string }) {
                       });
                       return;
                     }
-                    if (page === "overview") await refreshStorage();
+                    if (page === "overview") {
+                      await refreshStorage();
+                      if (checklist.visible)
+                        await queries.invalidateQueries({
+                          queryKey: ["components"],
+                        });
+                    }
                     const v = snapshot(
                       await call("overview", "GET", undefined, true),
                     );
@@ -669,28 +818,28 @@ function Dashboard({ user }: { user: string }) {
                 </Tabs.List>
               )}
               {!x ? (
-                <Loader />
+                <LoadingState />
               ) : page === "logs" ? (
-                <Suspense fallback={<Loader />}>
+                <Suspense fallback={<LoadingState />}>
                   <Logs
+                    loading={setLogsLoading}
                     revision={logRevision}
                     initialSource={idleLogs ? "idle" : "barenas"}
                   />
                 </Suspense>
               ) : page === "power" ? (
-                <Suspense fallback={<Loader />}>
+                <Suspense fallback={<LoadingState />}>
                   <Power
                     online={online}
                     viewLogs={() => navigate("logs", "idle")}
-                    editSchedule={() => navigate("power", "auto")}
                   />
                 </Suspense>
               ) : page === "ups" ? (
-                <Suspense fallback={<Loader />}>
+                <Suspense fallback={<LoadingState />}>
                   <UPS online={online} />
                 </Suspense>
               ) : page === "docker" ? (
-                <Suspense fallback={<Loader />}>
+                <Suspense fallback={<LoadingState />}>
                   <Docker
                     presets={tab === "presets"}
                     online={online}
@@ -698,11 +847,11 @@ function Dashboard({ user }: { user: string }) {
                   />
                 </Suspense>
               ) : page === "shares" ? (
-                <Suspense fallback={<Loader />}>
+                <Suspense fallback={<LoadingState />}>
                   <Shares key={tab} online={online} tab={tab!} />
                 </Suspense>
               ) : page === "storage" || page === "spaces" ? (
-                <Suspense fallback={<Loader />}>
+                <Suspense fallback={<LoadingState />}>
                   <Storage page={page} online={online} />
                 </Suspense>
               ) : page === "settings" ? (
@@ -710,55 +859,29 @@ function Dashboard({ user }: { user: string }) {
                   <Tabs.Panel value="general">
                     <Paper>
                       <LanguagePicker />
-                      <div className="speed">
+                      <div className="kv-row">
                         <span>{t("版本")}</span>
                         {x.version}
                       </div>
                     </Paper>
                     <Paper mt="md">
-                      <Stack>
-                        <div className="speed">
-                          <b>{t("账号")}</b>
-                          {user}
-                        </div>
-                        <div className="settings-grid">
-                          <PasswordInput
-                            id="current-password"
-                            autoComplete="current-password"
-                            visibilityToggleButtonProps={{
-                              "aria-label": t("显示或隐藏密码"),
-                            }}
-                            label={t("当前密码")}
-                            {...pass.getInputProps("current")}
-                          />
-                          <PasswordInput
-                            autoComplete="new-password"
-                            visibilityToggleButtonProps={{
-                              "aria-label": t("显示或隐藏密码"),
-                            }}
-                            label={t("新密码")}
-                            {...pass.getInputProps("password")}
-                          />
-                        </div>
-                        {pass.isDirty() && (
-                          <ActionBar
-                            reset={close}
-                            apply={() => open("修改密码")}
-                            disabled={
-                              !pass.values.current ||
-                              !pass.values.password ||
-                              !online
-                            }
-                          />
-                        )}
-                      </Stack>
+                      <div className="kv-row">
+                        <b>{t("初始化引导")}</b>
+                        <Button
+                          variant="default"
+                          onClick={() => {
+                            saveChecklist({ ...checklist, visible: true });
+                            navigate("overview");
+                          }}
+                        >
+                          {t("重新显示引导")}
+                        </Button>
+                      </div>
                     </Paper>
-                    {tab === "general" && (
-                      <Components online={online} initial={select} />
-                    )}
+                    {tab === "general" && <Components online={online} />}
                   </Tabs.Panel>
                   <Tabs.Panel value="maintenance">
-                    <Suspense fallback={<Loader />}>
+                    <Suspense fallback={<LoadingState />}>
                       <Maintenance />
                     </Suspense>
                   </Tabs.Panel>
@@ -767,38 +890,95 @@ function Dashboard({ user }: { user: string }) {
                 <Overview navigate={navigate} x={x} />
               )}
             </Tabs>
+            <div id="policy-actions" />
           </div>
         </main>
         <Modal
           closeButtonProps={{ "aria-label": t("关闭窗口") }}
           opened={!!dialog}
-          onClose={() => open("")}
-          title={msg(dialog)}
+          onClose={() => {
+            if (!busy) preview ? review(false) : close();
+          }}
+          title={preview ? t("变更预览") : msg(dialog)}
           centered
         >
-          <Stack>
-            {t("所有浏览器都将退出登录。")}
-            {err && <Alert color="red">{msg(err)}</Alert>}
-            <Group justify="flex-end">
-              <Button variant="default" data-autofocus onClick={() => open("")}>
-                {t("取消")}
-              </Button>
-              <Button
-                loading={busy}
-                onClick={() =>
-                  perform(async () => {
-                    if (dialog === "修改密码")
-                      await call("password", "PUT", pass.getValues());
-                    else await call("sessions", "DELETE");
-                    expire();
-                    close();
-                  })
-                }
-              >
-                {t("确认")}
-              </Button>
-            </Group>
-          </Stack>
+          {prompt}
+          {dialog === "修改密码" && !preview ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                review(true);
+              }}
+            >
+              <Stack>
+                {(["current", "password"] as const).map((k) => (
+                  <PasswordInput
+                    key={k}
+                    id={k === "current" ? "current-password" : undefined}
+                    autoComplete={
+                      k === "current" ? "current-password" : "new-password"
+                    }
+                    label={k === "current" ? t("当前密码") : t("新密码")}
+                    description={
+                      k === "password" ? t("至少 8 字节") : undefined
+                    }
+                    visibilityToggleButtonProps={{
+                      "aria-label": t("显示或隐藏密码"),
+                    }}
+                    required
+                    {...pass.getInputProps(k)}
+                  />
+                ))}
+                <Group justify="end">
+                  <Button variant="default" onClick={close}>
+                    {t("取消")}
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={
+                      !online ||
+                      !pass.values.current ||
+                      new TextEncoder().encode(pass.values.password).length < 8
+                    }
+                  >
+                    {t("预览")}
+                  </Button>
+                </Group>
+              </Stack>
+            </form>
+          ) : (
+            <Stack>
+              {preview && <b>{t("修改密码")}</b>}
+              {t("所有浏览器都将退出登录。")}
+              {err && <Alert color="red">{msg(err)}</Alert>}
+              <Group justify="flex-end">
+                <Button
+                  variant="default"
+                  data-autofocus
+                  autoFocus
+                  disabled={busy}
+                  onClick={() => (preview ? review(false) : close())}
+                >
+                  {preview ? t("返回") : t("取消")}
+                </Button>
+                <Button
+                  disabled={!online}
+                  loading={busy}
+                  onClick={() =>
+                    perform(async () => {
+                      if (dialog === "修改密码")
+                        await call("password", "PUT", pass.getValues());
+                      else await call("sessions", "DELETE");
+                      expire();
+                      close();
+                    })
+                  }
+                >
+                  {t("确认")}
+                </Button>
+              </Group>
+            </Stack>
+          )}
         </Modal>
       </div>
     </Drafts.Provider>
@@ -819,7 +999,7 @@ function App() {
   if (!data)
     return (
       <div className="center">
-        <Loader />
+        <LoadingState />
       </div>
     );
   return data.username ? (
@@ -833,6 +1013,7 @@ createRoot(document.getElementById("root")!).render(
     <QueryClientProvider client={queries}>
       <LanguageProvider>
         <App />
+        <Notice />
       </LanguageProvider>
     </QueryClientProvider>
   </MantineProvider>,

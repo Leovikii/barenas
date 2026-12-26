@@ -24,8 +24,11 @@ async function main() {
     }
     await page.goto("http://127.0.0.1");
     await page.getByLabel("用户名").fill("test");
-    await page.locator("input[type=password]").fill(password);
+    await page.locator("input[type=password]").first().fill(password);
+    if (create)
+      await page.locator("input[type=password]").last().fill(password);
     await click(create ? "创建并登录" : "登录");
+    if (create) await page.getByLabel("关闭引导").click();
     if (process.argv[2] === "maintenance") {
       const timers = page.waitForResponse((r) =>
         r.url().endsWith("/maintenance"),
@@ -33,11 +36,7 @@ async function main() {
       await click("系统设置");
       await page.getByRole("tab", { name: "系统维护" }).click();
       console.log("maintenance", await (await timers).json());
-      await page
-        .locator(".speed")
-        .filter({ hasText: "执行结果" })
-        .filter({ hasText: "exit-code" })
-        .waitFor();
+      await page.locator("tbody tr").filter({ hasText: "exit-code" }).waitFor();
       await page.getByText("未安装", { exact: true }).first().waitFor();
       await click("系统日志");
       await page
@@ -195,7 +194,7 @@ async function main() {
         throw Error("wrong log source");
       console.log("PASS idle journal shortcut", logBatch.Lines.length);
       await click("电源策略");
-      await page.getByRole("tab", { name: "定时唤醒" }).click();
+      await page.getByRole("tab", { name: "网络唤醒" }).click();
       if (
         await page.getByRole("button", { name: "检测网络唤醒" }).isVisible()
       ) {
@@ -207,7 +206,7 @@ async function main() {
       }
       await page.getByText("不支持或无法读取").first().waitFor();
       console.log("PASS unsupported WOL");
-      await page.getByRole("tab", { name: "自动关机" }).click();
+      await page.getByRole("tab", { name: "定时开关机" }).click();
       const auto = page.getByRole("switch", { name: "自动关机", exact: true });
       if (await auto.isEnabled()) {
         await auto.click();
@@ -240,9 +239,8 @@ async function main() {
         if (!before.Auto || before.Hold) throw Error("unexpected timer state");
         if (!/^\d{4}-\d{2}-\d{2} 08:00 \S+$/.test(before.NextWake))
           throw Error("invalid wake preview " + before.NextWake);
-        await page.getByRole("tab", { name: "定时唤醒" }).click();
         await page.getByText(before.NextWake, { exact: false }).waitFor();
-        await page.getByRole("tab", { name: "自动关机" }).click();
+        await page.getByRole("tab", { name: "定时开关机" }).click();
         console.log("PASS planned wake", before.NextWake);
         await page
           .getByRole("switch", { name: "保持开机至重启" })

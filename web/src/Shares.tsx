@@ -1,20 +1,13 @@
+import { LoadingState, EmptyState } from "./feedback";
 import { useReview } from "./Components";
 import { useLocations, useServices, type Target } from "./spaces";
 import { useLocale } from "./locale";
-import {
-  useDraft,
-  useUnloadWarning,
-  ActionBar,
-  InlineEditor,
-  PageActions,
-  ServiceHeader,
-} from "./draft";
+import { useDraft, useLeavePrompt, PageActions, ServiceHeader } from "./draft";
 import { useState } from "react";
 import {
   Alert,
   Button,
   Group,
-  Loader,
   Paper,
   PasswordInput,
   Select,
@@ -112,7 +105,7 @@ export default function Shares({ online }: { online: boolean; tab: string }) {
       services?.Volumes.map((v) => [v.Path, v.availableBytes]) ?? [],
     ),
   );
-  const [draft, set, modify, dirty, original] = useDraft<
+  const [draft, set, modify, dirty] = useDraft<
     | {
         action: Action;
         share: Share;
@@ -133,6 +126,7 @@ export default function Shares({ online }: { online: boolean; tab: string }) {
   function open(action: Action, share = empty, user = "", enabled = false) {
     const value = { action, share, user, enabled, revision: s!.revision };
     if (
+      action === "discovery" ||
       action === "service" ||
       action === "delete" ||
       action === "remove-user"
@@ -143,7 +137,7 @@ export default function Shares({ online }: { online: boolean; tab: string }) {
     set(value);
   }
   const review = useReview(online);
-  useUnloadWarning(dirty || !!password, true);
+  const prompt = useLeavePrompt(dirty || !!password, cancel);
   function cancel() {
     if (!busy && !review.busy) {
       review.back();
@@ -151,7 +145,11 @@ export default function Shares({ online }: { online: boolean; tab: string }) {
     }
   }
   if (!s)
-    return error ? <Alert color="red">{msg(error.message)}</Alert> : <Loader />;
+    return error ? (
+      <Alert color="red">{msg(error.message)}</Alert>
+    ) : (
+      <LoadingState />
+    );
   const disabled = !online || busy || review.busy;
   const a = draft?.action;
   const share = draft?.share ?? empty;
@@ -182,7 +180,8 @@ export default function Shares({ online }: { online: boolean; tab: string }) {
             (a === "discovery" && next.discovery)
           )
             close();
-          else if (!s?.installed) modify({ ...draft, revision: next.revision });
+          else if (a !== "service" && a !== "discovery" && !s?.installed)
+            modify({ ...draft, revision: next.revision });
         },
         a === "service" && !draft.enabled
           ? t("停止 Samba 会断开共享连接")
@@ -202,37 +201,37 @@ export default function Shares({ online }: { online: boolean; tab: string }) {
     try {
       await call("shares", "POST", { ...value, password }, true);
       close();
-    } catch (e) {
-      report((e as Error).message);
     } finally {
       await refetch({ cancelRefetch: false });
       pending(false);
     }
   }
-  const toggle = a === "discovery";
-  const bar = (dirty || password || toggle) && (
-    <ActionBar
-      busy={busy}
-      reset={() => {
-        if (toggle) close();
-        else {
-          set(original);
-          change("");
-          report("");
-        }
+  const resource = a === "create" || a === "edit";
+  const name = resource ? share.name : (draft?.user ?? "");
+  const invalid = !!name && !/^[a-z][a-z0-9_]{0,29}$/.test(name);
+  const bytes = new TextEncoder().encode(password).length;
+  const ready = resource
+    ? dirty &&
+      share.path &&
+      (share.guest || share.readers.length || share.writers.length)
+    : bytes >= 8 && bytes <= 128;
+  const form = draft && (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (ready && !disabled && !conflict && !invalid && name) void save();
       }}
-      disabled={disabled || conflict}
-      apply={() => save()}
-    />
-  );
-  const inline = draft && a && !toggle && (
-    <InlineEditor title={msg(titles[a])} close={cancel}>
+    >
       <Stack>
-        {" "}
+        {conflict && (
+          <Alert color="yellow">{t("配置已变化，请重新打开")}</Alert>
+        )}
+        {message && <Alert color="red">{msg(message)}</Alert>}
         {a === "create" || a === "edit" ? (
           <div className="settings-grid">
             <TextInput
               label={t("共享名")}
+              error={invalid ? t("名称格式无效") : undefined}
               value={share.name}
               disabled={busy || a === "edit"}
               onChange={(e) => edit({ name: e.currentTarget.value })}
@@ -245,11 +244,7 @@ export default function Shares({ online }: { online: boolean; tab: string }) {
               disabled={busy}
               onChange={(path) => edit(s.targets.find((t) => t.path === path)!)}
             />
-            {share.path && share.name && (
-              <small>
-                {share.path}/{share.name}
-              </small>
-            )}
+
             {s.users.map((user) => (
               <Select
                 key={user}
@@ -292,6 +287,7 @@ export default function Shares({ online }: { online: boolean; tab: string }) {
           <div className="settings-grid">
             <TextInput
               label={t("用户名")}
+              error={invalid ? t("名称格式无效") : undefined}
               disabled={busy || a === "password"}
               value={draft.user}
               onChange={(e) =>
@@ -300,6 +296,10 @@ export default function Shares({ online }: { online: boolean; tab: string }) {
             />
             <PasswordInput
               label={t("密码")}
+              visibilityToggleButtonProps={{
+                "aria-label": t("显示或隐藏密码"),
+              }}
+              description={t("密码需为 8 至 128 字节，不能包含换行")}
               autoComplete="new-password"
               disabled={busy}
               value={password}
@@ -307,41 +307,59 @@ export default function Shares({ online }: { online: boolean; tab: string }) {
             />
           </div>
         ) : null}
-        {bar}
+        {resource && share.path && share.name && (
+          <code>
+            {share.path}/{share.name}
+          </code>
+        )}
+        {resource && !s.users.length && (
+          <Alert>{t("请先创建用户或启用访客只读")}</Alert>
+        )}
+        <Group justify="end">
+          <Button variant="default" disabled={review.busy} onClick={cancel}>
+            {t("取消")}
+          </Button>
+          <Button
+            type="submit"
+            loading={review.busy}
+            disabled={disabled || conflict || !name || invalid || !ready}
+          >
+            {t("预览")}
+          </Button>
+        </Group>
       </Stack>
-    </InlineEditor>
+    </form>
   );
   return (
     <Stack>
-      {review.modal}
-      {conflict && <Alert color="yellow">{t("配置已变化，请重新打开")}</Alert>}
-      {message && <Alert color="red">{msg(message)}</Alert>}
+      {review.modal(
+        a ? { title: msg(titles[a]), form, close: cancel, prompt } : undefined,
+      )}
+      {!draft && message && <Alert color="red">{msg(message)}</Alert>}
       {error && <Alert color="red">{msg(error.message)}</Alert>}
       <ServiceHeader
         failed={s.failed}
         name={t("Samba 服务")}
         installed={s.installed}
         running={s.running}
-        disabled={disabled || !!draft}
+        disabled={disabled}
         toggle={() => open("service", empty, "", !s.running)}
       />
       <Tabs.Panel value="shares">
         <Stack>
-          {!draft && (
-            <PageActions>
-              <Button
-                disabled={disabled || !!draft || !s.targets.length}
-                onClick={() => open("create", { ...empty, ...only })}
-              >
-                ＋ {t("新建共享")}
-              </Button>
-            </PageActions>
-          )}
-          {a === "create" && <Paper>{inline}</Paper>}
+          <PageActions>
+            <Button
+              disabled={disabled || !s.targets.length}
+              onClick={() => open("create", { ...empty, ...only })}
+            >
+              ＋ {t("新建共享")}
+            </Button>
+          </PageActions>
           {!s.targets.length && <Alert>{t("请先挂载数据卷")}</Alert>}
+          {!s.shares.length && s.targets.length > 0 && <EmptyState />}
           {s.shares.map((sh) => (
             <Paper key={sh.name}>
-              <div className="speed">
+              <div className="card-head">
                 <b>{sh.name}</b>
                 {sh.path}/{sh.name}
               </div>
@@ -360,59 +378,52 @@ export default function Shares({ online }: { online: boolean; tab: string }) {
               <Group mt="md">
                 <Button
                   variant="default"
-                  disabled={disabled || !!draft}
+                  disabled={disabled}
                   onClick={() => open("edit", sh)}
                 >
                   {t("编辑")}
                 </Button>
                 <Button
                   variant="default"
-                  disabled={disabled || !!draft}
+                  disabled={disabled}
                   onClick={() => open("delete", sh)}
                 >
                   {t("删除")}
                 </Button>
               </Group>
-              {a === "edit" && share.name === sh.name && inline}
             </Paper>
           ))}
         </Stack>
       </Tabs.Panel>
       <Tabs.Panel value="users">
         <Stack>
-          {!draft && (
-            <PageActions>
-              <Button
-                disabled={disabled || !!draft}
-                onClick={() => open("add-user")}
-              >
-                ＋ {t("新建用户")}
-              </Button>
-            </PageActions>
-          )}
-          {a === "add-user" && <Paper>{inline}</Paper>}
+          <PageActions>
+            <Button disabled={disabled} onClick={() => open("add-user")}>
+              ＋ {t("新建用户")}
+            </Button>
+          </PageActions>
+          {!s.users.length && <EmptyState />}
           {s.users.map((user) => (
             <Paper key={user}>
-              <div className="speed">
+              <div className="card-head">
                 <b>{user}</b>
                 <Group>
                   <Button
                     variant="default"
-                    disabled={disabled || !!draft}
+                    disabled={disabled}
                     onClick={() => open("password", empty, user)}
                   >
                     {t("修改密码")}
                   </Button>
                   <Button
                     variant="default"
-                    disabled={disabled || !!draft}
+                    disabled={disabled}
                     onClick={() => open("remove-user", empty, user)}
                   >
                     {t("移除")}
                   </Button>
                 </Group>
               </div>
-              {a === "password" && draft?.user === user && inline}
             </Paper>
           ))}
         </Stack>
@@ -421,15 +432,10 @@ export default function Shares({ online }: { online: boolean; tab: string }) {
         <Paper>
           <Switch
             label={t("Windows 网络发现")}
-            checked={a === "discovery" ? !s.discovery : s.discovery}
+            checked={s.discovery}
             disabled={disabled || (s.installed && !s.running)}
-            onChange={() =>
-              a === "discovery"
-                ? close()
-                : open("discovery", empty, "", !s.discovery)
-            }
+            onChange={() => open("discovery", empty, "", !s.discovery)}
           />
-          {a === "discovery" && bar}
         </Paper>
       </Tabs.Panel>
     </Stack>

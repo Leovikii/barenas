@@ -11,9 +11,14 @@ async function main() {
       page.getByRole("button", { name, exact: true }).click();
     await page.goto("http://127.0.0.1");
     await page.getByLabel("用户名").fill("test");
-    await page.locator("input[type=password]").fill(password);
+    await page.locator("input[type=password]").first().fill(password);
+    if (create)
+      await page.locator("input[type=password]").last().fill(password);
     await click(create ? "创建并登录" : "登录");
+    if (create) await page.getByLabel("关闭引导").click();
     if (create && !pool) {
+      await click("系统设置");
+      await click("安装组件");
       for (const name of ["存储管理", "文件共享", "电源管理"])
         await page.getByRole("checkbox", { name }).uncheck();
       await click("预览");
@@ -34,14 +39,14 @@ async function main() {
         await click("＋ 新建存储空间");
         await page.getByText("合并", { exact: true }).click();
 
-        const dialog = page.locator(".inline-editor");
+        const dialog = page.getByRole("dialog");
         for (const name of ["/srv/data1", "/srv/data2"])
           await dialog.getByText(name, { exact: true }).click();
         await dialog.getByLabel("最小剩余空间").fill("0");
-        await click("应用");
+        await click("预览");
         await click("确认安装");
         await page
-          .getByRole("button", { name: "应用", exact: true })
+          .getByRole("button", { name: "预览", exact: true })
           .click({ timeout: 235000 });
         await click("确认新建存储空间");
         await dialog.waitFor({ state: "hidden" });
@@ -86,21 +91,31 @@ async function main() {
       .waitFor();
     await click("返回");
     if (create) return;
-    if (!pool) {
-      const qbit = page.locator(".preset").filter({ hasText: "qBittorrent" });
-      if (!(await qbit.getByRole("button", { name: "部署" }).isDisabled()))
-        throw Error("ambiguous default");
-      for (const [label, disk] of [
-        ["下载目录", "data1"],
-        ["下载缓存", "data2"],
-        ["本地存储", "data1"],
-      ]) {
-        await page.getByLabel(label).filter({ visible: true }).first().click();
-        await page.getByRole("option", { name: new RegExp(disk) }).click();
-      }
-    }
     for (const name of ["qBittorrent", "OpenList", "PeerBanHelper", "Dockge"]) {
       await deploy(name);
+      if (name === "qBittorrent" || name === "OpenList") {
+        if (!pool) {
+          if (
+            name === "qBittorrent" &&
+            !(await page.getByText("预览", { exact: true }).isDisabled())
+          )
+            throw Error("ambiguous default");
+          for (const [label, disk] of name === "OpenList"
+            ? [["本地存储", "data1"]]
+            : [
+                ["下载目录", "data1"],
+                ["下载缓存", "data2"],
+              ]) {
+            await page
+              .getByLabel(label)
+              .filter({ visible: true })
+              .first()
+              .click();
+            await page.getByRole("option", { name: new RegExp(disk) }).click();
+          }
+        }
+        await click("预览");
+      }
       const res = page.waitForResponse(
         (r) =>
           r.url().endsWith("/v1/docker") && r.request().method() === "POST",

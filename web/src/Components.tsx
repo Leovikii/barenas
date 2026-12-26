@@ -1,3 +1,4 @@
+import { LoadingState, notify } from "./feedback";
 import type { ReactNode } from "react";
 import {
   Alert,
@@ -5,7 +6,7 @@ import {
   Checkbox,
   Collapse,
   Group,
-  Loader,
+  Badge,
   Modal,
   Paper,
   Stack,
@@ -244,8 +245,10 @@ export function useReview(online: boolean) {
   async function confirm() {
     if (!step || busy || !online) return;
     pending(true);
+    report("");
     try {
       await step.run();
+      notify(step.plan ? "已安装" : "已应用");
       back();
     } catch (e) {
       report((e as Error).message);
@@ -262,38 +265,53 @@ export function useReview(online: boolean) {
       ))}
       {error && <Alert color="red">{msg(error)}</Alert>}
       <Group justify="end">
-        <Button data-autofocus variant="default" disabled={busy} onClick={back}>
+        <Button
+          data-autofocus
+          autoFocus
+          variant="default"
+          disabled={busy}
+          onClick={back}
+        >
           {t("返回")}
         </Button>
-        <Button disabled={!online || !!error} loading={busy} onClick={confirm}>
+        <Button disabled={!online} loading={busy} onClick={confirm}>
           {step.plan ? t("确认安装") : t("确认应用")}
         </Button>
       </Group>
     </Stack>
   );
-  const modal = (
-    <Modal
-      centered
-      title={t("变更预览")}
-      opened={!!panel}
-      onClose={() => {
-        if (!busy) back();
-      }}
-      closeButtonProps={{ "aria-label": t("关闭窗口") }}
-    >
-      {panel}
-    </Modal>
-  );
+  function modal(
+    editor?: {
+      title: string;
+      close: () => void;
+      form: ReactNode;
+      prompt?: ReactNode;
+    },
+    progress?: ReactNode,
+  ) {
+    return (
+      <Modal
+        title={panel ? t("变更预览") : editor?.title}
+        opened={!!panel || !!editor}
+        onClose={() => {
+          if (!busy) {
+            if (panel) back();
+            else editor?.close();
+          }
+        }}
+        closeButtonProps={{ "aria-label": t("关闭窗口") }}
+      >
+        {editor?.prompt}
+        <div hidden={!!panel}>{editor?.form}</div>
+        {panel}
+        {panel && progress}
+      </Modal>
+    );
+  }
   return { review, panel, modal, busy, back };
 }
 
-export function Components({
-  online,
-  initial,
-}: {
-  online: boolean;
-  initial: boolean;
-}) {
+export function Components({ online }: { online: boolean }) {
   const { t, msg } = useLocale();
   const {
     data: s,
@@ -301,11 +319,9 @@ export function Components({
     refetch,
     isFetching,
   } = useQuery({ queryKey: ["components"], queryFn: status, staleTime: 0 });
-  const [selected, choose] = useState<string[] | null>(
-    initial ? Object.keys(labels).filter((id) => id !== "base") : null,
-  );
+  const [selected, choose] = useState<string[] | null>(null);
   const [failure, report] = useState("");
-  const { review, panel, busy, back } = useReview(online);
+  const { review, modal, busy } = useReview(online);
   const features =
     s?.Groups.filter(
       (g) =>
@@ -318,7 +334,7 @@ export function Components({
         {error ? (
           <Alert color="red">{msg(error.message)}</Alert>
         ) : !s ? (
-          <Loader />
+          <LoadingState />
         ) : (
           s.Groups.map((g) => {
             const count = g.Packages.filter((p) => s.Installed[p]).length;
@@ -352,9 +368,11 @@ export function Components({
                   </div>
                   <More label={t("查看软件包")}>
                     {g.Packages.map((p) => (
-                      <div className="speed" key={p}>
+                      <div className="kv-row" key={p}>
                         <span>{p}</span>
-                        {s.Installed[p] ? t("已安装") : t("未安装")}
+                        <Badge color={s.Installed[p] ? "green" : "gray"}>
+                          {s.Installed[p] ? t("已安装") : t("未安装")}
+                        </Badge>
                       </div>
                     ))}
                   </More>
@@ -411,16 +429,7 @@ export function Components({
             {selected ? t("预览") : t("安装组件")}
           </Button>
         </Group>
-        <Modal
-          opened={!!panel}
-          onClose={() => {
-            if (!busy) back();
-          }}
-          title={t("变更预览")}
-          closeButtonProps={{ "aria-label": t("关闭窗口") }}
-        >
-          {panel}
-        </Modal>
+        {modal()}
       </Stack>
     </Paper>
   );

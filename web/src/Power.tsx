@@ -1,3 +1,4 @@
+import { LoadingState, EmptyState } from "./feedback";
 import { useReview } from "./Components";
 import { useLocale } from "./locale";
 import { useField, ActionBar } from "./draft";
@@ -5,7 +6,7 @@ import {
   Alert,
   Button,
   Group,
-  Loader,
+  Badge,
   NumberInput,
   Paper,
   Stack,
@@ -97,17 +98,11 @@ type Submit = (changes: Change[], reset: () => void) => void;
 export default function Power({
   online,
   viewLogs,
-  editSchedule,
 }: {
   online: boolean;
   viewLogs: () => void;
-  editSchedule: () => void;
 }) {
-  const { t, msg, locale } = useLocale();
-  const days =
-    locale === "en"
-      ? ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-      : Array.from("一二三四五六日");
+  const { t, msg } = useLocale();
   const {
     data: s,
     error,
@@ -117,7 +112,11 @@ export default function Power({
   const review = useReview(online);
   const [message, report] = useState("");
   if (!s)
-    return error ? <Alert color="red">{msg(error.message)}</Alert> : <Loader />;
+    return error ? (
+      <Alert color="red">{msg(error.message)}</Alert>
+    ) : (
+      <LoadingState />
+    );
   const disabled = !online || review.busy;
   const save: Submit = async (changes, reset) => {
     report("");
@@ -125,14 +124,14 @@ export default function Power({
       .map((c) => c.body)
       .filter((b) => ["idle", "auto", "wol"].includes(b.Action));
     try {
+      const done: string[] = [];
       await review.review(
         [...new Set(changes.flatMap((c) => (c.feature ? [c.feature] : [])))],
         previews.length ? "power" : "",
         previews,
         async () => {
-          const done: string[] = [];
           try {
-            for (const { body, summary } of changes) {
+            for (const { body, summary } of changes.slice(done.length)) {
               if (body.Action === "hold" && changes.length > 1) {
                 const current = await read();
                 const requested = changes[0].body.Schedule;
@@ -153,6 +152,7 @@ export default function Power({
                 await call("power", "POST", body, true);
               done.push(summary);
             }
+            report("");
             reset();
           } catch (e) {
             if (done.length) {
@@ -175,7 +175,7 @@ export default function Power({
   };
   return (
     <Stack>
-      {review.modal}
+      {review.modal()}
       {(error || message) && (
         <Alert color="red">{msg(error?.message || message)}</Alert>
       )}
@@ -184,55 +184,27 @@ export default function Power({
           <Group justify="space-between">
             <b>hd-idle</b>
             <Group>
-              <Text size="sm">
+              <Badge color={s.Active ? "green" : "gray"}>
                 {!s.Installed
                   ? t("未安装")
                   : s.Active
                     ? t("运行中")
                     : t("已停止")}
-              </Text>
+              </Badge>
               <Button size="xs" variant="light" onClick={viewLogs}>
                 {t("查看日志")}
               </Button>
             </Group>
           </Group>
-          {!s.Disks.length && <Text>{t("未发现可用机械盘")}</Text>}
+          {!s.Disks.length && <EmptyState>{t("未发现可用机械盘")}</EmptyState>}
           <Devices s={s} disabled={disabled} submit={save} idle />
         </Paper>
       </Tabs.Panel>
       <Tabs.Panel value="auto">
         <SchedulePanel s={s} disabled={disabled} submit={save} />
       </Tabs.Panel>
-      <Tabs.Panel value="wake">
+      <Tabs.Panel value="wol">
         <Stack>
-          <Paper>
-            <div className="speed">
-              <b>RTC</b>
-              {!s.Wake
-                ? t("不可用")
-                : s.Wake === "0"
-                  ? t("未设置")
-                  : new Date(Number(s.Wake) * 1000).toLocaleString(locale)}
-            </div>
-            <div className="speed">
-              <b>{t("下次计划")}</b>
-              {s.Auto ? s.NextWake || t("时间无效") : t("未启用")}
-            </div>
-            {s.Auto && (
-              <div className="speed">
-                <span>
-                  {s.Schedule.WakeTime}
-                  {"　"}
-                  {Array.from(s.Schedule.Days)
-                    .map((x) => days[Number(x) - 1])
-                    .join(t("、"))}
-                </span>
-                <Button variant="light" onClick={editSchedule}>
-                  {t("修改计划")}
-                </Button>
-              </div>
-            )}
-          </Paper>
           <Paper>
             <Group justify="space-between">
               <b>{t("网络唤醒")}</b>
@@ -256,6 +228,7 @@ export default function Power({
                 </Button>
               )}
             </Group>
+            {s.Ethtool && !s.Links.length && <EmptyState />}
             <Devices s={s} disabled={disabled} submit={save} />
           </Paper>
         </Stack>
@@ -272,7 +245,7 @@ function Devices({
 }: PanelProps & { idle?: boolean }) {
   const { t } = useLocale();
   const [draft, edit, reset, dirty, base] = useField(
-    "power/" + (idle ? "idle" : "wake"),
+    "power/" + (idle ? "idle" : "wol"),
     {
       revision: s.Installed ? s.Revision : "",
       values: Object.fromEntries<number | boolean>(
@@ -365,31 +338,42 @@ function Idle({
   edit: (n: number) => void;
 }) {
   const { t, msg } = useLocale();
-
+  const [input, setInput] = useState<number | string>();
+  const [last, remember] = useState(d.Minutes || 30);
   return (
     <div className="idle-row">
       <div>
         <b>{d.Model}</b>
         <small>/dev/{d.Name}</small>
       </div>
-      <Text size="sm" c="dimmed">
-        {msg(d.State)}
-      </Text>
+      <Badge color={d.State === "休眠" ? "blue" : "gray"}>{msg(d.State)}</Badge>
       <Switch
         label={t("自动休眠")}
         aria-label={d.Name + " " + t("自动休眠")}
         checked={n > 0}
-        onChange={() => edit(n ? 0 : d.Minutes || 30)}
+        onChange={() => {
+          if (n) remember(n);
+          edit(n ? 0 : last);
+        }}
       />
       <NumberInput
         aria-label={d.Name + " " + t("空闲时间（分钟）")}
-        min={0}
+        min={1}
+        clampBehavior="none"
         max={1440}
         disabled={!n}
         suffix={t(" 分钟")}
-        value={n}
+        value={input ?? (n || last)}
         allowDecimal={false}
-        onChange={(v) => edit(Number(v))}
+        allowNegative={false}
+        onChange={(v) => {
+          setInput(v);
+          if (typeof v === "number" && v > 0 && v <= 1440) edit(v);
+        }}
+        onBlur={() => {
+          if (Number(input) > 1440) edit(1440);
+          setInput(undefined);
+        }}
       />
     </div>
   );
@@ -491,41 +475,59 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
               value={plan.Hosts}
               onChange={(e) => adjust({ Hosts: e.currentTarget.value })}
             />
+          </div>
+          <Switch
+            label={t("做种时保持开机")}
+            checked={plan.KeepSeeding}
+            onChange={() => adjust({ KeepSeeding: !plan.KeepSeeding })}
+          />
+          <div className="settings-grid">
             <TextInput
               type="time"
               label={t("唤醒时间（NAS 本地）")}
               value={plan.WakeTime}
               onChange={(e) => adjust({ WakeTime: e.currentTarget.value })}
             />
-          </div>
-          <div className="setting-line">
-            <div className="weekdays">
-              {days.map((day, i) => {
-                const key = String(i + 1);
-                return (
-                  <Chip
-                    key={key}
-                    size="xs"
-                    checked={plan.Days.includes(key)}
-                    onChange={(v) =>
-                      adjust({
-                        Days: v ? plan.Days + key : plan.Days.replace(key, ""),
-                      })
-                    }
-                  >
-                    {day}
-                  </Chip>
-                );
-              })}
+            <div role="group" aria-label={t("唤醒重复星期")}>
+              <Text size="sm" mb={6}>
+                {t("唤醒重复星期")}
+              </Text>
+              <div className="weekdays">
+                {days.map((day, i) => {
+                  const key = String(i + 1);
+                  return (
+                    <Chip
+                      key={key}
+                      size="xs"
+                      checked={plan.Days.includes(key)}
+                      onChange={(v) =>
+                        adjust({
+                          Days: v
+                            ? (plan.Days + key).split("").sort().join("")
+                            : plan.Days.replace(key, ""),
+                        })
+                      }
+                    >
+                      {day}
+                    </Chip>
+                  );
+                })}
+              </div>
             </div>
-
-            <Switch
-              label={t("做种时保持开机")}
-              checked={plan.KeepSeeding}
-              onChange={() => adjust({ KeepSeeding: !plan.KeepSeeding })}
-            />
           </div>
         </fieldset>
+        <div className="kv-row">
+          <span>RTC</span>
+          {!s.Wake
+            ? t("不可用")
+            : s.Wake === "0"
+              ? t("未设置")
+              : new Date(Number(s.Wake) * 1000).toLocaleString(locale)}
+        </div>
+        <div className="kv-row">
+          <span>{t("下次计划")}</span>
+          {s.Auto ? s.NextWake || t("时间无效") : t("未启用")}
+        </div>
         {s.Auto && enabled && (
           <div className="setting-line">
             {t("保持开机至重启")}
@@ -543,6 +545,13 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
             disabled={
               disabled ||
               !changes.length ||
+              (enabled &&
+                (!plan.Days ||
+                  !plan.From ||
+                  !plan.Until ||
+                  !plan.WakeTime ||
+                  plan.Idle < 5 ||
+                  plan.Interval < 1)) ||
               (enabled &&
                 !s.Wake &&
                 changes.some((c) => c.body.Action === "auto"))

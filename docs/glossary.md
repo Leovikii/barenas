@@ -10,8 +10,8 @@
 | 存储 Storage | 磁盘管理 | Disks | 物理磁盘 Physical disks / SMART |
 | | 存储空间 | Storage spaces | — |
 | 服务 Services | 文件共享 | File sharing | 共享目录 Shares / 用户 Users / 网络发现 Discovery |
-| | Docker | Docker | — |
-| 电源 Power | 电源策略 | Power policy | 硬盘休眠 Disk standby / 自动关机 Auto shutdown / 定时唤醒 Wake schedule |
+| | Docker | Docker | 应用 Apps / 预设 Presets |
+| 电源 Power | 电源策略 | Power policy | 硬盘休眠 Disk standby / 定时开关机 Auto power / 网络唤醒 Wake-on-LAN |
 | | UPS | UPS | — |
 | 系统 System | 系统设置 | Settings | 常规设置 General / 系统维护 Maintenance |
 | | 系统日志 | System logs | — |
@@ -22,6 +22,11 @@
 | --- | --- | --- |
 | 语言 / 跟随系统 | Language / System default | 语言名称固定为 简体中文 和 English |
 | 创建管理员 / 登录 / 退出登录 | Create admin / Sign in / Sign out | WebUI 唯一管理员与会话 |
+| 确认密码 | Confirm password | 首次建号密码二次校验 |
+| 唤醒重复星期 | Wake on | RTC 唤醒日期 |
+| 放弃修改并离开 | Discard changes and leave | 放弃敏感草稿并继续导航 |
+| 筛选日志 / 清空视图 | Filter logs / Clear view | 仅影响当前视图 |
+| 初始化清单 / 重新显示引导 | Setup checklist / Show setup checklist | 总览顶部可关闭的新手引导清单与设置页重开入口 |
 | 修改密码 / 退出所有设备 | Change password / Sign out all devices | 账号菜单 |
 | 已连接 / 连接中 / 未连接 | Connected / Connecting / Disconnected | 区分重连和离线 |
 | 新建 / 编辑 / 保存 / 应用 | New / Edit / Save / Apply | 保存配置，应用变更 |

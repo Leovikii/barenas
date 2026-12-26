@@ -1,15 +1,11 @@
+import { useFocusReturn } from "@mantine/hooks";
+import { LoadingState, EmptyState, Capacity, notify } from "./feedback";
 import { useReview, Diff, type Changes } from "./Components";
 import { status, More } from "./Components";
 import { usePools, useServices, memberPaths, type Pool } from "./spaces";
 import { useLocale } from "./locale";
-import {
-  useField,
-  useMemory,
-  InlineEditor,
-  ActionBar,
-  PageActions,
-} from "./draft";
-import { useState } from "react";
+import { useField, useMemory, PageActions } from "./draft";
+import { useState, useEffect } from "react";
 import {
   Button,
   Checkbox,
@@ -19,11 +15,10 @@ import {
   Modal,
   Group,
   Alert,
-  Loader,
+  Badge,
   Paper,
   Stack,
   Tabs,
-  Menu,
   SegmentedControl,
 } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
@@ -113,16 +108,7 @@ function HealthTools({ online }: { online: boolean }) {
           {t("读取健康信息")}
         </Button>
       )}
-      <Modal
-        opened={!!review.panel}
-        onClose={() => {
-          if (!review.busy) review.back();
-        }}
-        title={t("变更预览")}
-        closeButtonProps={{ "aria-label": t("关闭窗口") }}
-      >
-        {review.panel}
-      </Modal>
+      {review.modal()}
     </>
   );
 }
@@ -144,13 +130,14 @@ export default function Storage({ page, online }: Props) {
     undefined,
   );
 
+  useFocusReturn({ opened: !!selected });
   const { data, error } = useQuery({
     queryKey: ["storage"],
     queryFn: devices,
     staleTime: 0,
   });
   if (error) return <Alert color="red">{msg(error.message)}</Alert>;
-  if (!data) return <Loader />;
+  if (!data) return <LoadingState />;
   const disks = data.filter((d) => d.type === "disk");
   const options = data
     .filter(
@@ -173,19 +160,23 @@ export default function Storage({ page, online }: Props) {
   );
   return (
     <>
+      {editor}{" "}
       {page === "spaces" ? (
-        <Spaces
-          options={options}
-          select={select}
-          online={online && !selected}
-          selected={selected}
-          editor={editor}
-        />
+        <Spaces options={options} select={select} online={online} />
       ) : (
         <>
           <Tabs.Panel value="disks">
             <Stack>
-              {!disks.length && <Paper>{t("未发现物理磁盘")}</Paper>}
+              {!disks.length && <EmptyState>{t("未发现物理磁盘")}</EmptyState>}
+              {!!disks.length && (
+                <div className="device-row device-head">
+                  <span>{t("磁盘")}</span>
+                  <span>{t("容量")}</span>
+                  <span>{t("文件系统")}</span>
+                  <span>{t("挂载点")}</span>
+                  <span className="device-action">{t("操作")}</span>
+                </div>
+              )}
               {disks.map((d) => {
                 const partitions = data.filter((p) => p.pkname === d.name);
                 const volumes = partitions.length ? partitions : [d];
@@ -213,14 +204,19 @@ export default function Storage({ page, online }: Props) {
                             (d.canFormat ? t("空白") : t("文件系统未知"))
                           : volumes.length + " " + t("分区")}
                       </div>
-                      <div>{paths.length ? paths.join(", ") : t("未挂载")}</div>
+                      <div>
+                        {paths.length ? (
+                          paths.join(", ")
+                        ) : (
+                          <Badge color="gray">{t("未挂载")}</Badge>
+                        )}
+                      </div>
                       <div className="device-action">
                         <Button
                           variant="default"
                           size="xs"
                           disabled={
                             !online ||
-                            !!selected ||
                             !d.canFormat ||
                             d.ro ||
                             !d.wwn ||
@@ -263,7 +259,6 @@ export default function Storage({ page, online }: Props) {
                           <span>{p.mountpoints.join(", ") || t("未挂载")}</span>
                         </div>
                       ))}
-                    {selected?.name === d.name && editor}
                   </Paper>
                 );
               })}
@@ -275,7 +270,7 @@ export default function Storage({ page, online }: Props) {
               {disks.length ? (
                 disks.map((d) => <Disk key={d.name} disk={d} online={online} />)
               ) : (
-                <Paper>{t("未发现物理磁盘")}</Paper>
+                <EmptyState>{t("未发现物理磁盘")}</EmptyState>
               )}
             </Stack>
           </Tabs.Panel>
@@ -345,23 +340,35 @@ function Disk({ disk, online }: { disk: Device; online: boolean }) {
   }
   return (
     <Paper>
-      <div className="speed">
+      <div className="card-head">
         <b>
           {disk.model} /dev/{name}
         </b>
         {size(disk.size)}
       </div>
-      <div className="speed">
-        <span>SMART</span>
-        {msg(state)}
-      </div>
+      {state !== "未安装 smartmontools" && (
+        <div className="kv-row">
+          <span>SMART</span>
+          <Badge
+            color={
+              state === "正常"
+                ? "green"
+                : state === "告警" || error
+                  ? "red"
+                  : "blue"
+            }
+          >
+            {msg(state)}
+          </Badge>
+        </div>
+      )}
       {h && !h.at.startsWith("0001") && (
         <>
-          <div className="speed">
+          <div className="kv-row">
             <span>{t("温度")}</span>
-            {temp}
+            {h.temp >= 55 ? <Badge color="yellow">{temp}</Badge> : temp}
           </div>
-          <div className="speed">
+          <div className="kv-row">
             <span>{t("通电时间")}</span>
             {h.hours == null ? "—" : h.hours + " h"}
           </div>
@@ -381,19 +388,19 @@ function Disk({ disk, online }: { disk: Device; online: boolean }) {
               ).map(
                 ([key, n]) =>
                   n != null && (
-                    <div className="speed" key={key}>
+                    <div className="kv-row" key={key}>
                       <span>{t(key)}</span>
-                      {n}
+                      {n > 0 ? <Badge color="red">{n}</Badge> : n}
                     </div>
                   ),
               )}
             {tran === "sata" ? (
-              <div className="speed">
+              <div className="kv-row">
                 <span>{t("主轴启停 / 磁头加载")}</span>
                 {h.starts ?? "—"} / {h.loads ?? "—"}
               </div>
             ) : (
-              <div className="speed">
+              <div className="kv-row">
                 <span>{t("已用寿命 / 介质错误")}</span>
                 {h.wear == null ? "—" : h.wear + "%"} / {h.mediaErrors ?? "—"}
               </div>
@@ -414,24 +421,18 @@ function Disk({ disk, online }: { disk: Device; online: boolean }) {
         </>
       )}
       {supported && h && h.state !== "未安装 smartmontools" && (
-        <Menu>
-          <Menu.Target>
+        <Group mt="md">
+          {["short", "long"].map((a) => (
             <Button
-              mt="md"
+              key={a}
               variant="default"
               disabled={busy || !online || isFetching}
+              onClick={() => setAction(a)}
             >
-              {t("自检")}
+              {a === "short" ? t("短测") : t("长测")}
             </Button>
-          </Menu.Target>
-          <Menu.Dropdown>
-            {["short", "long"].map((a) => (
-              <Menu.Item key={a} onClick={() => setAction(a)}>
-                {a === "short" ? t("短测") : t("长测")}
-              </Menu.Item>
-            ))}
-          </Menu.Dropdown>
-        </Menu>
+          ))}
+        </Group>
       )}
       {message && <small role="status">{msg(message)}</small>}
       <Modal
@@ -478,16 +479,20 @@ const blank: Volume = {
   target: "/srv/",
   id: "",
 };
+function policyName(policy: string) {
+  return policy === "epmfs"
+    ? "已有目录中剩余空间最多"
+    : policy === "mfs"
+      ? "剩余空间最多"
+      : policy;
+}
 function Spaces({
-  selected,
-  editor,
   options,
   select,
   online,
 }: {
   options: Volume[];
-  selected?: Volume;
-  editor: React.ReactNode;
+
   select: (v: Volume) => void;
   online: boolean;
 }) {
@@ -495,48 +500,41 @@ function Spaces({
   const { data: pools, error } = usePools();
   const { data: services } = useServices();
   if (error) return <Alert color="red">{msg(error.message)}</Alert>;
-  if (!pools) return <Loader />;
+  if (!pools) return <LoadingState />;
   const members = memberPaths(pools);
   const mounted = options.filter((v) => v.action === "unmount");
   const single = mounted.filter((v) => !members.has(v.target));
   function capacity(path: string) {
     const c = services?.Volumes.find((d) => d.Path === path);
-    return (
-      c && (
-        <small>
-          {t("可用")} {size(c.availableBytes)} /{" "}
-          {size(c.availableBytes + c.usedBytes)}
-        </small>
-      )
-    );
+    return c && <Capacity {...c} />;
   }
   return (
     <Stack>
-      {!selected && (
-        <PageActions>
-          <Button disabled={!online} onClick={() => select(blank)}>
-            ＋ {t("新建存储空间")}
-          </Button>
-        </PageActions>
-      )}
-      {selected?.action === "mount" && <Paper>{editor}</Paper>}
-      {!selected && !pools.length && !single.length && (
-        <Paper>{t("暂无存储空间")}</Paper>
+      <PageActions>
+        <Button disabled={!online} onClick={() => select(blank)}>
+          ＋ {t("新建存储空间")}
+        </Button>
+      </PageActions>
+      {!pools.length && !single.length && (
+        <EmptyState>{t("暂无存储空间")}</EmptyState>
       )}
       {pools.map((p) => (
         <Paper key={p.target} style={{ overflowWrap: "anywhere" }}>
-          <div className="speed">
+          <div className="card-head">
             <b>{p.target}</b>
-            <span>
-              {t("合并")} — {p.mounted ? t("已挂载") : t("未挂载")}
-            </span>
+            <Group gap="xs">
+              <Badge color="blue">{t("合并")}</Badge>
+              <Badge color={p.mounted ? "green" : "yellow"}>
+                {p.mounted ? t("已挂载") : t("未挂载")}
+              </Badge>
+            </Group>
           </div>
           {p.mounted && capacity(p.target)}
           <Group mt="sm" gap="lg">
             <b>
               {t("成员")} ({p.members.length})
             </b>
-            <span>{p.policy}</span>
+            <span>{msg(policyName(p.policy))}</span>
             <span>
               {t("最少保留")} {p.minimum} GiB
             </span>
@@ -544,7 +542,7 @@ function Spaces({
           {p.members.map((path) => {
             const disk = mounted.find((m) => m.target === path);
             return (
-              <div key={path} className="member-row">
+              <div key={path} className="member-row pool-member">
                 <span>{path}</span>
                 <span>{disk ? "/dev/" + disk.name : t("未挂载")}</span>
                 <span>{disk?.fs}</span>
@@ -563,7 +561,6 @@ function Spaces({
               </Button>
             ))}
           </Group>
-          {selected?.pool?.target === p.target && editor}
         </Paper>
       ))}
       {single.map((v) => (
@@ -572,11 +569,14 @@ function Spaces({
           data-device={v.name}
           style={{ overflowWrap: "anywhere" }}
         >
-          <div className="speed">
+          <div className="card-head">
             <b>{v.target}</b>
-            <span>
-              {t("独立")} — {v.fs} — /dev/{v.name}
-            </span>
+            <Group gap="xs">
+              <Badge color="blue">{t("独立")}</Badge>
+              <Badge color="green">{t("已挂载")}</Badge>
+              <span>{v.fs}</span>
+              <span>/dev/{v.name}</span>
+            </Group>
           </div>
           {capacity(v.target)}
           <Button
@@ -587,7 +587,6 @@ function Spaces({
           >
             {t("卸载")}
           </Button>
-          {selected?.action === "unmount" && selected.name === v.name && editor}
         </Paper>
       ))}
     </Stack>
@@ -679,6 +678,7 @@ function VolumeEditor({
           true,
         );
         await refreshStorage();
+        notify();
         reset();
         close();
       }
@@ -689,6 +689,28 @@ function VolumeEditor({
     } finally {
       setBusy(false);
     }
+  }
+  const danger = unmount || plan.action === "delete";
+  useEffect(() => {
+    if (danger) void submit();
+  }, []);
+  const valid = (path: string) =>
+    /^\/srv\/[a-zA-Z0-9][a-zA-Z0-9_]{0,47}$/.test(path);
+  const invalidPool =
+    pool &&
+    (pool.members.length < (creating ? 2 : 1) ||
+      pool.members.length > 32 ||
+      pool.members.includes(pool.target) ||
+      new Set(pool.members).size !== pool.members.length ||
+      pool.members.some((m) => !valid(m)) ||
+      pool.minimum > 1048576);
+  function back() {
+    if (busy || review.busy) return;
+    if (review.panel) review.back();
+    else if (token && !danger) {
+      setToken("");
+      setConfirm("");
+    } else cancel();
   }
   const form = (
     <Stack inert={busy} style={{ overflowWrap: "anywhere" }}>
@@ -744,6 +766,14 @@ function VolumeEditor({
             <>
               <TextInput
                 label={t("挂载目录")}
+                error={
+                  plan.target !== "/srv/" && !valid(plan.target)
+                    ? t("挂载目录格式无效")
+                    : undefined
+                }
+                description={t(
+                  "/srv/ 后接 1–48 位字母、数字或下划线，以字母或数字开头",
+                )}
                 value={pool.target}
                 disabled={busy || plan.action !== "create"}
                 onChange={(e) => change({ target: e.currentTarget.value })}
@@ -790,6 +820,11 @@ function VolumeEditor({
                       {checked && (
                         <TextInput
                           label={t("成员挂载点") + " — " + v.name}
+                          error={
+                            !valid(checked.target)
+                              ? t("挂载目录格式无效")
+                              : undefined
+                          }
                           disabled={busy}
                           value={checked.target}
                           onChange={(e) =>
@@ -844,7 +879,7 @@ function VolumeEditor({
                 </div>
               ))}
               <div>
-                {pool.policy} — {pool.minimum} GiB
+                {msg(policyName(pool.policy))} — {pool.minimum} GiB
               </div>
               {plan.action !== "create" && (
                 <Alert color="yellow">
@@ -858,14 +893,11 @@ function VolumeEditor({
         <>
           {plan.name && (
             <>
-              {(!format || token) && (
-                <>
-                  <b>
-                    /dev/{plan.name} — {size(plan.size)}
-                  </b>
-                  <div>{plan.id}</div>
-                </>
-              )}
+              <div className="kv-row">
+                <b>/dev/{plan.name}</b>
+                {size(plan.size)}
+              </div>
+              <code>{plan.id}</code>
               {format && !token ? (
                 <Select
                   label={t("文件系统")}
@@ -891,6 +923,14 @@ function VolumeEditor({
           ) : (
             <TextInput
               label={t("挂载目录")}
+              error={
+                plan.target !== "/srv/" && !valid(plan.target)
+                  ? t("挂载目录格式无效")
+                  : undefined
+              }
+              description={t(
+                "/srv/ 后接 1–48 位字母、数字或下划线，以字母或数字开头",
+              )}
               value={plan.target}
               disabled={busy}
               onChange={(e) =>
@@ -916,94 +956,52 @@ function VolumeEditor({
       )}
       {token && changes && <Diff changes={changes} />}
       {error && <Alert color="red">{msg(error)}</Alert>}
-      {!token && !unmount && plan.action !== "delete" ? (
-        dirty && (
-          <ActionBar
-            reset={() => {
-              setPlan(volume);
-              setError("");
-            }}
-            apply={submit}
-            busy={busy}
-            disabled={
-              !online ||
-              (format && !plan.fs) ||
-              (creating && (pool ? pool.members.length < 2 : !plan.name))
-            }
-          />
-        )
-      ) : (
-        <Group justify="flex-end">
-          <Button
-            data-autofocus
-            variant="default"
-            disabled={busy}
-            onClick={cancel}
-          >
-            {t("取消")}
-          </Button>
-          {token && (
-            <Button
-              variant="default"
-              disabled={busy}
-              onClick={() => {
-                setToken("");
-                setConfirm("");
-              }}
-            >
-              {t("返回")}
-            </Button>
-          )}
-          <Button
-            loading={busy}
-            color={
-              token && (format || unmount || plan.action === "delete")
-                ? "red"
-                : undefined
-            }
-            disabled={
-              !online ||
-              (!!token && format && confirm !== plan.id) ||
-              (creating &&
-                (pool
-                  ? pool.members.length < 2 ||
-                    new Set(pool.members).size !== pool.members.length
-                  : !plan.name))
-            }
-            onClick={submit}
-          >
-            {token ? t("确认{action}").replace("{action}", title) : t("预览")}
-          </Button>
-        </Group>
+      {invalidPool && dirty && pool?.members.length !== 0 && !token && (
+        <Alert color="yellow">{t("请核对成员数量和挂载点")}</Alert>
       )}
+      <Group justify="end" key={token || "form"}>
+        <Button
+          data-autofocus
+          autoFocus={!!token}
+          variant="default"
+          disabled={busy}
+          onClick={back}
+        >
+          {token && !danger ? t("返回") : t("取消")}
+        </Button>
+        <Button
+          loading={busy || review.busy}
+          color={token && (format || danger) ? "red" : undefined}
+          disabled={
+            !online ||
+            (!danger &&
+              (!dirty ||
+                (format
+                  ? !plan.fs
+                  : !valid(plan.target) ||
+                    (pool ? invalidPool : !plan.name)))) ||
+            (!!token && format && confirm !== plan.id)
+          }
+          onClick={submit}
+        >
+          {token
+            ? t("确认{action}").replace("{action}", title)
+            : danger
+              ? t("重试")
+              : t("预览")}
+        </Button>
+      </Group>
     </Stack>
   );
-  const danger = unmount || plan.action === "delete";
   return (
-    <>
-      {!danger && !token && (
-        <InlineEditor title={title} close={cancel}>
-          {form}
-        </InlineEditor>
-      )}
-      <Modal
-        centered
-        opened={!!token || danger || !!review.panel}
-        closeOnClickOutside={false}
-        onClose={() => {
-          if (busy || review.busy) return;
-          if (danger) cancel();
-          else {
-            review.back();
-            setToken("");
-            setConfirm("");
-          }
-        }}
-        title={review.panel ? t("变更预览") : title}
-        closeButtonProps={{ "aria-label": t("关闭窗口") }}
-      >
-        {review.panel ?? (token || danger ? form : null)}
-      </Modal>
-    </>
+    <Modal
+      opened
+      returnFocus={false}
+      onClose={back}
+      title={review.panel ? t("变更预览") : title}
+      closeButtonProps={{ "aria-label": t("关闭窗口") }}
+    >
+      {review.panel ?? form}
+    </Modal>
   );
 }

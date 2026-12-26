@@ -110,10 +110,11 @@ export function LanguagePicker() {
   const { choice, select } = useContext(Language)!;
   const { t } = useLocale();
   return (
-    <div className="speed">
+    <div className="kv-row language">
       <label htmlFor="language">{t("语言")}</label>
       <NativeSelect
         id="language"
+        aria-label={t("语言")}
         size="sm"
         value={choice}
         onChange={(event) => select(preference(event.currentTarget.value))}
