@@ -419,7 +419,7 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
         Revision: draft.revision,
       },
       summary: enabled
-        ? t("确认后将自动关机。请先在固件中启用 RTC 唤醒。")
+        ? t("自动关机需在固件中启用 RTC 唤醒")
         : t("停用自动关机"),
       feature: enabled && plan.Hosts ? "ping" : "",
     });

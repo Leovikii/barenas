@@ -58,33 +58,6 @@ func Targets(ctx context.Context) ([]Target, error) {
 	return targets, nil
 }
 
-// ConfiguredTargets includes offline volumes. Never use it to authorize writes or startup.
-func ConfiguredTargets() ([]Target, error) {
-	data, err := os.ReadFile("/etc/fstab")
-	if err != nil {
-		return nil, err
-	}
-	return configuredTargets(string(data)), nil
-}
-
-func configuredTargets(table string) []Target {
-	var targets []Target
-	for _, row := range strings.Split(table, "\n") {
-		f := strings.Fields(row)
-		if len(f) != 6 || !mountPoint.MatchString(f[1]) || f[2] != "ext4" && f[2] != "xfs" {
-			continue
-		}
-		v := Volume{ID: strings.TrimPrefix(f[0], "UUID="), Target: f[1], FS: f[2]}
-		if uuid.MatchString(v.ID) && line(v) == row {
-			targets = append(targets, Target{v.Target, f[0]})
-		}
-	}
-	for _, p := range parsePools(table) {
-		targets = append(targets, Target{p.Target, strings.TrimPrefix(p.Target, "/srv/")})
-	}
-	return targets
-}
-
 func checkConsumers(ctx context.Context, target string) error {
 	_, engine := os.Stat("/usr/bin/dockerd")
 	_, socket := os.Stat("/run/docker.sock")

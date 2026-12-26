@@ -1,4 +1,4 @@
-"""Check the three starter projects using the installed Docker Compose CLI."""
+"""Check the four starter projects using the installed Docker Compose CLI."""
 import configparser
 import json
 import os
@@ -8,6 +8,7 @@ import subprocess
 root = Path(__file__).resolve().parents[1] / "templates/docker"
 cli = [os.environ["COMPOSE_CLI"]] if "COMPOSE_CLI" in os.environ else ["docker", "compose"]
 expected = {
+    "dockge": {"/app/data":"data", "/opt/docker":"/opt/docker", "/var/run/docker.sock":"/var/run/docker.sock"},
     "qbittorrent": {"/config": "config", "/downloads_temp": "incomplete", "/storage": "/srv/volume/Downloads"},
     "peerbanhelper": {"/app/data": "data"},
     "openlist": {"/opt/openlist/data": "data"},
@@ -26,6 +27,8 @@ for name, paths in expected.items():
     assert {v["target"]: Path(v["source"]) for v in service["volumes"]} == {
         dest: directory / source for dest, source in paths.items()
     }
+    if name == "dockge":
+        assert service["environment"]["DOCKGE_STACKS_DIR"] == "/opt/docker"
     for volume in service["volumes"]:
         assert volume["type"] == "bind" and volume["bind"]["create_host_path"] is False
 
@@ -45,4 +48,4 @@ assert categories == {
     name: {"save_path": "/storage/" + ("Moive" if name == "Movie" else name)}
     for name in ("Anime", "JAV", "Movie", "TV Show", "Webrip")
 }
-print("PASS: three Compose projects, required download mount, qBittorrent defaults and category paths")
+print("PASS: four Compose projects, required download mount, qBittorrent defaults and category paths")

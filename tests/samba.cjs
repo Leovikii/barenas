@@ -33,7 +33,7 @@ async function main() {
     await click(phase === "create" ? "创建并登录" : "登录");
     await click("文件共享");
     if (phase === "create") {
-      await click("启动服务");
+      await page.getByRole("switch", { name: "Samba 服务" }).press("Space");
       await click("确认安装");
       await dialog.waitFor({ state: "hidden", timeout: 235000 });
       await tab("用户");
@@ -109,8 +109,10 @@ async function main() {
       await tab("网络发现");
       await page.getByRole("switch", { name: "Windows 网络发现" }).click();
       await apply("应用");
-      for (const name of ["停止服务", "启动服务"]) {
-        await click(name);
+      for (const checked of [true, false]) {
+        const service = page.getByRole("switch", { name: "Samba 服务" });
+        assert.equal(await service.isChecked(), checked);
+        await service.click();
         await apply();
       }
       const final = await (

@@ -21,11 +21,9 @@ const sources = {
 };
 export default function Logs({
   revision,
-  project,
   initialSource = "barenas",
 }: {
   revision: number;
-  project?: string;
   initialSource?: keyof typeof sources;
 }) {
   const { t, msg } = useLocale();
@@ -38,9 +36,7 @@ export default function Logs({
     let valid = true;
     set([]);
     report("");
-    const path = project
-      ? "logs?project=" + encodeURIComponent(project)
-      : "logs?source=" + encodeURIComponent(source);
+    const path = "logs?source=" + encodeURIComponent(source);
     function update(v: { Error: string; Lines: string[] }) {
       if (!valid) return;
       if (
@@ -75,7 +71,7 @@ export default function Logs({
       valid = false;
       stream.close();
     };
-  }, [source, follow, revision, project]);
+  }, [source, follow, revision]);
   useEffect(() => {
     if (follow && view.current)
       view.current.scrollTop = view.current.scrollHeight;
@@ -83,20 +79,18 @@ export default function Logs({
   return (
     <Stack>
       <Group justify="space-between">
-        {!project && (
-          <Select
-            aria-label={t("日志来源")}
-            value={source}
-            data={Object.entries(sources).map(([value, label]) => ({
-              value,
-              label: msg(label),
-            }))}
-            allowDeselect={false}
-            onChange={(v) => {
-              if (v) select(v);
-            }}
-          />
-        )}
+        <Select
+          aria-label={t("日志来源")}
+          value={source}
+          data={Object.entries(sources).map(([value, label]) => ({
+            value,
+            label: msg(label),
+          }))}
+          allowDeselect={false}
+          onChange={(v) => {
+            if (v) select(v);
+          }}
+        />
         <Switch
           label={t("实时跟随")}
           checked={follow}

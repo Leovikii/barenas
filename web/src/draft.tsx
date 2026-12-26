@@ -1,5 +1,5 @@
 import { useLocale } from "./locale";
-import { Button, Group, Text, Portal } from "@mantine/core";
+import { Button, Group, Text, Portal, Switch } from "@mantine/core";
 import {
   createContext,
   useContext,
@@ -59,28 +59,42 @@ export function ServiceHeader({
   name,
   installed,
   running,
+  failed,
   disabled,
   toggle,
 }: {
   name: string;
   installed: boolean;
   running: boolean;
+  failed: boolean;
   disabled: boolean;
   toggle: () => void;
 }) {
   const { t } = useLocale();
   return (
-    <Group justify="space-between" gap="xs">
-      <Group gap="sm">
-        <b>{name}</b>
-        <Text size="sm" c={running ? "var(--green)" : "dimmed"}>
-          ● {!installed ? t("未安装") : running ? t("运行中") : t("已停止")}
-        </Text>
-      </Group>
-      <Button size="xs" variant="default" disabled={disabled} onClick={toggle}>
-        {running ? t("停止服务") : t("启动服务")}
-      </Button>
-    </Group>
+    <Portal target="#service-status">
+      <Switch
+        aria-label={name}
+        labelPosition="left"
+        checked={running}
+        disabled={disabled}
+        onChange={toggle}
+        label={
+          <Text
+            size="sm"
+            c={failed ? "red" : running ? "var(--green)" : "dimmed"}
+          >
+            {!installed
+              ? t("未安装")
+              : failed
+                ? t("异常")
+                : running
+                  ? t("运行中")
+                  : t("已停止")}
+          </Text>
+        }
+      />
+    </Portal>
   );
 }
 
@@ -169,50 +183,6 @@ export function useUnloadWarning(dirty: boolean, sensitive = false) {
   }, [dirty, sensitive]);
 }
 
-export function useDiscard(dirty: boolean) {
-  const { t } = useLocale();
-  const [pending, ask] = useState<() => void>();
-  useUnloadWarning(dirty, true);
-  function guard(action: () => void) {
-    if (dirty) ask(() => action);
-    else action();
-  }
-  const prompt = dirty && pending && (
-    <Group gap="xs">
-      <Text role="status" size="sm" c="dimmed">
-        {t("有未应用的修改")}
-      </Text>
-      {pending && (
-        <>
-          <Button size="xs" variant="default" onClick={() => ask(undefined)}>
-            {t("继续编辑")}
-          </Button>
-          <Button
-            size="xs"
-            color="red"
-            onClick={() => {
-              ask(undefined);
-              pending();
-            }}
-          >
-            {t("放弃修改")}
-          </Button>
-        </>
-      )}
-    </Group>
-  );
-  useEffect(() => {
-    if (!dirty) ask(undefined);
-  }, [dirty]);
-  return {
-    guard,
-    prompt,
-    editor: {
-      closeButtonProps: { "aria-label": t("关闭窗口") },
-      closeOnClickOutside: !dirty,
-    },
-  };
-}
 export function useField<T>(id: string, current: T) {
   const [entry, set] = useMemory<{ base: T; value: T } | undefined>(
     id,

@@ -18,7 +18,6 @@ digest=$(sha256sum "$pkg")
 [ "${digest%% *}" = "$2" ] && [ "$(dpkg-deb -f "$pkg" Package)" = barenas ] || { echo "$verify" >&2; exit 1; }
 chmod 755 "$dir"
 chmod 644 "$pkg"
-apt-get --no-remove install "$pkg"
-systemctl start barenas.service
+apt-get install "$pkg"
 barenas status
 printf 'http://%s/\n' "$(hostname)"

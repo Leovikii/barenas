@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 )
 
-const Version = "0.1.0-dev.23"
+const Version = "0.1.0-dev.26"
 
 func Decode(r io.Reader, v any) error {
 	d := json.NewDecoder(r)

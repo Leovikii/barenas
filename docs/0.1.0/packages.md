@@ -2,7 +2,7 @@
 
 2026-12-26，dev.8 amd64。逐组从同一份 Debian 13 nocloud 镜像的 dpkg 状态解析。下表列出测试仓库下载清单，包含测试客户端的依赖。不同功能独立验收，重复项目在实际主机上只安装一次。已有 e2fsprogs 1.47.2-3+b12、ethtool 1:6.14.2-1 直接复用。仅测试项不由 BareNAS 安装。
 
-[通用脚本](../../tests/guest.sh)及 [Docker 脚本](../../tests/docker.sh)采用 `apt-get --no-install-recommends` 和来宾系统的包清单。Debian 来源为 [主仓库](https://deb.debian.org/debian/)与[安全更新仓库](https://security.debian.org/debian-security/)。四个 Docker 安装包来自[官方 Debian 仓库](https://download.docker.com/linux/debian/)，[来源核验](dev.3.md#docker-项目管理)后以本地文件提供。来宾机隔离运行，只从临时离线仓库安装。实际部署使用当前软件源候选版本，不锁定此表。
+下表为 dev.8 历史记录，当时跳过了推荐包。自 dev.26 起，[通用脚本](../../tests/guest.sh)及 [Docker 脚本](../../tests/docker.sh)按来宾包清单解析依赖，沿用 APT 推荐策略。Debian 来源为 [主仓库](https://deb.debian.org/debian/)与[安全更新仓库](https://security.debian.org/debian-security/)。四个 Docker 安装包来自[官方 Debian 仓库](https://download.docker.com/linux/debian/)，[来源核验](dev.3.md#docker-项目管理)后以本地文件提供。来宾机隔离运行，只从临时离线仓库安装。实际部署使用当前软件源候选版本，不锁定此表。
 
 | 功能 | 包名 | 版本 | 来源 | 类别 |
 | --- | --- | --- | --- | --- |

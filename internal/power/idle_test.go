@@ -3,6 +3,14 @@ package power
 import "testing"
 
 func TestOptions(t *testing.T) {
+	defaults, err := options("START_HD_IDLE=false\n#HD_IDLE_OPTS=\"-i 180\"")
+	if err != nil || defaults != nil {
+		t.Fatal("expected package defaults")
+	}
+	off, err := options(prefix + "\"")
+	if err != nil || off == nil || len(off) != 0 {
+		t.Fatal("explicit zero is not the package default")
+	}
 	const id = "0x5000000000000001"
 	const good = prefix + " -a /dev/disk/by-id/wwn-" + id + " -i 1800\""
 	v, e := options("# comment\nSTART_HD_IDLE=true\n" + good)

@@ -873,7 +873,6 @@ function VolumeEditor({
                   allowDeselect={false}
                   disabled={busy}
                   placeholder={t("请选择文件系统")}
-                  description={t("格式化后需单独挂载")}
                   value={plan.fs || null}
                   onChange={(fs) => fs && setPlan({ ...plan, fs })}
                 />

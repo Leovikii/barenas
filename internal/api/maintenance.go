@@ -15,7 +15,7 @@ func (s *Server) maintenance(w http.ResponseWriter, r *http.Request) {
 	send(w, 200, maintenance.Inspect(ctx))
 }
 func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
-	req := maintenance.Request{Project: r.URL.Query().Get("project"), Source: r.URL.Query().Get("source"), Follow: r.URL.Query().Get("follow") == "1"}
+	req := maintenance.Request{Source: r.URL.Query().Get("source"), Follow: r.URL.Query().Get("follow") == "1"}
 	conn, e := (&net.Dialer{Timeout: time.Second}).DialContext(r.Context(), "unix", "/run/barenas-helper.sock")
 	if e != nil {
 		fail(w, 503, "日志助手不可用")

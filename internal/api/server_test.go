@@ -264,6 +264,16 @@ type slowStream struct {
 
 func (s slowStream) Flush() { <-s.release }
 
+func TestDockerRejectsProjectManagement(t *testing.T) {
+	for _, body := range []string{`{"Action":"save"}`, `{"Action":"update"}`, `{"Action":"delete"}`, `{"Action":"deploy","Template":"dockge","yaml":"services: {}"}`, `{"Action":"deploy","env":"COMPOSE_FILE=other"}`} {
+		w := httptest.NewRecorder()
+		new(Server).docker(w, httptest.NewRequest("POST", "/docker", strings.NewReader(body)))
+		if w.Code != 400 {
+			t.Fatal(body, w.Code)
+		}
+	}
+}
+
 func TestDockerProgress(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := httptest.NewRequest("GET", "/events", nil)
@@ -275,11 +285,11 @@ func TestDockerProgress(t *testing.T) {
 		var state docker.State
 		done := make(chan error, 1)
 		go func() { done <- s.readDocker(json.NewDecoder(reader), &state) }()
-		io.WriteString(writer, `{"Stage":"demo · 拉取镜像"}`)
+		io.WriteString(writer, `{"Stage":"demo — 部署中"}`)
 		synctest.Wait()
 		go s.stream(w, r)
 		synctest.Wait()
-		if !strings.Contains(w.Body.String(), "event: docker.progress\ndata: demo · 拉取镜像\n\n") {
+		if !strings.Contains(w.Body.String(), "event: docker.progress\ndata: demo — 部署中\n\n") {
 			t.Fatal(w.Body.String())
 		}
 		io.WriteString(writer, `{"Error":"failed","env":"SECRET"}`)

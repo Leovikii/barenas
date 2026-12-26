@@ -11,14 +11,20 @@ import (
 
 func (s *Server) docker(w http.ResponseWriter, r *http.Request) {
 	req := docker.Request{Action: "list"}
+	if r.Method == "GET" && r.URL.Query().Has("presets") {
+		req.Action = "presets"
+	}
 	if r.Method == "POST" {
+		req.Action = ""
 		if config.Decode(http.MaxBytesReader(w, r.Body, 131072), &req) != nil {
 			fail(w, 400, "请求格式错误")
 			return
 		}
-		if req.Action != "edit" {
-			defer s.notifyStorage()
+		if req.Action != "deploy" && req.Action != "enable" && req.Action != "disable" {
+			fail(w, 400, "请求格式错误")
+			return
 		}
+		defer s.notifyStorage()
 	}
 	var state docker.State
 	if !exchange(w, r, map[string]any{"docker": req}, 225*time.Second, func(d *json.Decoder) error {

@@ -35,6 +35,7 @@ type Share = Target & {
 type State = {
   installed: boolean;
   running: boolean;
+  failed: boolean;
   discovery: boolean;
   discoveryInstalled: boolean;
   targets: Target[];
@@ -69,9 +70,13 @@ async function read(): Promise<State> {
   const v = await call("shares");
   if (
     !v ||
-    !["installed", "running", "discovery", "discoveryInstalled"].every(
-      (k) => typeof v[k] === "boolean",
-    ) ||
+    ![
+      "installed",
+      "running",
+      "failed",
+      "discovery",
+      "discoveryInstalled",
+    ].every((k) => typeof v[k] === "boolean") ||
     typeof v.revision !== "string" ||
     !names(v.users) ||
     !Array.isArray(v.targets) ||
@@ -180,7 +185,7 @@ export default function Shares({ online }: { online: boolean; tab: string }) {
           else if (!s?.installed) modify({ ...draft, revision: next.revision });
         },
         a === "service" && !draft.enabled
-          ? t("停止 Samba 将中断共享连接。")
+          ? t("停止 Samba 会断开共享连接")
           : msg(titles[draft.action]) +
               " — " +
               (draft.share.name ||
@@ -312,16 +317,14 @@ export default function Shares({ online }: { online: boolean; tab: string }) {
       {conflict && <Alert color="yellow">{t("配置已变化，请重新打开")}</Alert>}
       {message && <Alert color="red">{msg(message)}</Alert>}
       {error && <Alert color="red">{msg(error.message)}</Alert>}
-      <Paper>
-        <ServiceHeader
-          name={t("Samba 服务")}
-          installed={s.installed}
-          running={s.running}
-          disabled={disabled || !!draft}
-          toggle={() => open("service", empty, "", !s.running)}
-        />
-      </Paper>
-
+      <ServiceHeader
+        failed={s.failed}
+        name={t("Samba 服务")}
+        installed={s.installed}
+        running={s.running}
+        disabled={disabled || !!draft}
+        toggle={() => open("service", empty, "", !s.running)}
+      />
       <Tabs.Panel value="shares">
         <Stack>
           {!draft && (

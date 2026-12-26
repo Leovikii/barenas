@@ -104,10 +104,13 @@ func setup(ctx context.Context, c *native.Changes) error {
 		return nil
 	}
 	ctl := func(args ...string) bool { return command(ctx, "systemctl", args...) }
-	if !ctl("stop", "nut-driver-enumerator.path") {
-		return notBlank
+	const watch = "nut-driver-enumerator.path"
+	if ctl("is-active", "--quiet", watch) {
+		if !ctl("stop", watch) {
+			return notBlank
+		}
+		defer ctl("start", watch)
 	}
-	defer ctl("start", "nut-driver-enumerator.path")
 	const dir = "/etc/nut/"
 	done := []string{}
 	success := false

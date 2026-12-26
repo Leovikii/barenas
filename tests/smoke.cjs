@@ -738,23 +738,37 @@ async function main() {
     await page.route("**/api/v1/preview/docker", (route) =>
       route.fulfill({ json: { Actions: [], Files: [] } }),
     );
-    let revision = "one";
-    await page.route("**/api/v1/docker", (route) =>
+    const fixture = {
+      Containers: [
+        { Name: "demo", State: "running", Ports: "0.0.0.0:5001->5001/tcp" },
+      ],
+      Targets: targets,
+      Space: Object.fromEntries(targets.map((x) => [x.path, 2048])),
+      Presets: { dockge: "", qbittorrent: "", openlist: "", peerbanhelper: "" },
+      Installed: true,
+      Running: true,
+      Failed: false,
+      ListError: false,
+    };
+    await page.route("**/api/v1/components", (route) =>
+      route.fulfill({
+        json: {
+          Groups: [],
+          Installed: {},
+          Features: { docker: [] },
+          DockerSource: true,
+        },
+      }),
+    );
+    await page.route("**/api/v1/docker*", (route) =>
       route.request().method() === "POST"
-        ? route.fulfill({ json: { yaml: "services: {}", env: "" } })
-        : route.fulfill({
+        ? route.fulfill({
+            status: 409,
             json: {
-              Projects: [
-                { Name: "demo", Revision: revision, Status: "running" },
-              ],
-              Targets: targets,
-              Space: Object.fromEntries(targets.map((x) => [x.path, 2048])),
-              Running: true,
-              Enabled: true,
-              Version: "fixture",
-              Compose: "fixture",
+              error: "部署失败，可重试。备份位于 /opt/docker/.dockge-123",
             },
-          }),
+          })
+        : route.fulfill({ json: fixture }),
     );
     const focused = async (locator) =>
       locator.evaluate((el) => el === document.activeElement);
@@ -770,96 +784,80 @@ async function main() {
       await page
         .getByRole("dialog", { name: "BareNAS" })
         .waitFor({ state: "hidden" });
-      await button("删除项目").press("Enter");
+      await page.getByText("demo", { exact: true }).waitFor();
+      assert.equal(await page.locator("table button").count(), 0);
+      await page.getByRole("switch", { name: "Docker 服务" }).press("Space");
       await page.waitForSelector("button[data-autofocus]:focus");
       assert(await focused(button("返回")));
       await page.keyboard.press("Enter");
       await page.getByRole("dialog").waitFor({ state: "hidden" });
-      await button("＋ 新建项目").click();
-      await page.getByLabel("项目名").fill("discard");
-      await page.getByText("有未应用的修改").waitFor();
-      assert.equal(await page.getByRole("dialog").count(), 0);
-      await button("复位").click();
-      assert.equal(await page.getByLabel("项目名").inputValue(), "");
-      await page.getByLabel("项目名").fill("newproject");
-      const yaml = page.getByLabel("compose.yml");
-      await yaml.fill("services: {}");
-      if (width === 375) {
-        const current = page.url();
-
-        await page.goBack();
-        await page.waitForURL(current);
-        assert.equal(await yaml.inputValue(), "services: {}");
-        const warning = page.waitForEvent("dialog");
-        const reload = page.reload().catch(() => null);
-        const dialog = await warning;
-        assert.equal(dialog.type(), "beforeunload");
-        await dialog.dismiss();
-        await reload;
-        assert.equal(await yaml.inputValue(), "services: {}");
-      }
-      await page.setViewportSize({
-        width: width === 375 ? 1280 : 375,
-        height: 760,
-      });
-      assert(await focused(yaml));
-      await require("./draft.cjs")(page, yaml);
-      await page.getByLabel("模板").filter({ visible: true }).first().click();
-      await page.getByRole("option", { name: "OpenList" }).click();
-      await button("继续编辑").click();
-      assert.equal(await yaml.inputValue(), "services: {}");
-      await button("复位").click();
-      await button("收起").click();
-
+      await tab("预设").click();
+      await page.getByText("/srv/media/Downloads", { exact: true }).waitFor();
+      await page
+        .getByText("/opt/docker/qbittorrent/incomplete", { exact: true })
+        .waitFor();
+      assert(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
+      await page.screenshot({ path: "build/presets24-" + width + ".png" });
+      await button("部署").first().press("Enter");
+      await page.getByText(/Docker socket/).waitFor();
+      await button("确认应用").click();
+      await page
+        .getByText("部署失败，可重试。备份位于 /opt/docker/.dockge-123")
+        .waitFor();
+      await page.keyboard.press("Escape");
       await page.getByRole("dialog").waitFor({ state: "hidden" });
+      await page
+        .getByLabel("下载目录")
+        .filter({ visible: true })
+        .first()
+        .click();
+      await page.getByRole("option", { name: new RegExp("^/srv/a ") }).click();
+      await page.getByText("/srv/a/Downloads", { exact: true }).waitFor();
       await visit("总览");
-      console.log("PASS arrows, draft, resize and cancel focus", width);
+      console.log(
+        "PASS Docker presets, keyboard and service confirmation",
+        width,
+      );
     }
+    await visit("系统设置");
+    await page.locator("#language").selectOption("en");
     await visit("Docker");
-    await button("＋ 新建项目").click();
-    await page.getByLabel("模板").filter({ visible: true }).first().click();
-    await page.getByRole("option", { name: "qBittorrent" }).click();
-    await page.getByText("/srv/media/Downloads", { exact: true }).waitFor();
+    await tab("Apps").waitFor();
+    await tab("Presets").click();
+    await page.getByRole("switch", { name: "Docker service" }).waitFor();
+    await button("Deploy").first().click();
+    await page.getByText(/root access/).waitFor();
+    await button("Confirm changes").click();
     await page
-      .getByText("/opt/docker/qbittorrent/incomplete", { exact: true })
+      .getByText(
+        "Deployment failed. Retry when ready. Backup saved in /opt/docker/.dockge-123",
+      )
       .waitFor();
-    await page.getByLabel("下载目录").filter({ visible: true }).first().click();
-    await page
-      .getByRole("listbox", { name: "下载目录" })
-      .getByText("合并成员", { exact: true })
-      .waitFor();
-    await page.getByRole("option", { name: /^\/srv\/a / }).click();
-    await page.getByText("/srv/a/Downloads", { exact: true }).waitFor();
-    await button("复位").click();
-    await button("收起").click();
-
-    await dialog21.waitFor({ state: "hidden" });
-    console.log(
-      "PASS merged capacity, download default, member override and system cache",
+    await button("Back").click();
+    await page.route("**/api/v1/docker", (route) =>
+      route.request().method() === "POST"
+        ? route.fulfill({ status: 409, json: { error: "Docker 已停止" } })
+        : route.fallback(),
     );
-    await button("编辑").click();
-    await page.getByRole("switch", { name: "显示配置与敏感值" }).click();
-    const editor = page.getByLabel("compose.yml");
-    await editor.fill("services: {}\n# offline draft");
+    await button("Deploy").first().click();
+    await button("Confirm changes").click();
+    await page.getByText("Docker is stopped").waitFor();
+    await button("Back").click();
     proc.kill();
     await once(proc, "exit");
     await page.locator(".offline").waitFor();
-    assert(await button("保存").isDisabled());
-    revision = "two";
+    assert(await button("Deploy").first().isDisabled());
     proc = service();
     await ready();
     await page.locator(".online").waitFor({ timeout: 12000 });
-    await page.getByText(/配置已更新/).waitFor();
-    assert(await button("保存").isDisabled());
-    assert.equal(await editor.inputValue(), "services: {}\n# offline draft");
-    await button("复位").click();
-    await button("收起").click();
-
-    await page.getByRole("dialog").waitFor({ state: "hidden" });
-    console.log(
-      "PASS draft retained after service restart and simulated remote edit",
-    );
-    await page.unroute("**/api/v1/docker");
+    await visit("Settings");
+    await page.locator("#language").selectOption("zh-CN");
+    await page.unroute("**/api/v1/docker*");
+    await page.unroute("**/api/v1/components");
     await other.evaluate(() => window.dispatchEvent(new Event("offline")));
     assert.equal(
       (await other.request.get(url + "/api/v1/overview")).status(),

@@ -40,8 +40,8 @@ const controls = {
 type Control = keyof typeof controls;
 const actions = {
   ...controls,
-  setup: "连接 USB UPS",
-  apply: "设置断电保护",
+  setup: "启用 NUT 低电量关机",
+  apply: "断电后任一阈值触发关机，0 表示停用",
   disable: "停用附加保护",
 };
 type Action = keyof typeof actions;
@@ -130,13 +130,7 @@ function Settings({
         async () => {
           await reload();
         },
-        Action === "apply"
-          ? t("电池供电时，任一阈值触发关机。填 0 停用该项。")
-          : Action === "setup"
-            ? t("检测一台 USB HID 设备并启用 NUT 低电量关机保护。")
-            : Action === "disable"
-              ? t("保留 NUT 原生低电量保护。")
-              : msg(actions[Action]),
+        msg(actions[Action]),
       );
     } catch (e) {
       report((e as Error).message);

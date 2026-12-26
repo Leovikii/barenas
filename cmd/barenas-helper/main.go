@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"io"
 	"os"
-	"os/exec"
 	"slices"
 	"time"
 )
@@ -49,7 +48,7 @@ func main() {
 		case request.Samba != nil && slices.Contains([]string{"create", "edit", "delete"}, request.Samba.Action):
 			request.Samba.Preview = &c
 			c.Error = samba.Handle(ctx, *request.Samba).Error
-		case request.Docker != nil && slices.Contains([]string{"save", "deploy", "update", "delete"}, request.Docker.Action):
+		case request.Docker != nil && request.Docker.Action == "deploy":
 			request.Docker.Preview = &c
 			c.Error = docker.Handle(ctx, *request.Docker, func(string) {}).Error
 		default:
@@ -69,11 +68,7 @@ func main() {
 		}
 		result = state
 	} else if request.Logs != nil {
-		if request.Logs.Project != "" {
-			docker.Logs(ctx, *request.Logs, os.Stdout)
-		} else {
-			maintenance.Logs(ctx, *request.Logs, os.Stdout)
-		}
+		maintenance.Logs(ctx, *request.Logs, os.Stdout)
 		return
 	} else if request.Power != nil {
 		result = power.Handle(ctx, *request.Power)
@@ -104,25 +99,9 @@ func install(ctx context.Context, r native.Selection) bool {
 	if slices.Contains(r.Features, "docker") && !status.DockerSource && docker.PrepareSource() != nil {
 		return false
 	}
-	idle := slices.Contains(r.Packages, "hd-idle")
-	ctl := func(args ...string) bool {
-		return exec.CommandContext(ctx, "/usr/bin/systemctl", append(args, "hd-idle.service")...).Run() == nil
-	}
-	// Prevent the package's default policy from reaching all disks.
-	if idle {
-		if _, err := os.Lstat("/run/systemd/system/hd-idle.service"); !os.IsNotExist(err) || !ctl("mask", "--runtime") {
-			return false
-		}
-	}
-	ok := native.Install(ctx, r.Packages)
-	if idle {
-		if !ctl("unmask", "--runtime") {
-			return false
-		}
-		if _, err := os.Stat("/usr/sbin/hd-idle"); err == nil && !ctl("disable", "--now") {
-			return false
-		}
+	if !native.Install(ctx, r.Packages) {
+		return false
 	}
 	after, e := native.Components(ctx)
-	return ok && e == nil && !slices.ContainsFunc(r.Packages, func(p string) bool { return !after.Installed[p] })
+	return e == nil && !slices.ContainsFunc(r.Packages, func(p string) bool { return !after.Installed[p] })
 }

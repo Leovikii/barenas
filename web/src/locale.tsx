@@ -37,11 +37,13 @@ function systemLanguage(): Locale {
 // Only BareNAS messages reach this lookup. Keep paths, identifiers and native output intact.
 function english(value: string): string {
   if (Object.hasOwn(en, value)) return en[value as Key];
-  const progress = value.match(
-    /^([a-z0-9_-]+ — )(检查挂载|拉取镜像|启动并检查服务)$/,
-  );
+  const progress = value.match(/^([a-z0-9_-]+ — )(部署中)$/);
   if (progress) return progress[1] + english(progress[2]);
   return value
+    .replace(
+      /^部署失败，可重试。备份位于 /,
+      "Deployment failed. Retry when ready. Backup saved in ",
+    )
     .replace(/^缺少 /, "Missing ")
     .replace(/^本机策略文件已变更，请核对 /, "Local policy changed. Check ")
     .replace(/^保留已修改的 /, "Kept modified file ")

@@ -20,7 +20,7 @@ sh tests/guest-status.sh "$1" "$work"
 (
     cd "$work"
     mkdir -p packages/partial repo
-    apt-get -o Dir::State::status="$work/guest.status" -o Dir::Cache::archives="$work/packages" --no-install-recommends --download-only -y install $packages
+    apt-get -o Dir::State::status="$work/guest.status" -o Dir::Cache::archives="$work/packages" --download-only -y install $packages
     for pkg in packages/*.deb; do
         ln "$pkg" "repo/$(dpkg-deb -f "$pkg" Package).deb"
     done

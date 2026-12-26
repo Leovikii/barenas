@@ -2,83 +2,87 @@ package docker
 
 import (
 	"barenas/internal/storage"
-	templates "barenas/templates/docker"
-	"encoding/json"
 	"os"
 	"strings"
 	"testing"
 )
 
-func TestScreen(t *testing.T) {
-	for _, name := range []string{"openlist", "peerbanhelper", "qbittorrent"} {
-		data, err := templates.Files.ReadFile(name + "/compose.yml")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := screen(Config{string(data), "TAG=latest"}); err != nil {
-			t.Fatal(name, err)
-		}
-	}
-	const base = "services:\n  demo:\n    image: alpine\n"
-	for _, bad := range []string{"include: /etc/passwd", "---\n" + base, "    privileged: true", "    env_file: /etc/passwd", "    build: .", "    volumes: [/run/docker.sock:/socket]", "    network_mode: host", "    extends: other"} {
-		if _, err := screen(Config{base + bad, ""}); err == nil {
-			t.Error(bad)
-		}
-	}
-	for _, bad := range []string{"COMPOSE_FILE=/tmp/test", "DOCKER_HOST=s", "A='foo\nCOMPOSE_FILE=x"} {
-		if _, err := screen(Config{base, bad}); err == nil {
-			t.Error(bad)
-		}
-	}
-}
-func TestMounts(t *testing.T) {
-	for _, path := range []string{"/run/docker.sock", "/opt/docker/other/data", "/opt/docker/demo/../etc", "/opt/docker/demo/.env", "/opt/docker/demo/data"} {
-		var p project
-		p.name = "demo"
-		err := json.Unmarshal([]byte(strings.ReplaceAll(`{"services":{"demo":{"image":"alpine","volumes":[{"source":"PATH","type":"bind","bind":{"create_host_path":false}}]}}}`, "PATH", path)), &p.model)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = p.mounts(nil)
-		if (err == nil) != (path == "/opt/docker/demo/data") {
-			t.Error(path, err)
-		}
-	}
-}
-func TestPreset(t *testing.T) {
-	r := Request{Name: "qbit", Template: "qbittorrent"}
+func TestPresets(t *testing.T) {
 	targets := []storage.Target{{Path: "/srv/data"}, {Path: "/srv/ssd"}}
-	if _, e := preset(r, targets); e == nil {
-		t.Fatal("missing disk")
-	}
-	r.Disk = "/srv/data"
-	r.Cache = "/srv/ssd"
-	r.Alternate = true
-	y, e := preset(r, targets)
-	if e != nil {
-		t.Fatal(e)
-	}
-	for _, want := range []string{"WEBUI_PORT: \"8081\"", "8081:8081", "/srv/data/Downloads", "/srv/ssd/qbit/incomplete"} {
-		if !strings.Contains(y, want) {
-			t.Error(want)
+	for _, r := range []Request{{Template: "../dockge"}, {Template: "qbittorrent"}, {Template: "dockge", Disk: "/srv/data"}, {Template: "openlist", Cache: "/srv/data"}, {Template: "qbittorrent", Disk: "/srv/data", Cache: "/srv/missing"}} {
+		if _, e := preset(r, targets); e == nil {
+			t.Fatal(r)
 		}
 	}
-	if _, e := preset(r, targets[:1]); e == nil {
-		t.Fatal("missing cache")
+	for _, name := range names {
+		r := Request{Template: name}
+		if name == "qbittorrent" {
+			r.Disk = "/srv/data"
+			r.Cache = "/srv/ssd"
+		}
+		y, e := preset(r, targets)
+		if e != nil || strings.Contains(y, "docker.sock") != (name == "dockge") {
+			t.Fatal(name, e)
+		}
+		if name == "qbittorrent" && (!strings.Contains(y, "/srv/data/Downloads") || !strings.Contains(y, "/srv/ssd/qbittorrent/incomplete")) {
+			t.Fatal(y)
+		}
+		if name == "openlist" {
+			if strings.Contains(y, "/storage") {
+				t.Fatal(y)
+			}
+			r.Disk = "/srv/data"
+			y, e = preset(r, targets)
+			if e != nil || !strings.Contains(y, "/srv/data/openlist/storage") {
+				t.Fatal(y, e)
+			}
+		}
 	}
-	if _, e := screen(Config{YAML: y}); e != nil {
-		t.Fatal(e)
+}
+func TestContainers(t *testing.T) {
+	items, e := parseContainers(`["z","exited","","",""]
+["a","running","80/tcp, 0.0.0.0:5001->5001/tcp","dockge","dockge"]
+`)
+	if e != nil || len(items) != 2 || items[0].Name != "a" || items[0].Ports != "0.0.0.0:5001->5001/tcp" || status("dockge", items) != "deployed" || status("z", items) != "conflict" {
+		t.Fatal(items, e)
+	}
+	if _, e = parseContainers("bad"); e == nil {
+		t.Fatal("invalid list")
+	}
+}
+func TestFailedDeployment(t *testing.T) {
+	base := t.TempDir()
+	dir, backup := base+"/app", base+"/.backup"
+	p := project{name: "dockge", yaml: "original"}
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	original, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, content := range []string{"external", "original"} {
+		if err = os.WriteFile(dir+"/compose.yml", []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if p.backup(dir, backup, original) != (content == p.yaml) {
+			t.Fatal(content)
+		}
+	}
+	if data, err := os.ReadFile(backup + "/compose.yml"); err != nil || string(data) != p.yaml {
+		t.Fatal(err)
+	}
+	if err = os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(dir+"/compose.yml", []byte(p.yaml), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if p.backup(dir, base+"/.other", original) {
+		t.Fatal("moved replacement")
 	}
 }
 func TestDirectories(t *testing.T) {
-	for _, v := range []string{"../escape", "/etc", "one//two", "bad: field", "data #", "a\nb", "./x", "a/../b"} {
-		if _, err := subdirectory(v); err == nil {
-			t.Error(v)
-		}
-	}
-	if !overlaps("/srv/a/cache", "/srv/a") || overlaps("/srv/a", "/srv/abc") {
-		t.Fatal("path boundary")
-	}
 	base := t.TempDir()
 	dest := base + "/目录/TV Show"
 	if err := checkDirectory(t.Context(), dest, os.Getuid(), false, base, nil); err == nil {
@@ -98,16 +102,5 @@ func TestDirectories(t *testing.T) {
 	}
 	if err := checkDirectory(t.Context(), base+"/offline/d", os.Getuid(), true, base+"/offline", nil); err == nil {
 		t.Fatal("missing base")
-	}
-}
-func TestDeployment(t *testing.T) {
-	const expected = "a abc\nb def\n"
-	for _, bad := range []string{"", "a abc", "a changed\nb def", "a abc\nb def\nc unknown"} {
-		if matchesDeployment(expected, bad) {
-			t.Fatal(bad)
-		}
-	}
-	if !matchesDeployment(expected, "b def\na abc\na abc") {
-		t.Fatal("replicas")
 	}
 }

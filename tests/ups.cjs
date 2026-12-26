@@ -162,6 +162,16 @@ async function main() {
       await page
         .getByRole("dialog")
         .waitFor({ state: "hidden", timeout: 235000 });
+      const initial = await (
+        await page.request.get("http://127.0.0.1/api/v1/power")
+      ).json();
+      if (
+        !initial.Installed ||
+        initial.Disks.length !== count ||
+        !initial.Disks.every((d) => d.Minutes === 0)
+      )
+        throw Error("package standby defaults changed");
+      console.log("PASS no standby timers before applying disk settings");
       await apply();
       const powerData = await (
         await page.request.get("http://127.0.0.1/api/v1/power")

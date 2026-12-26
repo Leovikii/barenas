@@ -100,7 +100,7 @@ func Install(ctx context.Context, packages []string) bool {
 	if len(packages) == 0 {
 		return false
 	}
-	for _, args := range [][]string{{"update"}, append([]string{"--no-upgrade", "--no-remove", "--no-install-recommends", "-y", "install"}, packages...)} {
+	for _, args := range [][]string{{"update"}, append([]string{"--no-remove", "-y", "install"}, packages...)} {
 		base := []string{"--quiet", "--collect", "--wait", "--setenv=DEBIAN_FRONTEND=noninteractive", "/usr/bin/apt-get"}
 		if exec.CommandContext(ctx, "/usr/bin/systemd-run", append(base, args...)...).Run() != nil {
 			return false

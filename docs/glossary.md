@@ -28,7 +28,7 @@
 | 预览 / 确认 / 取消 | Preview / Confirm / Cancel | 高风险操作保留目标和后果 |
 | 继续编辑 / 放弃修改 | Keep editing / Discard changes | 仅在覆盖已有编辑内容时就地显示 |
 | 启动 / 停止 / 重启 | Start / Stop / Restart | 改变当前运行状态 |
-| 运行中 / 已停止 / 开机启动 | Running / Stopped / Start on boot | 区分当前状态和启动策略 |
+| 运行中 / 已停止 | Running / Stopped | Docker 和 Samba 服务开关联动开机启动 |
 | 独立 / 合并 / 合并成员 | Independent / Merged / Merged members | 已挂载文件系统、mergerfs 入口及底层成员 |
 | 新建存储空间 | New storage space | 选择独立挂载或挂载并合并 |
 | 重映射扇区 / 待处理扇区 / 不可校正扇区 | Reallocated sectors / Pending sectors / Uncorrectable sectors | SATA SMART 05、C5、C6 |
@@ -39,8 +39,8 @@
 | 禁止 / 只读 / 读写 | No access / Read only / Read/write | 文件共享权限 |
 | Compose 项目 / 镜像 / 容器 | Compose projects / Image / Container | 按项目部署，拉取镜像，运行容器 |
 | 下载缓存 / 下载目录 | Download cache / Download folder | 未完成文件与完成文件分开 |
-| 保存并部署 / 部署或更新 | Save and deploy / Deploy or update | 区分仅保存与启动部署 |
-| 移除部署 / 删除项目 | Remove deployment / Delete project | 后者还删除 compose.yml 和 .env，均保留数据目录 |
+| 应用 / 预设 | Apps / Presets | Docker 页签，提交变更的「应用」仍为 Apply |
+| 部署 / 已部署 | Deploy / Deployed | 新建标准 Compose 项目 |
 | 网络唤醒 / 断电保护 | Wake-on-LAN / Outage protection | 区分 WOL、RTC 计划与 UPS 保护 |
 | 市电供电 / 电池供电 | On mains / On battery | UPS 电源来源 |
 | 不可用 / 未知 | Unavailable / Unknown | 缺失数值用 —，不填零 |

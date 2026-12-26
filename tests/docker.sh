@@ -15,7 +15,7 @@ done
 sh tests/guest-status.sh "$1" "$work"
 (
     cd "$work/repo"
-    apt-get -o Dir::State::status="$work/guest.status" -o Dir::Cache::archives="$PWD" --no-install-recommends --download-only -y install docker-registry ${VM_POOL:+mergerfs} ${VM_SSH:+openssh-server} ./*.deb
+    apt-get -o Dir::State::status="$work/guest.status" -o Dir::Cache::archives="$PWD" --download-only -y install docker-registry ${VM_POOL:+mergerfs} ${VM_SSH:+openssh-server} ./*.deb
     dpkg-scanpackages . /dev/null >Packages
     tar cf "$work/docker.tar" ./*.deb Packages
 )

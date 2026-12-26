@@ -13,10 +13,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func overlaps(a, b string) bool {
-	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
-}
-
 func anchor(path, projectDir string, targets []storage.Target) (string, string) {
 	for _, t := range targets {
 		if rel, ok := strings.CutPrefix(path, t.Path+"/"); ok {

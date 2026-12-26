@@ -12,7 +12,7 @@ def exercise(send, wait):
         hosts = Path(tmp,"hosts")
         subprocess.run(["ssh-keygen","-q","-t","ed25519","-N","","-C","fixture","-f",key],check=True)
         pub = key.with_suffix(".pub").read_text().strip()
-        send("DEBIAN_FRONTEND=noninteractive apt-get -qy --no-install-recommends install openssh-server; systemctl start ssh; echo ssh-ready-ok")
+        send("DEBIAN_FRONTEND=noninteractive apt-get -qy install openssh-server; systemctl start ssh; echo ssh-ready-ok")
         wait(b"ssh-ready-ok")
         send("mkdir -p -m 700 /root/.ssh; echo 'restrict "+pub+"' >>/root/.ssh/authorized_keys; chmod 600 /root/.ssh/authorized_keys; cat /etc/ssh/ssh_host_ed25519_key.pub; echo host-key-ok")
         host = re.search(rb"ssh-ed25519 [A-Za-z0-9+/=]+",wait(b"host-key-ok",True))

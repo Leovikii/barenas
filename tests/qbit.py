@@ -133,7 +133,7 @@ def simulate(password,send,wait,base="",restart=None,full=False,pool=False):
             result=api("torrents/add",body,"multipart/form-data; boundary=boundary")
             assert b"Fails" not in result
         cache_checked=False
-        cache_path="/opt/docker/qbittorrent/incomplete" if pool else "/srv/data2/bt/cache"
+        cache_path="/opt/docker/qbittorrent/incomplete" if pool else "/srv/data2/qbittorrent/incomplete"
         for attempt in range(25 if base else 90):
             tasks=json.loads(api("torrents/info"))
             if attempt%10==0: print([(t["name"],t["state"],t["progress"]) for t in tasks],flush=True)

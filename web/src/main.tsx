@@ -319,6 +319,7 @@ const pages = {
 } as const;
 type Page = keyof typeof pages;
 const sections: Partial<Record<Page, Record<string, string>>> = {
+  docker: { apps: "应用列表", presets: "预设" },
   storage: { disks: "物理磁盘", smart: "SMART" },
   shares: { shares: "共享目录", users: "用户", discovery: "网络发现" },
   power: { idle: "硬盘休眠", auto: "自动关机", wake: "定时唤醒" },
@@ -340,7 +341,7 @@ function currentRoute() {
   };
 }
 function Dashboard({ user }: { user: string }) {
-  const { t, msg } = useLocale();
+  const { t, msg, locale } = useLocale();
   const [logRevision, refreshLogs] = useState(0);
   const [online, connect] = useState(false);
   const [drawer, setDrawer] = useState(false);
@@ -590,6 +591,7 @@ function Dashboard({ user }: { user: string }) {
           <div className="content">
             <Group className="page-toolbar" gap="xs">
               <h1>{msg(title)}</h1>
+              <div id="service-status" />
               <div id="page-actions" />
               <ActionIcon
                 aria-label={t("刷新")}
@@ -659,7 +661,9 @@ function Dashboard({ user }: { user: string }) {
                       key={key}
                       value={key}
                     >
-                      {msg(label)}
+                      {key === "apps" && locale === "zh-CN"
+                        ? "应用"
+                        : msg(label)}
                     </Tabs.Tab>
                   ))}
                 </Tabs.List>
@@ -687,7 +691,11 @@ function Dashboard({ user }: { user: string }) {
                 </Suspense>
               ) : page === "docker" ? (
                 <Suspense fallback={<Loader />}>
-                  <Docker online={online} stage={dockerStage} />
+                  <Docker
+                    presets={tab === "presets"}
+                    online={online}
+                    stage={dockerStage}
+                  />
                 </Suspense>
               ) : page === "shares" ? (
                 <Suspense fallback={<Loader />}>

@@ -83,18 +83,6 @@ func TestMountTable(t *testing.T) {
 		t.Fatal(data, err)
 	}
 }
-func TestConfiguredTargets(t *testing.T) {
-	v := Volume{ID: "12345678-abcd-1234-abcd-123456789abc", Target: "/srv/data", FS: "ext4"}
-	p := Pool{Target: "/srv/pool", Members: []string{v.Target}, Policy: "epmfs"}
-	row := line(v)
-	table := strings.Join([]string{row, p.line(), "# " + row, strings.Replace(row, "/srv/data", "/etc", 1),
-		strings.Replace(row, "ext4", "vfat", 1), strings.Replace(row, "nodev", "dev", 1), strings.Replace(row, v.ID, "bad", 1)}, "\n")
-	got := configuredTargets(table)
-	if len(got) != 2 || got[0].Path != v.Target || got[1].Path != p.Target {
-		t.Fatal(got)
-	}
-}
-
 func TestGPTScript(t *testing.T) {
 	if _, err := exec.LookPath("/usr/sbin/sfdisk"); err != nil {
 		t.Skip("fdisk unavailable")

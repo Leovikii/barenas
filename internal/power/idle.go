@@ -46,17 +46,16 @@ type State struct {
 }
 
 func options(text string) (map[string]int, error) {
-	out := map[string]int{}
-	seen := false
+	var out map[string]int
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") || line == "START_HD_IDLE=false" || line == "START_HD_IDLE=true" {
 			continue
 		}
-		if seen || !strings.HasPrefix(line, prefix) || !strings.HasSuffix(line, "\"") {
+		if out != nil || !strings.HasPrefix(line, prefix) || !strings.HasSuffix(line, "\"") {
 			return nil, external
 		}
-		seen = true
+		out = map[string]int{}
 		args := strings.Fields(strings.TrimSuffix(strings.TrimPrefix(line, prefix), "\""))
 		for len(args) > 0 {
 			if len(args) < 4 || args[0] != "-a" || args[2] != "-i" {
@@ -143,6 +142,10 @@ func (s *State) handle(ctx context.Context, r Request) error {
 			continue
 		}
 		m := timers[d.WWN]
+		// Debian 13 hd-idle(8) defaults to ten minutes without HD_IDLE_OPTS.
+		if timers == nil && s.Active {
+			m = 10
+		}
 		delete(timers, d.WWN)
 		if minutes, ok := r.Timers[d.WWN]; ok {
 			if minutes < 0 || minutes > 1440 {

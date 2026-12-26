@@ -149,7 +149,6 @@ function Packages({ plan }: { plan: Plan }) {
   const { t } = useLocale();
   return (
     <Stack gap="xs">
-      <b>{t("安装组件")}</b>
       <Text>{plan.Packages.join(t("、"))}</Text>
       {plan.Features.includes("docker") && !plan.DockerSource && (
         <Text size="sm" style={{ overflowWrap: "anywhere" }}>
@@ -159,10 +158,6 @@ function Packages({ plan }: { plan: Plan }) {
           <br />
           /etc/apt/sources.list.d/barenas-docker.sources
         </Text>
-      )}
-      <Text size="sm">{t("APT 可能安装依赖并启动服务。")}</Text>
-      {plan.Packages.includes("hd-idle") && (
-        <Text size="sm">{t("安装后停用 hd-idle。")}</Text>
       )}
     </Stack>
   );

@@ -28,6 +28,7 @@ type Request struct {
 }
 type State struct {
 	Installed          bool             `json:"installed"`
+	Failed             bool             `json:"failed"`
 	Running            bool             `json:"running"`
 	Discovery          bool             `json:"discovery"`
 	DiscoveryInstalled bool             `json:"discoveryInstalled"`
@@ -52,7 +53,7 @@ func status(ctx context.Context) (State, string, string, error) {
 		s.Targets, err = storage.Targets(ctx)
 		return s, "", "", err
 	}
-	s.Running = active(ctx, "smbd.service")
+	s.Running, s.Failed = native.ServiceState(ctx, "smbd.service")
 	s.Discovery = s.DiscoveryInstalled && active(ctx, "wsdd2.service")
 	data, err := os.ReadFile(config)
 	if err != nil {
@@ -118,7 +119,7 @@ func toggle(ctx context.Context, unit string, on bool) error {
 }
 func apply(ctx context.Context, s State, r Request, before, base string) error {
 	if !s.Installed {
-		return errors.New("未能安装 Samba，请检查 APT")
+		return errors.New("未安装 Samba")
 	}
 	switch r.Action {
 	case "service":

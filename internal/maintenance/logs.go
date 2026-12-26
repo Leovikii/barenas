@@ -26,8 +26,8 @@ func Redact(line string) string {
 }
 
 type Request struct {
-	Source, Project string
-	Follow          bool
+	Source string
+	Follow bool
 }
 type Batch struct {
 	Lines []string

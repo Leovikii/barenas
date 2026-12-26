@@ -74,7 +74,7 @@ if presets:
     args[args.index("-nic")+1] = "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:80-:80,hostfwd=tcp:127.0.0.1:8080-:8080"
     args[args.index("-m")+1] = "3072"
     args += ["-cpu","host" if "kvm" in args else "max","-smp","2"]
-    for app in ("qbittorrent","openlist","peerbanhelper"):
+    for app in ("qbittorrent","openlist","peerbanhelper","dockge"):
         args += ["-drive",f"file={Path(presets) / (app+'.tar')},format=raw,if=virtio,readonly=on"]
     extra=tempfile.NamedTemporaryFile()
     extra.truncate(6 << 30)
@@ -192,9 +192,17 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             if presets:
                 send("""dev=/dev/disk/by-id/wwn-0x5000000000000002; test "$(lsblk -dn -o WWN "$dev")" = 0x5000000000000002; mkfs.ext4 -q "$dev"; udevadm settle""")
                 send("""mkdir /srv/data2; echo UUID=$(blkid -s UUID -o value "$dev") /srv/data2 ext4 defaults,nofail,nodev,nosuid 0 0 >>/etc/fstab; systemctl daemon-reload; systemctl start srv-data2.mount; mountpoint /srv/data2""")
-                send("test $(blockdev --getsize64 /dev/vdg) = 6442450944; mkfs.ext4 -q /dev/vdg; mkdir /var/lib/containerd; mount /dev/vdg /var/lib/containerd; echo images-ready-ok")
+                send("test $(blockdev --getsize64 /dev/vdh) = 6442450944; mkfs.ext4 -q /dev/vdh; mkdir /var/lib/containerd; mount /dev/vdh /var/lib/containerd; echo images-ready-ok")
                 wait(b"images-ready-ok")
             ui("create")
+            if presets:
+                for dev in ("vdd","vde","vdf","vdg"):
+                    send(f"docker load -q -i /dev/{dev}; echo loaded-ok")
+                    wait(b"loaded-ok")
+                # Only the isolated guest forces local images. Delegate to its real Compose plugin.
+                send("""mkdir -p /usr/local/lib/docker/cli-plugins; plugin=/usr/local/lib/docker/cli-plugins/docker-compose; printf '%s\\n' '#!/bin/sh' 'case "$*" in *" up -d --wait") set -- "$@" --pull never;; esac' 'exec /usr/libexec/docker/cli-plugins/docker-compose "$@"' >"$plugin"; chmod +x "$plugin"; echo plugin-ok""")
+                wait(b"plugin-ok")
+                ui("deploy")
         if ups_only:
             send("systemctl stop nut-driver-enumerator.path; cd /etc/nut; echo MODE=standalone >nut.conf; printf '[fixture]\\n driver = dummy-ups\\n port = /etc/nut/data.dev\\n' >ups.conf")
             send("printf 'ups.status: OL\\nbattery.charge: 98\\nbattery.runtime: 1200\\n' >data.dev; printf '[fixture]\\n password = mockpass\\n upsmon primary\\n' >upsd.users")
@@ -204,6 +212,8 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             send("if test -r /sys/class/rtc/rtc0/wakealarm; then cat /sys/class/rtc/rtc0/wakealarm >/tmp/before-alarm; fi; echo rtc-initial-ok")
             wait(b"rtc-initial-ok")
             ui("protect")
+            send("grep -qx START_HD_IDLE=false /etc/default/hd-idle.barenas.bak; echo idle-defaults-ok")
+            wait(b"idle-defaults-ok")
             send("if test -e /tmp/before-alarm; then cat /sys/class/rtc/rtc0/wakealarm | cmp /tmp/before-alarm -; sh -n /etc/barenas-auto.sh; grep -q '^next_wake()' /etc/barenas-auto.sh; fi; echo rtc-unchanged-ok")
             wait(b"rtc-unchanged-ok")
             # QEMU's emulated RTC only. Replace shutdown and skip unrelated activity checks.
@@ -253,18 +263,16 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             wait(b"maintenance-readonly-ok")
         elif presets:
             pool=bool(os.environ.get("VM_POOL"))
-            paths="mountpoint /srv/pool; test -d /srv/pool/Downloads; test -d incomplete" if pool else "test -d /srv/data1/Downloads; test -d /srv/data2/bt/cache; test ! -d incomplete"
+            paths="mountpoint /srv/pool; test -d /srv/pool/Downloads; test -d incomplete" if pool else "test -d /srv/data1/Downloads; test -d /srv/data2/qbittorrent/incomplete; test -d /srv/data1/openlist/storage; test ! -d incomplete"
             send(f"cd /opt/docker/qbittorrent; test -f config/qBittorrent/categories.json; test $(stat -c %u /opt/docker/openlist/data) = 1001; {paths}; echo paths-ok")
             wait(b"paths-ok")
-            from docker_errors import exercise
-            exercise(send,wait,passwd,presets=True,pool=pool)
             send("""sed -n '/^qbit() {/,/^check() {/p' /tmp/auto.sh | sed '$d' >/tmp/activity; ! grep -qE 'poweroff|systemctl|wakealarm' /tmp/activity || exit 1""")
             send("""echo 'block(){ echo "$1"; exit 0; }; processes=$(ps -eo comm=,pid=); downloads; echo idle' >>/tmp/activity""")
             send("systemctl stop barenas; echo independent-ok")
             wait(b"independent-ok")
             qbit_failed=False
-            for dev,app in zip(("vdd","vde","vdf"),("qbittorrent","openlist","peerbanhelper")):
-                send(f"cd /opt/docker/{app}; docker load -q -i /dev/{dev}; docker compose --progress quiet up -d --pull never; echo {app}-ok")
+            for app in ("qbittorrent","openlist","peerbanhelper","dockge"):
+                send(f"cd /opt/docker/{app}; docker compose ps; echo {app}-ok")
                 wait((app+"-ok").encode())
                 if app=="qbittorrent":
                     send("for i in $(seq 1 60); do docker compose logs --no-color 2>&1 | grep -q 'temporary password' && break; sleep 2; done; docker compose logs --no-color 2>&1 | sed -n 's/.*temporary password.*: /ACCESS=/p' | tail -1; echo ready-ok")
@@ -276,34 +284,28 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                     except Exception as error:
                         qbit_failed=True
                         print("qBittorrent fixture failed",type(error).__name__,flush=True)
-            send("""for port in 8080 5244 9898; do for i in $(seq 1 120); do (echo >/dev/tcp/127.0.0.1/$port) 2>/dev/null && break; sleep 2; done; (echo >/dev/tcp/127.0.0.1/$port); echo listening-$port; done""")
-            send("""for p in qbittorrent openlist peerbanhelper; do cd /opt/docker/$p; docker compose ps; test "$(docker inspect --format '{{.RestartCount}}' $(docker compose ps --status running -q))" = 0; done; echo apps-ok""")
+            send("""for port in 8080 5244 9898 5001; do for i in $(seq 1 120); do (echo >/dev/tcp/127.0.0.1/$port) 2>/dev/null && break; sleep 2; done; (echo >/dev/tcp/127.0.0.1/$port); echo listening-$port; done""")
+            send("""docker compose exec -T dockge test -f /opt/docker/qbittorrent/compose.yml; for p in qbittorrent openlist peerbanhelper dockge; do cd /opt/docker/$p; docker compose ps; test "$(docker inspect --format '{{.RestartCount}}' $(docker compose ps --status running -q))" = 0; done; echo apps-ok""")
             wait(b"apps-ok")
             assert not qbit_failed
             send("systemctl start barenas; echo controller-ok")
             wait(b"controller-ok")
         elif docker_only:
-            send("systemctl restart barenas; barenas status; cd /opt/docker/demo; grep -qx '# saved' compose.yml; test -z \"$(docker compose ps -aq)\"; echo synchronized-ok")
-            wait(b"synchronized-ok")
-            send("cd /opt/docker/demo; docker compose config -q; docker version; test -f /opt/docker/qbittorrent/compose.yml; grep -q /srv/data1/Downloads /opt/docker/qbittorrent/compose.yml")
-            send("test ! -d /srv/data1/Downloads; test $(stat -c %a .env) = 600; ! runuser -u barenas -- docker ps || exit 1")
             from docker_errors import exercise
             exercise(send, wait, passwd)
-            send("DEBIAN_FRONTEND=noninteractive apt-get -qy --no-install-recommends install docker-registry; printf 'version: 0.1\\nstorage:\\n  filesystem:\\n    rootdirectory: /var/lib/docker-registry\\nhttp:\\n  addr: 127.0.0.1:5000\\n' >/etc/docker/registry/config.yml; systemctl restart docker-registry; echo registry-ready-ok")
+            send("DEBIAN_FRONTEND=noninteractive apt-get -qy install docker-registry; printf 'version: 0.1\\nstorage:\\n  filesystem:\\n    rootdirectory: /var/lib/docker-registry\\nhttp:\\n  addr: 127.0.0.1:5000\\n' >/etc/docker/registry/config.yml; systemctl restart docker-registry; echo registry-ready-ok")
             wait(b"registry-ready-ok")
-            send("mkdir data; echo marker > data/marker; tar -c /usr/bin/sleep /lib64 /usr/lib64 /lib /usr/lib/x86_64-linux-gnu/libc.so.6 /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 | docker import - localhost:5000/localdemo:latest; docker push -q localhost:5000/localdemo:latest; docker compose up -d; echo docker-native-ok")
+            send("mkdir /opt/docker/demo; cd /opt/docker/demo; echo '{\"services\":{\"worker\":{\"image\":\"localhost:5000/localdemo:latest\",\"command\":[\"/usr/bin/sleep\",\"3600\"]}}}' >compose.yml; docker_image=localhost:5000/localdemo; mkdir data; echo marker > data/marker; tar -c /usr/bin/sleep /lib64 /usr/lib64 /lib /usr/lib/x86_64-linux-gnu/libc.so.6 /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 | docker import - localhost:5000/localdemo:latest; docker push -q localhost:5000/localdemo:latest; docker compose up -d; docker run -d --name native-run $docker_image /usr/bin/sleep 3600; echo docker-native-ok")
             wait(b"docker-native-ok")
             ui("manage")
-            send("test ! -f compose.yml; test ! -f .env; grep -q marker data/marker; echo docker-files-ok")
+            send("test -f compose.yml; grep -q marker data/marker; echo docker-files-ok")
             wait(b"docker-files-ok")
             from docker_errors import missing_volume
             missing_volume(send,wait,passwd)
             if remote:
-                from guest_api import connect
-                api,_ = connect(send,wait,passwd,"docker")
-                api(dict(Action="save", Name="independent", yaml="services:\n  worker:\n    image: localhost:5000/localdemo:latest\n    command: [/usr/bin/sleep, '3600']\n    ports: ['18080:8000']\n"))
+                send("""mkdir /opt/docker/independent; printf '%s\\n' services: '  worker:' '    image: localhost:5000/localdemo:latest' "    command: [/usr/bin/sleep, '3600']" "    ports: ['18080:8000']" >/opt/docker/independent/compose.yml""")
         elif samba_only:
-            send("DEBIAN_FRONTEND=noninteractive apt-get -qy --no-install-recommends install smbclient; echo client-ready-ok")
+            send("DEBIAN_FRONTEND=noninteractive apt-get -qy install smbclient; echo client-ready-ok")
             wait(b"client-ready-ok")
             send("export PASSWD="+passwd)
             send("echo marker >/tmp/test; smbclient //127.0.0.1/media -U writer -c 'put /tmp/test marker'")
@@ -385,6 +387,9 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             send("mountpoint /srv/data1; mountpoint /srv/data2; systemctl is-active srv-pool.mount; mountpoint /srv/pool; sha256sum -c /root/checks; barenas status")
             send("echo reboot-ok")
             wait(b"reboot-ok")
+        if deps:
+            send("""grep '^Commandline: .*apt-get .*install ' /var/log/apt/history.log >/tmp/installs; cat /tmp/installs; if grep -Eq -- '--no-install-recommends|--no-upgrade' /tmp/installs; then exit 1; fi; echo apt-defaults-ok""")
+            wait(b"apt-defaults-ok")
         send("dpkg -r barenas")
         if ups_only:
             independent()
@@ -412,21 +417,16 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                 independent()
                 send("cd /opt/docker/independent; docker compose ps --status running --services | grep -x worker; cp /root/next.deb /tmp/next.deb; echo independent-worker-ok")
                 wait(b"independent-worker-ok")
-            send("cd /opt/docker/porttest; echo '# native-edit' >>compose.yml; docker compose config -q; sha256sum compose.yml >/tmp/native-check")
+            send("cd /opt/docker/demo; echo '# native-edit' >>compose.yml; docker compose config -q; sha256sum compose.yml >/tmp/native-check")
             send("dpkg -i /tmp/next.deb; barenas status; sha256sum -c /tmp/native-check; echo reinstall-ok")
             wait(b"reinstall-ok")
             api, guest = connect(send,wait,passwd,"docker")
-            projects = {p["Name"]: p for p in api()["Projects"]}
+            containers = {p["Name"]: p for p in api()["Containers"]}
+            assert "native-run" in containers
             if remote:
-                running = projects["independent"]
-                assert "worker — running" in running["Status"] and "18080" in running["Status"]
-                saved = api(dict(Action="edit",Name="independent",Revision=running["Revision"]))
-                assert "restart: unless-stopped" in saved["yaml"]
-                print("PASS reinstalled controller discovered SSH changes and live worker",flush=True)
-            project = projects["porttest"]
-            config = api(dict(Action="edit",Name="porttest",Revision=project["Revision"]))
-            assert "# native-edit" in config["yaml"]
-            print("PASS rediscovered native Compose edits after reinstall",flush=True)
+                running = containers["independent-worker-1"]
+                assert running["State"] == "running" and "18080" in running["Ports"]
+            print("PASS rediscovered native containers after reinstall",flush=True)
         if not deps:
             send("dpkg -i /tmp/next.deb; systemctl is-active barenas; barenas status; sha256sum -c /tmp/state; echo reinstall-ok")
             wait(b"reinstall-ok")
