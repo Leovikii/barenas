@@ -1,0 +1,129 @@
+const { chromium } = require("playwright");
+const { readFileSync } = require("node:fs");
+const assert = require("node:assert/strict");
+const phase = process.argv[2];
+const password = JSON.parse(readFileSync(0, "utf8"));
+const url = "http://127.0.0.1";
+
+async function main() {
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ locale: "zh-CN" });
+  page.setDefaultTimeout(30000);
+  const click = (name) =>
+    page.getByRole("button", { name, exact: true }).click();
+  const tab = (name) => page.getByRole("tab", { name }).click();
+  const dialog = page.getByRole("dialog");
+  async function apply(label = "确认") {
+    const response = page.waitForResponse(
+      (r) =>
+        r.url() === url + "/api/v1/shares" && r.request().method() === "POST",
+      { timeout: 235000 },
+    );
+    await click(label);
+    const r = await response;
+    if (!r.ok()) throw Error(await r.text());
+    await dialog.waitFor({ state: "hidden" });
+    console.log("PASS", phase, label);
+  }
+  try {
+    await page.goto(url);
+    await page.getByLabel("用户名").fill("test");
+    await page.locator("input[type=password]").fill(password);
+    await click(phase === "create" ? "创建并登录" : "登录");
+    await click("文件共享");
+    if (phase === "create") {
+      await click("安装 Samba");
+      await apply();
+      await tab("用户");
+      for (const username of ["writer", "reader", "outsider"]) {
+        await click("新建用户");
+        await dialog.getByLabel("用户名").fill(username);
+        await dialog.locator("input[type=password]").fill(password);
+        await apply();
+      }
+      const outsider = page
+        .locator(".mantine-Paper-root")
+        .filter({ hasText: "outsider" });
+      await outsider.getByRole("button", { name: "修改密码" }).click();
+      await dialog.locator("input[type=password]").fill(password + "2");
+      await apply();
+      await tab("共享目录");
+      await click("新建共享");
+      await dialog.getByLabel("共享名").fill("media");
+      await require("./draft.cjs")(page, dialog.getByLabel("共享名"));
+      for (const [label, option] of [
+        ["存储空间", "/srv/data1"],
+        ["reader", "只读"],
+        ["writer", "读写"],
+      ]) {
+        await dialog
+          .getByLabel(label, { exact: true })
+          .and(dialog.locator("input"))
+          .click();
+        await page
+          .getByRole("option", { name: option, exact: label !== "存储空间" })
+          .click();
+      }
+      await apply("应用");
+      const volume = (
+        await (await page.request.get(url + "/api/v1/storage")).json()
+      ).find((d) => d.mountpoints.includes("/srv/data1"));
+      const r = await page.request.post(url + "/api/v1/storage/preview", {
+        headers: { Origin: url },
+        data: {
+          action: "unmount",
+          name: volume.name,
+          fs: volume.fstype,
+          target: "/srv/data1",
+          id: volume.uuid,
+          size: volume.size,
+        },
+      });
+      assert.equal(r.status(), 409);
+      assert.match((await r.json()).error, /共享/);
+      await tab("网络发现");
+      await page.getByRole("switch", { name: "Windows 网络发现" }).click();
+      await apply();
+      assert(
+        (await (await page.request.get(url + "/api/v1/shares")).json())
+          .discovery,
+      );
+    } else if (phase === "guest") {
+      await click("编辑");
+      await dialog.getByRole("switch", { name: "访客只读" }).click();
+      await apply("应用");
+    } else if (phase === "delete") {
+      await click("删除");
+      await apply();
+      await tab("用户");
+      await page
+        .locator(".mantine-Paper-root")
+        .filter({ hasText: "outsider" })
+        .getByRole("button", { name: "移除" })
+        .click();
+      await apply();
+      await tab("网络发现");
+      await page.getByRole("switch", { name: "Windows 网络发现" }).click();
+      await apply();
+      for (const name of ["运行中", "已停止"]) {
+        await page.getByRole("switch", { name }).click();
+        await apply();
+      }
+      const final = await (
+        await page.request.get(url + "/api/v1/shares")
+      ).json();
+      assert(
+        final.running && !final.discovery && !final.users.includes("outsider"),
+      );
+    }
+  } catch (e) {
+    console.error((await page.locator("body").innerText()).slice(-500));
+    throw e;
+  } finally {
+    await browser.close();
+  }
+}
+main().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

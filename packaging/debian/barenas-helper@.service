@@ -1,0 +1,16 @@
+[Unit]
+Description=BareNAS hardware request
+
+[Service]
+ExecStart=/usr/libexec/barenas-helper
+StandardInput=socket
+StandardOutput=socket
+RuntimeMaxSec=240
+ReadWritePaths=/opt/docker /etc /srv /run -/var/lib/samba -/var/cache/samba -/var/log/samba
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+CapabilityBoundingSet=CAP_SYS_RAWIO CAP_SYS_ADMIN CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_SETUID CAP_SETGID

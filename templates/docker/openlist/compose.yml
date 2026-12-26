@@ -1,0 +1,12 @@
+services:
+  openlist:
+    image: openlistteam/openlist:latest
+    restart: unless-stopped
+    ports:
+      - "5244:5244"
+    volumes:
+      - type: bind
+        source: ./data
+        target: /opt/openlist/data
+        bind:
+          create_host_path: false

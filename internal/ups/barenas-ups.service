@@ -1,0 +1,15 @@
+[Unit]
+Description=Check local UPS battery limits
+After=nut-monitor.service
+Requisite=nut-monitor.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/nut/barenas-limits
+RuntimeDirectory=barenas-ups
+RuntimeDirectoryPreserve=yes
+ExecStart=/bin/sh /etc/nut/barenas-protect.sh
+TimeoutStartSec=14
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes

@@ -1,0 +1,13 @@
+services:
+  peerbanhelper:
+    image: ghcr.io/pbh-btn/peerbanhelper:latest
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports:
+      - "9898:9898"
+    volumes:
+      - type: bind
+        source: ./data
+        target: /app/data
+        bind:
+          create_host_path: false

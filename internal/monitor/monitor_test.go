@@ -1,0 +1,28 @@
+package monitor
+
+import "testing"
+
+func TestCounters(t *testing.T) {
+	var s Sampler
+	if s.cpu("cpu 1 0 0 1 0 0 0 0") != nil {
+		t.Fatal("first")
+	}
+	if v := s.cpu("cpu 2 0 0 4 0 0 0 0"); v == nil || *v != 25 {
+		t.Fatal("delta")
+	}
+	if s.cpu("cpu 1 0 0 1 0 0 0 0") != nil {
+		t.Fatal("reset")
+	}
+	a, b := map[string][2]uint64{"eth": {1, 2}}, map[string][2]uint64{"eth": {5, 8}}
+	if rx, tx, ok := rates(a, b, 2); !ok || rx != 2 || tx != 3 {
+		t.Fatal("rates")
+	}
+	if _, _, ok := rates(b, a, 2); ok {
+		t.Fatal("rollback")
+	}
+}
+func TestMount(t *testing.T) {
+	if mount("UUID=sample /srv/data ext4 rw 0 0") != "/srv/data" || mount("pool /srv/union fuse.mergerfs rw 0 0") != "/srv/union" || mount("root /srv/docker/layers overlay rw") != "" {
+		t.Fatal("unexpected mount selection")
+	}
+}

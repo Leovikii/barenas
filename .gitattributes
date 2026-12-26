@@ -1,2 +1,7 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+packaging/debian/* text eol=lf
+*.sh text eol=lf
+internal/ups/barenas-ups.* text eol=lf
+internal/docker/docker.asc text eol=lf
+templates/docker/*/* text eol=lf

@@ -1,0 +1,52 @@
+# BareNAS 中英术语表
+
+简体中文与英语共用页面层级、操作语义和风险提示。英文使用句首大写，产品名和缩写保留原样。页面标题用名词，按钮直接写动作。相邻控件能表达的信息不再写成副标题。
+
+## 导航
+
+| 分组 | 页面 | English | 顶部标签 |
+| --- | --- | --- | --- |
+| — | 总览 | Overview | — |
+| 存储 Storage | 磁盘管理 | Disks | 物理磁盘 Physical disks · SMART |
+| | 存储空间 | Storage spaces | — |
+| 服务 Services | 文件共享 | File sharing | 共享目录 Shares · 用户 Users · 网络发现 Discovery |
+| | Docker | Docker | — |
+| 电源 Power | 电源策略 | Power policy | 硬盘休眠 Disk standby · 自动关机 Auto shutdown · 定时唤醒 Wake schedule |
+| | UPS | UPS | — |
+| 系统 System | 系统设置 | Settings | 常规设置 General · 系统维护 Maintenance |
+| | 系统日志 | System logs | — |
+
+## 控件与状态
+
+| 简体中文 | English | 用法 |
+| --- | --- | --- |
+| 语言 · 跟随系统 | Language · System default | 语言名称固定为 简体中文 和 English |
+| 创建管理员 · 登录 · 退出登录 | Create admin · Sign in · Sign out | WebUI 唯一管理员与会话 |
+| 修改密码 · 退出所有设备 | Change password · Sign out all devices | 账号菜单 |
+| 已连接 · 连接中 · 未连接 | Connected · Connecting · Disconnected | 区分重连和离线 |
+| 新建 · 编辑 · 保存 · 应用 | New · Edit · Save · Apply | 保存配置，应用变更 |
+| 预览 · 确认 · 取消 | Preview · Confirm · Cancel | 高风险操作保留目标和后果 |
+| 继续编辑 · 放弃修改 | Keep editing · Discard changes | 保护草稿 |
+| 启动 · 停止 · 重启 | Start · Stop · Restart | 改变当前运行状态 |
+| 运行中 · 已停止 · 开机启动 | Running · Stopped · Start on boot | 区分当前状态和启动策略 |
+| 独立 · 合并 · 合并成员 | Independent · Merged · Merged members | 已挂载文件系统、mergerfs 入口及底层成员 |
+| 新建存储空间 | New storage space | 选择独立挂载或挂载并合并 |
+| 重映射扇区 · 待处理扇区 · 不可校正扇区 | Reallocated sectors · Pending sectors · Uncorrectable sectors | SATA SMART 05、C5、C6 |
+| 挂载点 · 挂载 · 卸载 | Mount point · Mount · Unmount | 卸载卷不删除文件 |
+| 已挂载 · 未挂载 | Mounted · Unmounted | 按实际挂载显示 |
+| 初始化并挂载 | Initialize and mount | 必须另行提示格式化不可撤销，完整输入 WWN |
+| 休眠 · 短测 · 长测 | Standby · Short test · Extended test | 机械盘状态与 SMART 自检 |
+| 禁止 · 只读 · 读写 | No access · Read only · Read/write | 文件共享权限 |
+| Compose 项目 · 镜像 · 容器 | Compose projects · Image · Container | 按项目部署，拉取镜像，运行容器 |
+| 下载缓存 · 下载目录 | Download cache · Download folder | 未完成文件与完成文件分开 |
+| 保存并部署 · 部署或更新 | Save and deploy · Deploy or update | 区分仅保存与启动部署 |
+| 移除部署 · 删除项目 | Remove deployment · Delete project | 后者还删除 compose.yml 和 .env，均保留数据目录 |
+| 网络唤醒 · 断电保护 | Wake-on-LAN · Outage protection | 区分 WOL、RTC 计划与 UPS 保护 |
+| 市电供电 · 电池供电 | On mains · On battery | UPS 电源来源 |
+| 不可用 · 未知 | Unavailable · Unknown | 缺失数值用 —，不填零 |
+
+## 维护
+
+- 新文案同步更新 [WebUI 词表](../web/src/en.ts)。固定文本使用 `t`，已知接口提示与状态在显示时使用 `msg`。动态内容使用完整句子和具名占位符。新增后端提示同时检查英文路径。
+- 保持用户名、磁盘标识、路径、命令、配置、日志正文和原生工具输出原样。翻译不得改变请求值、权限、计划时间或确认口令。
+- 错误先说问题，再写可执行的下一步。例如「配置已变化，请刷新」与 “Configuration changed. Refresh.”。危险提示明确影响对象，如「格式化将清除盘上数据，无法撤销」与 “Formatting permanently erases all data on this disk.”。

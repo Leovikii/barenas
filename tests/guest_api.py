@@ -1,0 +1,43 @@
+"""Authenticated requests and console checks for the isolated Debian guest."""
+from http.cookiejar import CookieJar
+from urllib.request import build_opener, HTTPCookieProcessor, Request
+from urllib.error import HTTPError
+from http.client import HTTPConnection
+import json
+
+def connect(send, wait, password, default):
+    cookies = CookieJar()
+    client = build_opener(HTTPCookieProcessor(cookies))
+    origin = "http://127.0.0.1"
+
+    def api(payload=None, path=default, expected="", disconnect_after=None):
+        req = Request(origin + "/api/v1/" + path,
+                      data=json.dumps(payload).encode() if payload else None,
+                      headers={"Content-Type": "application/json", "Origin": origin})
+        if disconnect_after:
+            cookies.add_cookie_header(req)
+            conn=HTTPConnection("127.0.0.1",80,timeout=10)
+            try:
+                conn.request("POST",req.selector,req.data,dict(req.header_items()))
+                guest(disconnect_after)
+            finally:
+                conn.close()
+            return
+        try:
+            with client.open(req, timeout=220) as res:
+                result = None if res.status == 204 else json.load(res)
+        except HTTPError as e:
+            text = json.load(e)["error"]
+            if expected is None and e.code==409:
+                return text
+            assert expected and e.code == 409 and expected in text, (e.code, text)
+            return
+        assert not expected, expected
+        return result
+
+    def guest(command):
+        send(command + "; echo fixture-ok")
+        wait(b"fixture-ok")
+
+    api({"username": "test", "password": password}, "session")
+    return api,guest

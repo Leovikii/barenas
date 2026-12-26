@@ -1,0 +1,260 @@
+const measure = require("./trace.cjs");
+const { chromium } = require("playwright");
+const password = JSON.parse(require("fs").readFileSync(0, "utf8"));
+const create = process.argv[2] === "create";
+async function main() {
+  const b = await chromium.launch();
+  try {
+    const page = await b.newPage({ locale: "zh-CN" });
+    page.setDefaultTimeout(45000);
+    const click = (name) =>
+      page.getByRole("button", { name, exact: true }).click();
+    async function apply(label = "确认") {
+      const res = page.waitForResponse(
+        (r) =>
+          /\/(ups|power)$/.test(r.url()) && r.request().method() === "POST",
+        { timeout: 235000 },
+      );
+      await click(label);
+      const r = await res;
+      if (!r.ok()) throw Error(await r.text());
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
+      console.log("PASS", label);
+    }
+    await page.goto("http://127.0.0.1");
+    await page.getByLabel("用户名").fill("test");
+    await page.locator("input[type=password]").fill(password);
+    await click(create ? "创建并登录" : "登录");
+    if (process.argv[2] === "maintenance") {
+      const timers = page.waitForResponse((r) =>
+        r.url().endsWith("/maintenance"),
+      );
+      await click("系统设置");
+      await page.getByRole("tab", { name: "系统维护" }).click();
+      console.log("maintenance", await (await timers).json());
+      await page
+        .locator(".speed")
+        .filter({ hasText: "执行结果" })
+        .filter({ hasText: "exit-code" })
+        .waitFor();
+      await page.getByText("未安装", { exact: true }).first().waitFor();
+      await click("系统日志");
+      await page
+        .getByLabel("日志来源")
+        .filter({ visible: true })
+        .first()
+        .click();
+      await page.getByRole("option", { name: "磁盘维护" }).click();
+      const follow = page.getByRole("switch", { name: "实时跟随" });
+      const cdp = await page.context().newCDPSession(page);
+      for (const reducedMotion of ["no-preference", "reduce"]) {
+        await page.emulateMedia({ reducedMotion });
+        await measure(cdp, reducedMotion, async () => {
+          await page.evaluate(() => {
+            const gaps = [];
+            let last;
+            window.sampleFrame = (now) => {
+              if (last) gaps.push(now - last);
+              last = now;
+              window.frameID = requestAnimationFrame(window.sampleFrame);
+            };
+            window.frameGaps = gaps;
+            window.sampleFrame(performance.now());
+          });
+          await page.locator(".user").click();
+          await page.getByText("修改密码", { exact: true }).click();
+          const dialog = page.getByRole("dialog");
+          await dialog.waitFor();
+          await page.keyboard.press("Escape");
+          await dialog.waitFor({ state: "hidden" });
+          await follow.click();
+          const log = page.getByLabel("日志记录");
+          await log.waitFor();
+          console.log("PASS maintenance status and log stream");
+          await page.waitForFunction(() => {
+            const el = document.querySelector("pre");
+            return (
+              el?.textContent.includes("burst-") &&
+              el.textContent.split("\n").length === 300 &&
+              el.scrollTop > 0 &&
+              el.scrollTop + el.clientHeight >= el.scrollHeight - 1
+            );
+          });
+          const lines = await log.innerText();
+          if (
+            lines.includes("fixture-hidden") ||
+            !lines.includes("[敏感内容已隐藏]")
+          )
+            throw Error("redaction");
+          const stopped = page.waitForResponse(
+            (r) => r.url().endsWith("logs?source=maintenance") && r.ok(),
+          );
+          await follow.click();
+          await stopped;
+          await page.waitForFunction(
+            () =>
+              document.querySelector("pre")?.textContent.split("\n").length <=
+              100,
+          );
+          const frozen = await log.innerText();
+          await page.waitForTimeout(900);
+          if ((await log.innerText()) !== frozen)
+            throw Error("log still following");
+          await log.evaluate(async (el) => {
+            for (let i = 0; i < 20; i++) {
+              el.scrollTop = (i % 2) * el.scrollHeight;
+              await new Promise(requestAnimationFrame);
+            }
+          });
+          return page.evaluate(() => {
+            cancelAnimationFrame(window.frameID);
+            const gaps = window.frameGaps.slice(1).sort((a, b) => a - b);
+            return {
+              frames: gaps.length,
+              p95ms: gaps[Math.ceil(gaps.length * 0.95) - 1],
+              framesOver25ms: gaps.filter((x) => x > 25).length,
+            };
+          });
+        });
+      }
+      await cdp.detach();
+      console.log(
+        "PASS failed timer, missing XFS, live redaction, 300 line limit, scroll and unsubscribe",
+      );
+      return;
+    }
+    await click("UPS");
+    if (create) {
+      await click("安装 NUT");
+      await apply();
+    } else {
+      await page.getByText("市电供电").waitFor();
+      await page.getByText("98%").waitFor();
+      await click("设置断电保护");
+      await page.getByLabel("断电延时（秒）").fill("900");
+      await require("./draft.cjs")(page, page.getByLabel("断电延时（秒）"));
+      await page.getByLabel("剩余电量（%）").fill("10");
+      await apply();
+      await page.getByText("停用附加保护").waitFor();
+      await click("系统设置");
+      await page.getByRole("tab", { name: "系统维护" }).click();
+      await page.getByText("SSD TRIM", { exact: true }).waitFor();
+      await page.getByText("XFS 检查", { exact: true }).waitFor();
+      await click("系统日志");
+      await page.getByLabel("日志记录").waitFor();
+      await page.getByRole("switch", { name: "实时跟随" }).click();
+      await page.getByLabel("日志记录").waitFor();
+      await page.getByRole("switch", { name: "实时跟随" }).click();
+      console.log("PASS timers and journal");
+      await click("电源策略");
+      await click("安装 hd-idle");
+      await apply();
+      await page.getByRole("button", { name: "不休眠" }).first().click();
+      await page.getByLabel("空闲时间（分钟）").fill("30");
+      await require("./draft.cjs")(page, page.getByLabel("空闲时间（分钟）"));
+      await apply();
+      await page.getByText("30 分钟", { exact: true }).waitFor();
+      const idleLog = page.waitForResponse(
+        (r) => r.url().endsWith("logs?source=idle") && r.ok(),
+      );
+      await click("查看日志");
+      const logBatch = await (await idleLog).json();
+      if (logBatch.Error || !Array.isArray(logBatch.Lines))
+        throw Error("idle journal unavailable");
+      if (
+        (await page
+          .getByLabel("日志来源")
+          .filter({ visible: true })
+          .first()
+          .inputValue()) !== "休眠与关机"
+      )
+        throw Error("wrong log source");
+      console.log("PASS idle journal shortcut", logBatch.Lines.length);
+      await click("电源策略");
+      await page.getByRole("tab", { name: "定时唤醒" }).click();
+      if (
+        await page.getByRole("button", { name: "安装 ethtool" }).isVisible()
+      ) {
+        await click("安装 ethtool");
+        await apply();
+      }
+      await page.getByText("不支持或无法读取").first().waitFor();
+      console.log("PASS unsupported WOL");
+      await page.getByRole("tab", { name: "自动关机" }).click();
+      const auto = page.getByRole("button", { name: "设置自动关机" });
+      if (await auto.isEnabled()) {
+        await auto.click();
+        await page.getByRole("switch", { name: "做种时保持开机" }).click();
+        await apply();
+        await auto.click();
+        if (
+          !(await page
+            .getByRole("switch", { name: "做种时保持开机" })
+            .isChecked())
+        )
+          throw Error("seeding setting lost");
+        await page.keyboard.press("Escape");
+        await page.getByRole("dialog").waitFor({ state: "hidden" });
+        const second = await b.newContext({
+          locale: "zh-CN",
+          extraHTTPHeaders: { Origin: "http://127.0.0.1" },
+        });
+        const api = "http://127.0.0.1/api/v1/";
+        if (
+          !(
+            await second.request.post(api + "session", {
+              data: { username: "test", password },
+            })
+          ).ok()
+        )
+          throw Error("second login");
+        const power = async () =>
+          (await second.request.get(api + "power")).json();
+        const before = await power();
+        if (!before.Auto || before.Hold) throw Error("unexpected timer state");
+        if (
+          before.UpdatePolicy ||
+          !/^\d{4}-\d{2}-\d{2} 08:00 \S+$/.test(before.NextWake)
+        )
+          throw Error("invalid wake preview " + before.NextWake);
+        await page.getByRole("tab", { name: "定时唤醒" }).click();
+        await page.getByText(before.NextWake, { exact: false }).waitFor();
+        await page.getByRole("tab", { name: "自动关机" }).click();
+        console.log("PASS planned wake", before.NextWake);
+        await page.getByRole("switch", { name: "保持开机至重启" }).click();
+        await apply();
+        const stale = async (Action, Revision) => {
+          const response = await second.request.post(api + "power", {
+            data: { Action, Revision, Schedule: before.Schedule },
+          });
+          if (
+            response.status() !== 409 ||
+            !(await response.text()).includes("策略已变化")
+          )
+            throw Error("stale " + Action);
+        };
+        await stale("disable-auto", before.AutoRevision);
+        const held = await power();
+        if (!held.Auto || !held.Hold) throw Error("stale disable removed hold");
+        await click("停用自动关机");
+        await apply();
+        await stale("auto", held.AutoRevision);
+        const disabled = await power();
+        if (disabled.Auto || disabled.NextWake)
+          throw Error("stale schedule re-enabled shutdown");
+        await second.close();
+        console.log("PASS second session rejected stale disable and re-enable");
+        console.log("PASS schedule, hold, disable");
+      } else {
+        await page.getByText(/RTC 不可用/).waitFor();
+        console.log("PASS unavailable RTC");
+      }
+    }
+  } finally {
+    await b.close();
+  }
+}
+main().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

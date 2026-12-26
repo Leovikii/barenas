@@ -1,0 +1,24 @@
+services:
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:latest
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+      - "6881:6881"
+      - "6881:6881/udp"
+    volumes:
+      - type: bind
+        source: ./config
+        target: /config
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./incomplete
+        target: /downloads_temp
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${DOWNLOADS_PATH:?Select a mounted download directory}
+        target: /storage
+        bind:
+          create_host_path: false

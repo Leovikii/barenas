@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+if [ "$1" = configure ]; then
+    mkdir -p /opt/docker
+    systemd-sysusers /usr/lib/sysusers.d/barenas.conf
+    deb-systemd-helper enable barenas.service >/dev/null
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload
+        deb-systemd-invoke restart barenas.service
+    fi
+fi

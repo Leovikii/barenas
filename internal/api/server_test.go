@@ -1,0 +1,388 @@
+package api
+
+import (
+	"barenas/internal/docker"
+	"barenas/internal/monitor"
+	"barenas/internal/storage"
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+func TestSharedServices(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &Server{changed: make(chan struct{})}
+		var calls atomic.Int32
+		read := func(context.Context) monitor.Services {
+			calls.Add(1)
+			return monitor.Services{UPS: "OL"}
+		}
+		var wg sync.WaitGroup
+		for range 12 {
+			wg.Go(func() {
+				if s.serviceSummary(read).UPS != "OL" {
+					t.Error("missing UPS")
+				}
+			})
+		}
+		wg.Wait()
+		if calls.Load() != 1 {
+			t.Fatal(calls.Load())
+		}
+		s.notifyStorage()
+		s.serviceSummary(read)
+		if calls.Load() != 2 {
+			t.Fatal("stale after change")
+		}
+		time.Sleep(10 * time.Second)
+		s.serviceSummary(read)
+		if calls.Load() != 3 {
+			t.Fatal("stale after timeout")
+		}
+	})
+}
+
+func request(h http.Handler, method, path, body string, c *http.Cookie) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, "http://localhost"+prefix+path, strings.NewReader(body))
+	if c != nil {
+		r.AddCookie(c)
+	}
+	r.Header.Set("Origin", "http://localhost")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+func TestAccount(t *testing.T) {
+	dir := t.TempDir()
+	s, e := New(dir, os.DirFS(dir))
+	if e != nil {
+		t.Fatal(e)
+	}
+	h := s.handler()
+	if request(h, "GET", "/events", "", nil).Code != 401 {
+		t.Fatal("public events")
+	}
+	body, _ := json.Marshal(map[string]string{"username": "user", "password": "test-fixture"})
+	if request(h, "POST", "/setup", `{}`, nil).Code != 400 {
+		t.Fatal("invalid account accepted")
+	}
+	w := request(h, "POST", "/setup", string(body), nil)
+	if w.Code != 200 {
+		t.Fatal(w.Body)
+	}
+	c := w.Result().Cookies()[0]
+	if !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
+		t.Fatal("cookie")
+	}
+	if request(h, "POST", "/setup", string(body), nil).Code != 409 {
+		t.Fatal("replay")
+	}
+	re, e := New(dir, os.DirFS(dir))
+	if e != nil {
+		t.Fatal(e)
+	}
+	h = re.handler()
+	for _, method := range []string{"GET", "PUT"} {
+		if w := request(h, method, "/settings", "{}", c); w.Code != 404 {
+			t.Fatal("obsolete settings endpoint", w.Code)
+		}
+	}
+	if request(h, "GET", "/session", "", c).Code != 200 || request(h, "POST", "/init", "", c).Code != 404 {
+		t.Fatal("permissions")
+	}
+	if request(h, "DELETE", "/session", "", c).Code != 204 || request(h, "GET", "/session", "", c).Code != 401 {
+		t.Fatal("logout")
+	}
+	w = request(h, "POST", "/session", `{"username":"user","password":"test-fixture"}`, nil)
+	if w.Code != 200 {
+		t.Fatal("login")
+	}
+	c = w.Result().Cookies()[0]
+	re.auth.Sessions[digest(c.Value)] = time.Now().Add(-time.Second)
+	if request(h, "GET", "/session", "", c).Code != 401 {
+		t.Fatal("expired")
+	}
+}
+func TestSessionLifetime(t *testing.T) {
+	dir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		s, err := New(dir, os.DirFS(dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := &http.Cookie{Name: "barenas", Value: "fixture"}
+		id := digest(c.Value)
+		s.auth.Sessions[id] = time.Now().Add(lifetime)
+		for _, days := range []int{80, 20} {
+			time.Sleep(time.Duration(days) * 24 * time.Hour)
+			old := s.auth.Sessions[id]
+			r := httptest.NewRequest("GET", "http://localhost/api/v1/session", nil)
+			r.AddCookie(c)
+			if !s.authorize(httptest.NewRecorder(), r) || !s.auth.Sessions[id].Equal(old) {
+				t.Fatal("passive renewal")
+			}
+			r.Header.Set("X-BareNAS-Active", "1")
+			w := httptest.NewRecorder()
+			if !s.authorize(w, r) || !s.auth.Sessions[id].Equal(time.Now().Add(lifetime)) || !w.Result().Cookies()[0].Expires.Equal(s.auth.Sessions[id]) {
+				t.Fatal("active renewal")
+			}
+		}
+		time.Sleep(lifetime)
+		if request(s.handler(), "GET", "/session", "", c).Code != 401 {
+			t.Fatal("expiry")
+		}
+	})
+}
+func TestAccessBoundaries(t *testing.T) {
+	dir := t.TempDir()
+	s, err := New(dir, os.DirFS(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := s.handler()
+	for _, path := range []string{"/session", "/events", "/overview"} {
+		if request(s.localHandler(), "GET", path, "", nil).Code != 404 {
+			t.Fatal(path)
+		}
+	}
+	for _, host := range []string{"localhost", "other.invalid"} {
+		r := httptest.NewRequest("POST", "http://"+host+prefix+"/setup", nil)
+		r.Header.Set("Origin", "http://other.invalid")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 403 {
+			t.Fatal(host, w.Code)
+		}
+	}
+	if request(s.localHandler(), "POST", "/init", "", nil).Code != 404 {
+		t.Fatal("obsolete init endpoint")
+	}
+	for range 8 {
+		if request(h, "POST", "/session", "{}", nil).Code != 401 {
+			t.Fatal("wrong credentials")
+		}
+	}
+	if request(h, "POST", "/session", "{}", nil).Code != 429 {
+		t.Fatal("rate limit")
+	}
+}
+func TestAccountWriteFailure(t *testing.T) {
+	dir := t.TempDir()
+	s, err := New(dir, os.DirFS(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.dir = dir + "/missing"
+	w := request(s.handler(), "POST", "/setup", `{"username":"test","password":"test-fixture"}`, nil)
+	if w.Code != 500 || s.auth.Name != "" || len(s.auth.Sessions) != 0 {
+		t.Fatal("failed write published")
+	}
+}
+func TestHealthCache(t *testing.T) {
+	var s Server
+	now := time.Now()
+	s.remember("one", storage.Health{State: "正常", At: now})
+	sleep := storage.Health{State: "休眠"}
+	if h := s.remember("one", sleep); h.State != "休眠" || h.At != now {
+		t.Fatal(h)
+	}
+	if !s.remember("two", sleep).At.IsZero() {
+		t.Fatal("wrong disk")
+	}
+	if s.healthCache["one"].State != "休眠" || s.healthCache["two"].State != "休眠" {
+		t.Fatal("overview missed standby")
+	}
+	s.auth.Sessions = map[string]time.Time{digest("fixture"): now.Add(time.Hour)}
+	s.serviceSummary(func(context.Context) monitor.Services { return monitor.Services{} })
+	h := s.handler()
+	check := func(want string) {
+		t.Helper()
+		w := request(h, "GET", "/services", "", &http.Cookie{Name: "barenas", Value: "fixture"})
+		if !strings.Contains(w.Body.String(), `"Standby":`+want) {
+			t.Fatal(w.Body.String())
+		}
+	}
+	check("2")
+	s.pruneHealth([]storage.Device{{Type: "disk", WWN: "one"}})
+	check("1")
+	s.remember("two", sleep)
+	s.remember("one", storage.Health{State: "正常", At: now.Add(time.Hour)})
+	s.remember("two", storage.Health{State: "电源状态未知"})
+	s.remember("unknown", storage.Health{State: "设备不支持或已变化"})
+	if len(s.healthCache) != 2 || s.healthCache["one"].State != "正常" || s.healthCache["two"].State != "电源状态未知" {
+		t.Fatal("stale standby or unknown disk cached")
+	}
+	check("0")
+	if request(http.HandlerFunc(s.health), "POST", "/health", `{"action":"erase"}`, nil).Code != 400 {
+		t.Fatal("unrecognized test")
+	}
+}
+func TestPreviewConsumed(t *testing.T) {
+	c := &http.Cookie{Name: "barenas", Value: "test"}
+	owner := digest(c.Value)
+	s := Server{plans: map[string]preview{owner: {token: "preview", expiry: time.Now().Add(time.Minute), operation: storage.Operation{Volume: storage.Volume{ID: "correct"}}}}}
+	s.auth.Sessions = map[string]time.Time{owner: time.Now().Add(time.Hour)}
+	for _, confirm := range []string{"wrong", "correct"} {
+		w := request(s.handler(), "POST", "/storage/apply", `{"token":"preview","confirm":"`+confirm+`"}`, c)
+		if w.Code != 409 || len(s.plans) != 0 {
+			t.Fatal("invalid or reused plan", w.Code)
+		}
+	}
+}
+func TestServiceReady(t *testing.T) {
+	path := t.TempDir() + "/notify"
+	sock, err := net.ListenPacket("unixgram", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sock.Close()
+	if err := notifyReady(path); err != nil {
+		t.Fatal(err)
+	}
+	data := make([]byte, 64)
+	sock.SetReadDeadline(time.Now().Add(time.Second))
+	n, _, err := sock.ReadFrom(data)
+	if err != nil || string(data[:n]) != "READY=1" {
+		t.Fatal(err)
+	}
+}
+
+type slowStream struct {
+	*httptest.ResponseRecorder
+	release chan struct{}
+}
+
+func (s slowStream) Flush() { <-s.release }
+
+func TestDockerProgress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := httptest.NewRequest("GET", "/events", nil)
+		r.AddCookie(&http.Cookie{Name: "barenas", Value: "fixture"})
+		s := &Server{changed: make(chan struct{})}
+		s.auth.Sessions = map[string]time.Time{key(r): time.Now().Add(lifetime)}
+		w := httptest.NewRecorder()
+		reader, writer := io.Pipe()
+		var state docker.State
+		done := make(chan error, 1)
+		go func() { done <- s.readDocker(json.NewDecoder(reader), &state) }()
+		io.WriteString(writer, `{"Stage":"demo · 拉取镜像"}`)
+		synctest.Wait()
+		go s.stream(w, r)
+		synctest.Wait()
+		if !strings.Contains(w.Body.String(), "event: docker.progress\ndata: demo · 拉取镜像\n\n") {
+			t.Fatal(w.Body.String())
+		}
+		io.WriteString(writer, `{"Error":"failed","env":"SECRET"}`)
+		if err := <-done; err != nil || state.Error != "failed" {
+			t.Fatal(err, state.Error)
+		}
+		synctest.Wait()
+		if !strings.Contains(w.Body.String(), "event: docker.progress\ndata: \n\n") || strings.Contains(w.Body.String(), "SECRET") {
+			t.Fatal("missing reset or leaked config")
+		}
+		if s.readDocker(json.NewDecoder(strings.NewReader(`{"Stage":"demo"}`)), &state) == nil || s.dockerStage != nil {
+			t.Fatal("missing result must clear progress and fail")
+		}
+		s.mu.Lock()
+		delete(s.auth.Sessions, key(r))
+		s.notify()
+		s.mu.Unlock()
+		synctest.Wait()
+	})
+}
+
+func TestSlowStream(t *testing.T) {
+	dir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		s, e := New(dir, os.DirFS(dir))
+		if e != nil {
+			t.Fatal(e)
+		}
+		r := httptest.NewRequest("GET", "http://localhost/api/v1/events", nil)
+		r.AddCookie(&http.Cookie{Name: "barenas", Value: "fixture"})
+		s.auth.Sessions[key(r)] = time.Now().Add(lifetime)
+		slow := slowStream{httptest.NewRecorder(), make(chan struct{})}
+		fast := httptest.NewRecorder()
+		go s.stream(slow, r)
+		go s.stream(fast, r)
+		synctest.Wait()
+		for i := 0; i < 100; i++ {
+			s.notifyStorage()
+		}
+		synctest.Wait()
+		if !strings.Contains(fast.Body.String(), `"revision":100`) || strings.Contains(slow.Body.String(), `"revision":100`) {
+			t.Fatal("slow client blocked update")
+		}
+		close(slow.release)
+		synctest.Wait()
+		if strings.Count(slow.Body.String(), "event: storage.updated") != 1 || !strings.Contains(slow.Body.String(), `"revision":100`) {
+			t.Fatal("expected latest revision only")
+		}
+		s.mu.Lock()
+		delete(s.auth.Sessions, key(r))
+		s.notify()
+		s.mu.Unlock()
+		synctest.Wait()
+	})
+}
+func TestConcurrentSetup(t *testing.T) {
+	dir := t.TempDir()
+	s, e := New(dir, os.DirFS(dir))
+	if e != nil {
+		t.Fatal(e)
+	}
+	h := s.handler()
+	codes := make(chan int, 2)
+	for _, name := range []string{"one", "two"} {
+		body, _ := json.Marshal(map[string]string{"username": name, "password": "test-fixture"})
+		go func() { codes <- request(h, "POST", "/setup", string(body), nil).Code }()
+	}
+	first, second := <-codes, <-codes
+	if first != 200 && second != 200 || first != 409 && second != 409 {
+		t.Fatalf("%d %d", first, second)
+	}
+	re, e := New(dir, os.DirFS(dir))
+	if e != nil || re.auth.Name != s.auth.Name || len(re.auth.Sessions) != 1 {
+		t.Fatal("expected one persisted administrator session")
+	}
+}
+
+func TestAccountAndLegacySettings(t *testing.T) {
+	dir := t.TempDir()
+	s, e := New(dir, os.DirFS(dir))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = os.Stat(s.path("settings")); !os.IsNotExist(e) {
+		t.Fatal("unexpected settings file")
+	}
+	for _, tc := range []struct {
+		name, data string
+		valid      bool
+	}{
+		{"settings", `{"temperatureUnit":"F","revision":2}`, true},
+		{"settings", "{", true},
+		{"account", "{", false},
+	} {
+		path := s.path(tc.name)
+		if e = os.WriteFile(path, []byte(tc.data), 0600); e != nil {
+			t.Fatal(e)
+		}
+		if _, e = New(dir, os.DirFS(dir)); (e == nil) != tc.valid {
+			t.Fatal(tc.name, e)
+		}
+		if b, e := os.ReadFile(path); e != nil || string(b) != tc.data {
+			t.Fatal("original lost")
+		}
+	}
+}

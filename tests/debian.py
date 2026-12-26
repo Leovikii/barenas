@@ -1,0 +1,425 @@
+"""Exercise the local package in a disposable Debian nocloud VM with isolated networking."""
+import os
+from pathlib import Path
+import secrets
+import socket
+import select
+import subprocess
+import sys
+import time
+import tempfile
+import tarfile
+import re
+import json
+
+image, previous, package, *deps = map(Path, sys.argv[1:])
+samba_only = len(deps) == 1 and deps[0].name == "samba.tar"
+ups_only = len(deps) == 1 and deps[0].name == "ups.tar"
+docker_only = len(deps) == 1 and deps[0].name == "docker.tar"
+faults = len(deps)==1 and deps[0].name=="storage.tar" and os.environ.get("VM_FAULTS")
+sata = len(deps)==1 and deps[0].name=="storage.tar" and os.environ.get("VM_SATA")
+presets = os.environ.get("VM_PRESETS") if docker_only else None
+remote = docker_only and not presets and os.environ.get("VM_SSH")
+assert image.is_file() and package.is_file()
+payload = tempfile.NamedTemporaryFile()
+first_size = payload.write(previous.read_bytes())
+second_size = payload.write(package.read_bytes())
+payload.write(bytes(-payload.tell() % 512))
+payload.flush()
+args = [
+    "qemu-system-x86_64", "-accel", "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg",
+    "-debugcon", "file:build/bios.log", "-global", "isa-debugcon.iobase=0x402",
+    "-m", "1024", "-display", "none", "-serial", "stdio", "-monitor", "none",
+    "-nic", "user,model=virtio-net-pci,restrict=on,hostfwd=tcp:127.0.0.1:80-:80" if deps else "none", "-no-reboot",
+    "-drive", f"file={image},format=qcow2,if=none,id=osdisk,snapshot=on",
+    "-device", "virtio-blk-pci,drive=osdisk,bootindex=1",
+    "-drive", f"file={payload.name},format=raw,if=virtio,readonly=on",
+]
+if deps:
+    args.remove("-no-reboot")
+    if socket.if_nameindex() != [(1,"lo")]:
+        raise RuntimeError("Run storage tests inside an isolated network namespace")
+    bundle = tempfile.NamedTemporaryFile()
+    with tarfile.open(fileobj=bundle, mode="w") as archive:
+        if presets:
+            archive.add("internal/power/auto.sh",arcname="auto.sh")
+        for f in deps:
+            archive.add(f, arcname=f.name)
+    bundle.flush()
+    args += ["-drive", f"file={bundle.name},format=raw,if=virtio,readonly=on", "-device", "virtio-scsi-pci,id=scsi"]
+    disks = [tempfile.NamedTemporaryFile() for _ in range(5 if faults else 2)]
+    for i, disk in enumerate(disks):
+        disk.truncate(768 << 20)
+        args += ["-drive", f"file={disk.name},if=none,format=raw,id=empty{i}",
+                 "-device", f"scsi-hd,drive=empty{i},bus=scsi.0,wwn=0x500000000000000{i+1}"]
+if os.environ.get("VM_NVME") and len(deps)==1 and deps[0].name=="storage.tar":
+    nvme=[]
+    for i, warning in enumerate((0,4)):
+        disk=tempfile.NamedTemporaryFile()
+        nvme.append(disk)
+        disk.truncate(128 << 20)
+        args += ["-drive", f"file={disk.name},if=none,format=raw,id=flash{i}",
+                 "-device",f"nvme,id=ctrl{i},serial=fixture{i},smart_critical_warning={warning}",
+                 "-device",f"nvme-ns,bus=ctrl{i},drive=flash{i},nsid=1,eui64=0x500000000000010{i}"]
+if sata:
+    ahci = tempfile.NamedTemporaryFile()
+    ahci.truncate(768 << 20)
+    args += ["-drive",f"file={ahci.name},if=none,format=raw,id=rotating",
+             "-device","ich9-ahci,id=ahci",
+             "-device","ide-hd,drive=rotating,bus=ahci.0,rotation_rate=5400,serial=fixtureSATA,wwn=0x5000000000000200"]
+if remote:
+    args[args.index("-nic")+1] += ",hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:18080-:18080"
+if presets:
+    # The outer network namespace has only loopback, for the local web seed.
+    args[args.index("-nic")+1] = "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:80-:80,hostfwd=tcp:127.0.0.1:8080-:8080"
+    args[args.index("-m")+1] = "3072"
+    args += ["-cpu","host" if "kvm" in args else "max","-smp","2"]
+    for app in ("qbittorrent","openlist","peerbanhelper"):
+        args += ["-drive",f"file={Path(presets) / (app+'.tar')},format=raw,if=virtio,readonly=on"]
+    extra=tempfile.NamedTemporaryFile()
+    extra.truncate(6 << 30)
+    args += ["-drive",f"file={extra.name},format=raw,if=virtio"]
+with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm:
+    def wait(marker, silent=False):
+        deadline = time.monotonic() + (720 if presets and marker in (b"qbittorrent-ok", b"openlist-ok", b"peerbanhelper-ok", b"apps-ok") else 150)
+        data = b""
+        while marker not in data:
+            if time.monotonic() >= deadline:
+                raise TimeoutError(data[-600:])
+            if select.select([vm.stdout], [], [], 1)[0]:
+                chunk = os.read(vm.stdout.fileno(), 8192)
+                if not chunk:
+                    raise RuntimeError(data[-600:])
+                data = data[-8192:] + chunk
+                if not silent:
+                    sys.stdout.buffer.write(chunk)
+                    sys.stdout.buffer.flush()
+                if marker.endswith(b"-ok") and b"localhost login:" in data:
+                    raise RuntimeError("guest command failed")
+
+        return data
+
+    def send(command):
+        vm.stdin.write((command+"\n").encode())
+        vm.stdin.flush()
+
+    def login():
+        wait(b"login:")
+        send("root")
+        wait(b"Password:")
+        time.sleep(0.5)
+        send(password)
+        wait(b"# ")
+        send("stty -echo")
+        wait(b"# ")
+        send("set -e; export SYSTEMD_PAGER=cat")
+
+    def reboot():
+        send("sync; systemctl reboot")
+        login()
+        send("systemctl is-system-running --wait || test $(systemctl is-system-running) = degraded")
+
+    def network():
+        send("""iface=$(basename "$(dirname /sys/class/net/*/device)"); ip link set "$iface" up; ip addr replace 10.0.2.15/24 dev "$iface" """)
+
+    def independent():
+        reboot()
+        network()
+        send("test ! -e /usr/bin/barenas; test ! -S /run/barenas/api.sock; mountpoint /srv/data1")
+
+    try:
+        wait(b"Press any key")
+        send("")
+        wait(b"timezone name")
+        send("Etc/UTC")
+        wait(b"new root password")
+        password = secrets.token_hex(16)
+        time.sleep(0.5)
+        send(password)
+        wait(b"again")
+        time.sleep(0.5)
+        send(password)
+        login()
+        send(f"head -c {first_size} /dev/vdb > /tmp/barenas.deb")
+        send(f"tail -c +{first_size+1} /dev/vdb | head -c {second_size} > /tmp/next.deb")
+        send("dpkg -i /tmp/barenas.deb")
+        send("systemctl is-enabled barenas; systemctl is-active barenas")
+        send("for i in $(seq 1 30); do test -S /run/barenas/api.sock && break; sleep 0.2; done; barenas status")
+        send("! runuser -u nobody -- barenas status || exit 1")
+        send("echo first-install-ok")
+        wait(b"first-install-ok")
+        if not deps:
+            send("""if test -e /var/lib/barenas/settings.json; then echo '{"temperatureUnit":"F","revision":2}' >/var/lib/barenas/settings.json; fi""")
+        send("sha256sum /var/lib/barenas/*.json > /tmp/state")
+        send("dpkg -i /tmp/next.deb; systemctl is-active barenas; barenas version")
+        send("for i in $(seq 1 30); do test -S /run/barenas/api.sock && break; sleep 0.2; done; barenas status")
+        send("systemctl is-active barenas-helper.socket")
+        send("test $(stat -c %a /run/barenas-helper.sock) = 600")
+        send("""perl -MIO::Socket::UNIX -e '$s=IO::Socket::UNIX->new(Peer=>"/run/barenas-helper.sock") or die; print $s q({"action":"erase","name":"no-disk","wwn":"fixture"}); $r=<$s>; die unless $r =~ /state/; print $r'""")
+        if not deps:
+            send("""systemctl stop barenas; perl -MIO::Socket::INET -e 'my $s=IO::Socket::INET->new(LocalAddr=>"127.0.0.1",LocalPort=>80,Listen=>1) or die; print "busy\\n"; sleep 90' & owner=$!""")
+            send("""for i in $(seq 1 30); do grep -q '0100007F:0050 ' /proc/net/tcp && break; sleep 0.2; done; grep -q '0100007F:0050 ' /proc/net/tcp""")
+            send("""if systemctl start barenas; then exit 1; fi; ! barenas status || exit 1; sha256sum -c /tmp/state""")
+            send("""kill "$owner"; wait "$owner" || :; systemctl restart barenas; barenas status; echo port-recovered-ok""")
+            wait(b"port-recovered-ok")
+        if deps:
+            send("mkdir /opt/smb-repo; tar xf /dev/vdc -C /tmp; tar xf /tmp/"+deps[0].name+" -C /opt/smb-repo")
+            send("""echo 'Dir::Etc::sourcelist "/opt/smb.list"; Dir::Etc::sourceparts "-";' >/etc/apt/apt.conf.d/99vm""")
+            send("echo 'deb [trusted=yes] file:/opt/smb-repo ./' >/opt/smb.list")
+            network()
+        if samba_only or docker_only or ups_only:
+            send("""dev=/dev/disk/by-id/wwn-0x5000000000000001; test "$(lsblk -dn -o WWN "$dev")" = 0x5000000000000001; mkfs.ext4 -q "$dev"; udevadm settle""")
+            send("""mkdir /srv/data1; echo UUID=$(blkid -s UUID -o value "$dev") /srv/data1 ext4 defaults,nofail,nodev,nosuid 0 0 >>/etc/fstab; systemctl daemon-reload; systemctl start srv-data1.mount""")
+            send("echo samba-ready-ok")
+            wait(b"samba-ready-ok")
+            passwd = secrets.token_hex(16)
+            def ui(phase):
+                try:
+                    subprocess.run(["node","tests/ups.cjs" if ups_only else "tests/docker.cjs" if docker_only else "tests/samba.cjs",phase], input=json.dumps(passwd).encode(),check=True,timeout=380)
+                except subprocess.SubprocessError:
+                    send("set +e; tail -16 /var/log/apt/term.log; journalctl -b -n 40; echo diagnose-ok" if docker_only or ups_only else "systemctl is-active smbd; pdbedit -L; testparm -s 2>&1 | tail -30; tail -16 /var/log/apt/term.log; journalctl --no-pager -b -n 30; echo diagnose-ok")
+                    wait(b"diagnose-ok")
+                    raise
+            if presets:
+                send("""dev=/dev/disk/by-id/wwn-0x5000000000000002; test "$(lsblk -dn -o WWN "$dev")" = 0x5000000000000002; mkfs.ext4 -q "$dev"; udevadm settle""")
+                send("""mkdir /srv/data2; echo UUID=$(blkid -s UUID -o value "$dev") /srv/data2 ext4 defaults,nofail,nodev,nosuid 0 0 >>/etc/fstab; systemctl daemon-reload; systemctl start srv-data2.mount; mountpoint /srv/data2""")
+                send("test $(blockdev --getsize64 /dev/vdg) = 6442450944; mkfs.ext4 -q /dev/vdg; mkdir /var/lib/containerd; mount /dev/vdg /var/lib/containerd; echo images-ready-ok")
+                wait(b"images-ready-ok")
+            ui("create")
+        if ups_only:
+            send("systemctl stop nut-driver-enumerator.path; cd /etc/nut; echo MODE=standalone >nut.conf; printf '[fixture]\\n driver = dummy-ups\\n port = /etc/nut/data.dev\\n' >ups.conf")
+            send("printf 'ups.status: OL\\nbattery.charge: 98\\nbattery.runtime: 1200\\n' >data.dev; printf '[fixture]\\n password = mockpass\\n upsmon primary\\n' >upsd.users")
+            send("""sed -i 's|^SHUTDOWNCMD .*|SHUTDOWNCMD "/usr/bin/true"|' upsmon.conf; echo MONITOR fixture@localhost 1 fixture mockpass primary >>upsmon.conf""")
+            send("systemctl restart nut-driver-enumerator.service; sleep 4; systemctl start nut-driver@fixture; systemctl restart nut-server; sleep 3; systemctl restart nut-monitor; upsc fixture; echo nut-ready-ok")
+            wait(b"nut-ready-ok")
+            send("if test -r /sys/class/rtc/rtc0/wakealarm; then cat /sys/class/rtc/rtc0/wakealarm >/tmp/before-alarm; fi; echo rtc-initial-ok")
+            wait(b"rtc-initial-ok")
+            ui("protect")
+            send("if test -e /tmp/before-alarm; then cat /sys/class/rtc/rtc0/wakealarm | cmp /tmp/before-alarm -; sh -n /etc/barenas-auto.sh; grep -q '^next_wake()' /etc/barenas-auto.sh; fi; echo rtc-unchanged-ok")
+            wait(b"rtc-unchanged-ok")
+            # QEMU's emulated RTC only. Replace shutdown and skip unrelated activity checks.
+            send("""if test -e /tmp/before-alarm && ! test -s /tmp/before-alarm; then
+                systemd-detect-virt --vm | grep -Ex 'qemu|kvm' || exit 1
+                sed -e '/^main$/d' -e 's/systemctl poweroff/record_attempt/' /etc/barenas-auto.sh >/tmp/rtc-policy
+                if grep -Eq 'poweroff|shutdown|reboot' /tmp/rtc-policy; then exit 1; fi
+                (
+                    . /tmp/rtc-policy
+                    dir=$(mktemp -d)
+                    check() { :; }
+                    mains() { :; }
+                    record_attempt() { cat "$rtc" >"$dir/attempt"; return 1; }
+                    IDLE=0 INTERVAL=1 DAYS=1234567
+                    WAKE=$(date -d '+2 minutes' +%R)
+                    (main)
+                    grep -q 临近唤醒时间 "$dir/reason"
+                    test ! -e "$dir/attempt"
+                    test -z "$(cat "$rtc")"
+                    WAKE=$(date -d '+10 minutes' +%R)
+                    expected=$(next_wake)
+                    (main)
+                    test "$(cat "$dir/attempt")" = "$expected"
+                    grep -q 关机失败 "$dir/reason"
+                    test -z "$(cat "$rtc")"
+                    echo virtual-alarm-rollback-pass
+                )
+            fi
+            echo alarm-test-ok""")
+            wait(b"alarm-test-ok")
+            send("systemctl is-active hd-idle; grep -E 'HD_IDLE_OPTS=.-i 0 -a /dev/disk/by-id/wwn-0x500000000000000[12] -i 1800' /etc/default/hd-idle; echo idle-ok")
+            wait(b"idle-ok")
+            send("systemctl is-active barenas-ups.timer; systemctl start barenas-ups.service; test ! -e /run/barenas-ups/onbattery")
+            send("sed -i s/OL/OB/ data.dev; sleep 6; upsc fixture ups.status |grep OB; systemctl start barenas-ups.service; test -s /run/barenas-ups/onbattery; echo battery-ok")
+            wait(b"battery-ok")
+            send("sed -i s/OB/OL/ data.dev; sleep 6; upsc fixture ups.status |grep OL; systemctl start barenas-ups.service; test ! -e /run/barenas-ups/onbattery; echo restored-ok")
+            wait(b"restored-ok")
+            # Only in the disposable guest. No discard or scrub command is run.
+            send("""systemctl stop fstrim.timer; printf '%s\\n' '[Service]' 'Type=oneshot' 'ExecStart=/usr/bin/false' >/run/systemd/system/fstrim.service; systemctl daemon-reload; systemctl show fstrim.service -p ExecStart | grep /usr/bin/false""")
+            send("if systemctl start fstrim.service; then exit 1; fi; systemctl show fstrim.service -p Result | grep exit-code")
+            send("systemctl show fstrim.service -p ExecMainStartTimestampMonotonic >/tmp/last-run; systemctl show fstrim.timer -p LastTriggerUSec >/tmp/last-trigger")
+            send("""printf '%s\\n' 'for i in $(seq 1 250); do' ' for j in $(seq 1 30); do echo "burst-$i-$j"; done' ' echo "password=fixture-hidden"; sleep .2' 'done' >/tmp/burst; systemd-run --unit=xfs_scrub@burst.service /bin/sh /tmp/burst; echo stress-ok""")
+            wait(b"stress-ok")
+            ui("maintenance")
+            send("systemctl show fstrim.service -p ExecMainStartTimestampMonotonic | cmp - /tmp/last-run; systemctl show fstrim.timer -p LastTriggerUSec | cmp - /tmp/last-trigger")
+            send("systemctl stop xfs_scrub@burst.service; systemctl reset-failed fstrim.service; echo maintenance-readonly-ok")
+            wait(b"maintenance-readonly-ok")
+        elif presets:
+            pool=bool(os.environ.get("VM_POOL"))
+            paths="mountpoint /srv/pool; test -d /srv/pool/Downloads; test -d incomplete" if pool else "test -d /srv/data1/Downloads; test -d /srv/data2/bt/cache; test ! -d incomplete"
+            send(f"cd /opt/docker/qbittorrent; test -f config/qBittorrent/categories.json; test $(stat -c %u /opt/docker/openlist/data) = 1001; {paths}; echo paths-ok")
+            wait(b"paths-ok")
+            from docker_errors import exercise
+            exercise(send,wait,passwd,presets=True,pool=pool)
+            send("""sed -n '/^qbit() {/,/^check() {/p' /tmp/auto.sh | sed '$d' >/tmp/activity; ! grep -qE 'poweroff|systemctl|wakealarm' /tmp/activity || exit 1""")
+            send("""echo 'block(){ echo "$1"; exit 0; }; processes=$(ps -eo comm=,pid=); downloads; echo idle' >>/tmp/activity""")
+            send("systemctl stop barenas; echo independent-ok")
+            wait(b"independent-ok")
+            qbit_failed=False
+            for dev,app in zip(("vdd","vde","vdf"),("qbittorrent","openlist","peerbanhelper")):
+                send(f"cd /opt/docker/{app}; docker load -q -i /dev/{dev}; docker compose --progress quiet up -d --pull never; echo {app}-ok")
+                wait((app+"-ok").encode())
+                if app=="qbittorrent":
+                    send("for i in $(seq 1 60); do docker compose logs --no-color 2>&1 | grep -q 'temporary password' && break; sleep 2; done; docker compose logs --no-color 2>&1 | sed -n 's/.*temporary password.*: /ACCESS=/p' | tail -1; echo ready-ok")
+                    secret=re.search(rb"ACCESS=(\S+)",wait(b"ready-ok",True))
+                    if not secret: raise RuntimeError("qBittorrent startup failed")
+                    from qbit import simulate
+                    try:
+                        simulate(secret.group(1).decode(),send,wait,pool=pool)
+                    except Exception as error:
+                        qbit_failed=True
+                        print("qBittorrent fixture failed",type(error).__name__,flush=True)
+            send("""for port in 8080 5244 9898; do for i in $(seq 1 120); do (echo >/dev/tcp/127.0.0.1/$port) 2>/dev/null && break; sleep 2; done; (echo >/dev/tcp/127.0.0.1/$port); echo listening-$port; done""")
+            send("""for p in qbittorrent openlist peerbanhelper; do cd /opt/docker/$p; docker compose ps; test "$(docker inspect --format '{{.RestartCount}}' $(docker compose ps --status running -q))" = 0; done; echo apps-ok""")
+            wait(b"apps-ok")
+            assert not qbit_failed
+            send("systemctl start barenas; echo controller-ok")
+            wait(b"controller-ok")
+        elif docker_only:
+            send("systemctl restart barenas; barenas status; cd /opt/docker/demo; grep -qx '# saved' compose.yml; test -z \"$(docker compose ps -aq)\"; echo synchronized-ok")
+            wait(b"synchronized-ok")
+            send("cd /opt/docker/demo; docker compose config -q; docker version; test -f /opt/docker/qbittorrent/compose.yml; grep -q /srv/data1/Downloads /opt/docker/qbittorrent/compose.yml")
+            send("test ! -d /srv/data1/Downloads; test $(stat -c %a .env) = 600; ! runuser -u barenas -- docker ps || exit 1")
+            from docker_errors import exercise
+            exercise(send, wait, passwd)
+            send("DEBIAN_FRONTEND=noninteractive apt-get -qy --no-install-recommends install docker-registry; printf 'version: 0.1\\nstorage:\\n  filesystem:\\n    rootdirectory: /var/lib/docker-registry\\nhttp:\\n  addr: 127.0.0.1:5000\\n' >/etc/docker/registry/config.yml; systemctl restart docker-registry; echo registry-ready-ok")
+            wait(b"registry-ready-ok")
+            send("mkdir data; echo marker > data/marker; tar -c /usr/bin/sleep /lib64 /usr/lib64 /lib /usr/lib/x86_64-linux-gnu/libc.so.6 /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 | docker import - localhost:5000/localdemo:latest; docker push -q localhost:5000/localdemo:latest; docker compose up -d; echo docker-native-ok")
+            wait(b"docker-native-ok")
+            ui("manage")
+            send("test ! -f compose.yml; test ! -f .env; grep -q marker data/marker; echo docker-files-ok")
+            wait(b"docker-files-ok")
+            from docker_errors import missing_volume
+            missing_volume(send,wait,passwd)
+            if remote:
+                from guest_api import connect
+                api,_ = connect(send,wait,passwd,"docker")
+                api(dict(Action="save", Name="independent", yaml="services:\n  worker:\n    image: localhost:5000/localdemo:latest\n    command: [/usr/bin/sleep, '3600']\n    ports: ['18080:8000']\n"))
+        elif samba_only:
+            send("DEBIAN_FRONTEND=noninteractive apt-get -qy --no-install-recommends install smbclient; echo client-ready-ok")
+            wait(b"client-ready-ok")
+            send("export PASSWD="+passwd)
+            send("echo marker >/tmp/test; smbclient //127.0.0.1/media -U writer -c 'put /tmp/test marker'")
+            send("smbclient //127.0.0.1/media -U reader -c 'get marker /tmp/read'; cmp /tmp/test /tmp/read")
+            send("! smbclient //127.0.0.1/media -U reader -c 'put /tmp/test denied' || exit 1")
+            send("! smbclient //127.0.0.1/media -U outsider -c ls || exit 1")
+            send("PASSWD=${PASSWD}2 smbclient //127.0.0.1/IPC$ -U outsider -c quit; ! PASSWD=${PASSWD}2 smbclient //127.0.0.1/media -U outsider -c ls || exit 1")
+            send("! smbclient //127.0.0.1/media -N -U '%' -c ls || exit 1")
+            send("test ! -f /srv/data1/media/denied; echo permissions-ok")
+            wait(b"permissions-ok")
+            ui("guest")
+            send("smbclient //127.0.0.1/media -N -U '%' -c 'get marker /tmp/guest'; cmp /tmp/test /tmp/guest")
+            send("! smbclient //127.0.0.1/media -N -U '%' -c 'put /tmp/test denied' || exit 1")
+            send("systemctl stop srv-data1.mount; mkdir /srv/data1/media; chown bnsfiles /srv/data1/media")
+            send("! smbclient //127.0.0.1/media -U writer -c 'put /tmp/test fallback' || exit 1")
+            send("test ! -f /srv/data1/media/fallback; systemctl start srv-data1.mount; echo missing-disk-ok")
+            wait(b"missing-disk-ok")
+            send("cp /tmp/next.deb /root/next.deb; dpkg -r barenas")
+            independent()
+            send("systemctl is-active smbd; echo marker >/tmp/test; smbclient //127.0.0.1/media -N -U '%' -c 'get marker /tmp/guest'; cmp /tmp/test /tmp/guest; echo independent-smb-ok")
+            wait(b"independent-smb-ok")
+            send("dpkg -i /root/next.deb; barenas status; echo samba-reinstalled-ok")
+            wait(b"samba-reinstalled-ok")
+            send("export PASSWD="+passwd)
+            ui("delete")
+            send("cmp /tmp/test /srv/data1/media/marker; ! smbclient //127.0.0.1/media -U writer -c ls || exit 1; echo preserved-files-ok")
+            wait(b"preserved-files-ok")
+        elif deps:
+            send("lsblk -o NAME,TYPE,WWN,FSTYPE,DISK-SEQ,TRAN; test ! -e /usr/sbin/mkfs.xfs; test ! -e /usr/sbin/mount.mergerfs")
+            send("systemctl mask --runtime srv-failure.mount; echo storage-ready-ok")
+            wait(b"storage-ready-ok")
+            try:
+                passwd=secrets.token_hex(16)
+                subprocess.run(["node", "tests/storage.cjs"], input=json.dumps(passwd).encode(), check=True, timeout=600)
+            except subprocess.SubprocessError:
+                send("journalctl -b -u 'barenas-helper*' -u 'srv-*' --no-pager -n 25; lsblk -f; cat /etc/fstab; echo dump-ok")
+                wait(b"dump-ok")
+                raise
+            if sata:
+                from guest_api import connect
+                api,guest = connect(send,wait,passwd,"storage")
+                disk=next(d for d in api() if d["wwn"]=="0x5000000000000200" and d["type"]=="disk")
+                assert disk["tran"]=="sata" and disk["size"]==768<<20 and not disk["mountpoints"]
+                path="health?name="+disk["name"]+"&wwn="+disk["wwn"]
+                awake=api(path=path)
+                assert awake["state"]=="正常" and awake["temp"] is not None and awake["starts"] is not None
+                print("PASS: SATA SMART",awake,flush=True)
+                def power_state():
+                    disks=api(path="power")["Disks"]
+                    return next(d["State"] for d in disks if d["ID"]==disk["wwn"])
+                assert power_state()=="运行中"
+                # QEMU acknowledges STANDBY but immediately reports ACTIVE. Inject the smartctl response only.
+                guest("""printf '%s\\n' '#!/bin/sh' '[ "$*" != "-d sat -n standby,90,91 /dev/disk/by-id/wwn-0x5000000000000200" ] || exit 90' 'echo "{\\"smartctl\\":{\\"exit_status\\":3}}"' 'exit 3' >/usr/local/bin/standby-test; chmod 755 /usr/local/bin/standby-test; mount --bind /usr/local/bin/standby-test /usr/sbin/smartctl""")
+                assert api(path=path)==dict(awake,state="休眠")
+                assert api(path="services")["Standby"]==1
+                assert power_state()=="休眠"
+                guest("umount /usr/sbin/smartctl")
+                assert power_state()=="运行中"
+                print("PASS: SATA power-only query and recovery",flush=True)
+                assert api(path=path)["state"]=="正常" and api(path="services")["Standby"]==0
+                print("PASS: simulated standby, cached sample and live SMART recovery",flush=True)
+                for count,action in enumerate(("short","long"),1):
+                    result=api(dict(name=disk["name"],wwn=disk["wwn"],action=action),"health")
+                    assert result["state"]=="自检已启动", result
+                    records=api(path=path)["tests"]
+                    assert records==["Completed without error"]*count, records
+                    print("PASS: SATA self-test",action,records,flush=True)
+            if faults:
+                from storage_errors import exercise
+                exercise(send,wait,passwd)
+            send("smartctl --version | head -1; sfdisk --version; mkfs.xfs -V; dpkg-query -W smartmontools fdisk xfsprogs e2fsprogs mergerfs; echo installed-ok")
+            wait(b"installed-ok")
+            send("findmnt /srv/data1; findmnt /srv/data2; ! grep -q /srv/failure /etc/fstab || exit 1; echo mounts-ok")
+            wait(b"mounts-ok")
+            send("mountpoint /srv/pool; for i in 1 2; do echo $i >/srv/data$i/test-file$i; cmp /srv/data$i/test-file$i /srv/pool/test-file$i; done")
+            send("echo merged >/srv/pool/merged; test $(find /srv/data? -name merged | wc -l) = 1")
+            send("sha256sum /srv/data?/test-file? /srv/pool/merged /etc/fstab > /root/checks")
+            reboot()
+            send("mountpoint /srv/data1; mountpoint /srv/data2; systemctl is-active srv-pool.mount; mountpoint /srv/pool; sha256sum -c /root/checks; barenas status")
+            send("echo reboot-ok")
+            wait(b"reboot-ok")
+        send("dpkg -r barenas")
+        if ups_only:
+            independent()
+            send("systemctl is-active hd-idle; systemctl is-active barenas-ups.timer; systemctl start barenas-ups.service; systemctl is-active nut-monitor; upsc fixture ups.status | grep OL; echo independent-ups-ok")
+            wait(b"independent-ups-ok")
+        elif docker_only:
+            send("systemctl is-active docker; test -f /opt/docker/qbittorrent/compose.yml")
+        elif samba_only:
+            send("mountpoint /srv/data1; systemctl is-active smbd")
+        elif not deps:
+            send("sha256sum -c /tmp/state")
+        else:
+            send("mountpoint /srv/data1; mountpoint /srv/data2; mountpoint /srv/pool; systemctl stop srv-data2.mount")
+            send("if mountpoint -q /srv/pool; then exit 1; fi; test ! -e /srv/data2/test-file2; systemctl start srv-pool.mount; mountpoint /srv/data2; sha256sum -c /root/checks; echo pool-recovered-ok")
+            wait(b"pool-recovered-ok")
+        send("test ! -S /run/barenas/api.sock; test ! -S /run/barenas-helper.sock")
+        send("echo preserved-state-ok")
+        wait(b"preserved-state-ok")
+        if docker_only and not presets:
+            from guest_api import connect
+            if remote:
+                from guest_ssh import exercise
+                exercise(send, wait)
+                send("cp /tmp/next.deb /root/next.deb")
+                independent()
+                send("cd /opt/docker/independent; docker compose ps --status running --services | grep -x worker; cp /root/next.deb /tmp/next.deb; echo independent-worker-ok")
+                wait(b"independent-worker-ok")
+            send("cd /opt/docker/porttest; echo '# native-edit' >>compose.yml; docker compose config -q; sha256sum compose.yml >/tmp/native-check")
+            send("dpkg -i /tmp/next.deb; barenas status; sha256sum -c /tmp/native-check; echo reinstall-ok")
+            wait(b"reinstall-ok")
+            api, guest = connect(send,wait,passwd,"docker")
+            projects = {p["Name"]: p for p in api()["Projects"]}
+            if remote:
+                running = projects["independent"]
+                assert "worker · running" in running["Status"] and "18080" in running["Status"]
+                saved = api(dict(Action="edit",Name="independent",Revision=running["Revision"]))
+                assert "restart: unless-stopped" in saved["yaml"]
+                print("PASS reinstalled controller discovered SSH changes and live worker",flush=True)
+            project = projects["porttest"]
+            config = api(dict(Action="edit",Name="porttest",Revision=project["Revision"]))
+            assert "# native-edit" in config["yaml"]
+            print("PASS rediscovered native Compose edits after reinstall",flush=True)
+        if not deps:
+            send("dpkg -i /tmp/next.deb; systemctl is-active barenas; barenas status; sha256sum -c /tmp/state; echo reinstall-ok")
+            wait(b"reinstall-ok")
+    finally:
+        vm.kill()

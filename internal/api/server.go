@@ -1,0 +1,336 @@
+package api
+
+import (
+	"barenas/internal/config"
+	"barenas/internal/monitor"
+	"barenas/internal/native"
+	"barenas/internal/storage"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+const Address = "[::]:80"
+
+type Server struct {
+	dir             string
+	files           fs.FS
+	mu              sync.Mutex
+	sample          monitor.Snapshot
+	changed         chan struct{}
+	auth            auth
+	healthCache     map[string]storage.Health
+	plans           map[string]preview
+	storageRevision uint64
+	dockerStage     *string
+	services        func() monitor.Services
+	servicesUntil   time.Time
+}
+
+func New(dir string, files fs.FS) (*Server, error) {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	s := &Server{dir: dir, files: files, changed: make(chan struct{})}
+	path := s.path("account")
+	err := config.Read(path, &s.auth.account)
+	if errors.Is(err, os.ErrNotExist) {
+		s.auth.Sessions = map[string]time.Time{}
+		err = config.Write(path, s.auth.account)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !s.auth.valid() {
+		return nil, errors.New("无效的配置文件")
+	}
+	return s, nil
+}
+func (s *Server) path(name string) string { return filepath.Join(s.dir, name+".json") }
+func (s *Server) notify()                 { close(s.changed); s.changed = make(chan struct{}) }
+func (s *Server) Run(ctx context.Context, socket string) error {
+	lock, err := os.OpenFile(s.path("service.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return err
+	}
+	if fi, err := os.Lstat(socket); err == nil && fi.Mode()&os.ModeSocket != 0 {
+		if err = os.Remove(socket); err != nil {
+			return err
+		}
+	}
+	l, err := net.Listen("unix", socket)
+	if err != nil {
+		return err
+	}
+	defer l.Close()
+	if err = os.Chmod(socket, 0660); err != nil {
+		return err
+	}
+	tcp, err := net.Listen("tcp", Address)
+	if err != nil {
+		return fmt.Errorf("WebUI 监听 %s 失败: %w", Address, err)
+	}
+	defer tcp.Close()
+	local := server(s.localHandler())
+	web := server(s.handler())
+	defer local.Close()
+	defer web.Close()
+	var sampler monitor.Sampler
+	s.sample = sampler.Sample()
+	log.Print("WebUI listening on ", Address)
+	done := make(chan error, 2)
+	go func() { done <- web.Serve(tcp) }()
+	go func() { done <- local.Serve(l) }()
+	if err := notifyReady(os.Getenv("NOTIFY_SOCKET")); err != nil {
+		return err
+	}
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case err := <-done:
+			return err
+		case <-ticker.C:
+			x := sampler.Sample()
+			s.mu.Lock()
+			s.sample = x
+			s.notify()
+			s.mu.Unlock()
+		}
+	}
+}
+func server(h http.Handler) *http.Server {
+	return &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
+}
+
+const prefix = "/api/v1"
+
+func send(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+func fail(w http.ResponseWriter, status int, reason string) {
+	send(w, status, map[string]string{"error": reason})
+}
+func input(w http.ResponseWriter, r *http.Request, v any) bool {
+	if config.Decode(http.MaxBytesReader(w, r.Body, 8192), v) != nil {
+		fail(w, 400, "请求格式错误")
+		return false
+	}
+	return true
+}
+func (s *Server) localHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /status", s.control)
+	mux.HandleFunc("DELETE /account", s.control)
+	return mux
+}
+func validHost(host string) bool {
+	host = strings.TrimSuffix(host, ":80")
+	if host == "localhost" {
+		return true
+	}
+	if name, e := os.Hostname(); e == nil && (strings.EqualFold(host, name) || strings.EqualFold(host, name+".local")) {
+		return true
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() {
+		return true
+	}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return false
+	}
+	for _, addr := range addrs {
+		if a, ok := addr.(*net.IPNet); ok && a.IP.Equal(ip) {
+			return true
+		}
+	}
+	return false
+}
+func (s *Server) serviceSummary(read func(context.Context) monitor.Services) monitor.Services {
+	s.mu.Lock()
+	if s.services == nil || !time.Now().Before(s.servicesUntil) {
+		s.servicesUntil = time.Now().Add(10 * time.Second)
+		// One browser disconnecting must not cancel the shared, time-limited read.
+		s.services = sync.OnceValue(func() monitor.Services { return read(context.Background()) })
+	}
+	get := s.services
+	s.mu.Unlock()
+	return get()
+}
+
+func (s *Server) handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /setup", s.login)
+	mux.HandleFunc("POST /setup", s.login)
+	mux.HandleFunc("POST /session", s.login)
+	mux.HandleFunc("GET /session", s.session)
+	mux.HandleFunc("DELETE /session", s.session)
+	mux.HandleFunc("DELETE /sessions", s.session)
+	mux.HandleFunc("PUT /password", s.session)
+	mux.HandleFunc("GET /services", func(w http.ResponseWriter, r *http.Request) {
+		x := s.serviceSummary(monitor.Summary)
+		s.mu.Lock()
+		for _, h := range s.healthCache {
+			if h.State == "休眠" {
+				x.Standby++
+			}
+		}
+		s.mu.Unlock()
+		send(w, 200, x)
+	})
+	mux.HandleFunc("GET /overview", func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		v := s.sample
+		s.mu.Unlock()
+		send(w, 200, v)
+	})
+	mux.HandleFunc("GET /power", s.power)
+	mux.HandleFunc("POST /power", s.power)
+	mux.HandleFunc("GET /ups", s.ups)
+	mux.HandleFunc("POST /ups", s.ups)
+	mux.HandleFunc("GET /docker", s.docker)
+	mux.HandleFunc("POST /docker", s.docker)
+	mux.HandleFunc("GET /shares", s.shares)
+	mux.HandleFunc("POST /shares", s.shares)
+	mux.HandleFunc("GET /storage/tools", func(w http.ResponseWriter, r *http.Request) { send(w, 200, native.MissingTools()) })
+	mux.HandleFunc("POST /storage/tools", func(w http.ResponseWriter, r *http.Request) {
+		var result storage.Result
+		s.manage(w, r, "tools", &native.ToolRequest{}, &result, &result.Error)
+	})
+	mux.HandleFunc("POST /storage/preview", s.volume)
+	mux.HandleFunc("POST /storage/apply", s.volume)
+	mux.HandleFunc("GET /health", s.health)
+	mux.HandleFunc("POST /health", s.health)
+	mux.HandleFunc("GET /storage/pools", func(w http.ResponseWriter, r *http.Request) {
+		pools, err := storage.Pools()
+		if err != nil {
+			fail(w, 503, "无法读取存储池")
+			return
+		}
+		send(w, 200, pools)
+	})
+	mux.HandleFunc("GET /storage", func(w http.ResponseWriter, r *http.Request) {
+		devices, err := storage.Devices(r.Context())
+		if err != nil {
+			fail(w, 503, "无法读取磁盘信息")
+			return
+		}
+		s.pruneHealth(devices)
+		send(w, 200, devices)
+	})
+	mux.HandleFunc("GET /logs", s.logs)
+	mux.HandleFunc("GET /maintenance", s.maintenance)
+	mux.HandleFunc("GET /events", s.stream)
+	api := http.StripPrefix(prefix, mux)
+	static := http.FileServerFS(s.files)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'")
+		if !validHost(r.Host) || (r.Method != "GET" && r.Header.Get("Origin") != "http://"+r.Host) {
+			fail(w, 403, "访问来源无效")
+			return
+		}
+		if !strings.HasPrefix(r.URL.Path, prefix+"/") {
+			static.ServeHTTP(w, r)
+			return
+		}
+		if r.URL.Path != prefix+"/setup" && !(r.Method == "POST" && r.URL.Path == prefix+"/session") {
+			if !s.authorize(w, r) {
+				return
+			}
+		}
+		api.ServeHTTP(w, r)
+	})
+}
+func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	rc := http.NewResponseController(w)
+	var last time.Time
+	var storageRev uint64
+	var stage *string
+	for {
+		s.mu.Lock()
+		x, signal := s.sample, s.changed
+		nextStorage := s.storageRevision
+		nextStage := s.dockerStage
+		valid := s.auth.Sessions[key(r)].After(time.Now())
+		s.mu.Unlock()
+		if !valid {
+			return
+		}
+		rc.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		if stage != nextStage {
+			stage = nextStage
+			message := ""
+			if stage != nil {
+				message = *stage
+			}
+			if _, e := fmt.Fprintf(w, "event: docker.progress\ndata: %s\n\n", message); e != nil {
+				return
+			}
+		}
+		if nextStorage != storageRev {
+			if _, e := fmt.Fprintf(w, "event: storage.updated\ndata: {\"revision\":%d}\n\n", nextStorage); e != nil {
+				return
+			}
+			storageRev = nextStorage
+		}
+		if !last.Equal(x.At) {
+			b, e := json.Marshal(x)
+			if e != nil {
+				return
+			}
+			if _, e = fmt.Fprintf(w, "event: overview.updated\ndata: %s\n\n", b); e != nil {
+				return
+			}
+			last = x.At
+		}
+		if rc.Flush() != nil {
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-signal:
+		}
+	}
+}
+func notifyReady(path string) error {
+	if path == "" {
+		return nil
+	}
+	conn, err := net.DialTimeout("unixgram", path, time.Second)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if err = conn.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+		return err
+	}
+	_, err = conn.Write([]byte("READY=1"))
+	return err
+}

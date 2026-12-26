@@ -1,0 +1,7 @@
+{
+  "Anime": { "save_path": "/storage/Anime" },
+  "JAV": { "save_path": "/storage/JAV" },
+  "Movie": { "save_path": "/storage/Moive" },
+  "TV Show": { "save_path": "/storage/TV Show" },
+  "Webrip": { "save_path": "/storage/Webrip" }
+}

@@ -1,0 +1,92 @@
+import { QueryClient } from "@tanstack/react-query";
+
+export const queries = new QueryClient({
+  defaultOptions: {
+    // Browser connectivity can be false while the NAS is reachable on the LAN.
+    queries: {
+      networkMode: "always",
+      retry: false,
+      staleTime: Infinity,
+      refetchOnWindowFocus: false,
+    },
+  },
+});
+export function refreshStorage() {
+  return queries.invalidateQueries(
+    { queryKey: ["storage"], predicate: (q) => q.queryKey[1] !== "health" },
+    { cancelRefetch: false },
+  );
+}
+
+export type Snapshot = {
+  sampledAt: string;
+  hostname: string;
+  os: string;
+  version: string;
+  uptimeSeconds: number;
+  cpuPercent: number | null;
+  cpuTempC: number | null;
+  memory: { usedBytes: number; totalBytes: number } | null;
+  root: { usedBytes: number; availableBytes: number } | null;
+  network: { rxBytesPerSecond: number; txBytesPerSecond: number } | null;
+  unavailable: Record<string, string>;
+};
+export class Failure extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+export async function call(
+  path: string,
+  method = "GET",
+  body?: unknown,
+  active = false,
+) {
+  const res = await fetch("/api/v1/" + path, {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      ...(active ? { "X-BareNAS-Active": "1" } : {}),
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(
+      path.startsWith("storage/") ||
+        path === "shares" ||
+        path === "power" ||
+        path === "ups" ||
+        path === "docker"
+        ? 240000
+        : 15000,
+    ),
+  });
+  if (res.status === 204) return;
+  const data = await res.json();
+  if (!res.ok) throw new Failure(res.status, data?.error ?? "设置已更新");
+  return data;
+}
+export function snapshot(x: Snapshot): Snapshot {
+  if (
+    !x ||
+    typeof x.hostname !== "string" ||
+    typeof x.version !== "string" ||
+    typeof x.os !== "string" ||
+    !Number.isFinite(Date.parse(x.sampledAt)) ||
+    !Number.isFinite(x.uptimeSeconds) ||
+    ![x.cpuPercent, x.cpuTempC].every(
+      (v) => v === null || Number.isFinite(v),
+    ) ||
+    (x.memory !== null &&
+      ![x.memory?.totalBytes, x.memory?.usedBytes].every(Number.isFinite)) ||
+    (x.root !== null &&
+      ![x.root?.availableBytes, x.root?.usedBytes].every(Number.isFinite)) ||
+    (x.network !== null &&
+      ![x.network?.rxBytesPerSecond, x.network?.txBytesPerSecond].every(
+        Number.isFinite,
+      ))
+  )
+    throw Error("采样格式错误");
+  return x;
+}

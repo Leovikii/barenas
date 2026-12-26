@@ -1,0 +1,48 @@
+"""Check the three starter projects using the installed Docker Compose CLI."""
+import configparser
+import json
+import os
+from pathlib import Path
+import subprocess
+
+root = Path(__file__).resolve().parents[1] / "templates/docker"
+cli = [os.environ["COMPOSE_CLI"]] if "COMPOSE_CLI" in os.environ else ["docker", "compose"]
+expected = {
+    "qbittorrent": {"/config": "config", "/downloads_temp": "incomplete", "/storage": "/srv/volume/Downloads"},
+    "peerbanhelper": {"/app/data": "data"},
+    "openlist": {"/opt/openlist/data": "data"},
+}
+assert {d.name for d in root.iterdir() if d.is_dir()} == set(expected)
+for name, paths in expected.items():
+    directory = root / name
+    command = cli + ["-f", str(directory / "compose.yml"), "config"]
+    env = dict(os.environ, DOWNLOADS_PATH="/srv/volume/Downloads")
+    if name == "qbittorrent":
+        assert subprocess.run(command + ["-q"], env=dict(env, DOWNLOADS_PATH=""), stderr=subprocess.DEVNULL).returncode != 0
+    subprocess.run(command + ["-q"], check=True, env=env)
+    model = json.loads(subprocess.check_output(command + ["--format", "json"], env=env))
+    assert list(model["services"]) == [name]
+    service = model["services"][name]
+    assert {v["target"]: Path(v["source"]) for v in service["volumes"]} == {
+        dest: directory / source for dest, source in paths.items()
+    }
+    for volume in service["volumes"]:
+        assert volume["type"] == "bind" and volume["bind"]["create_host_path"] is False
+
+qbit = root / "qbittorrent"
+config = configparser.ConfigParser()
+config.optionxform = str
+config.read(qbit / "qBittorrent.conf")
+assert list(config.sections()) == ["BitTorrent"]
+assert dict(config["BitTorrent"]) == {
+    r"Session\DefaultSavePath": "/storage",
+    r"Session\DisableAutoTMMByDefault": "false",
+    r"Session\TempPath": "/downloads_temp",
+    r"Session\TempPathEnabled": "true",
+}
+categories = json.loads((qbit / "categories.json").read_text())
+assert categories == {
+    name: {"save_path": "/storage/" + ("Moive" if name == "Movie" else name)}
+    for name in ("Anime", "JAV", "Movie", "TV Show", "Webrip")
+}
+print("PASS: three Compose projects, required download mount, qBittorrent defaults and category paths")
