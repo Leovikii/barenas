@@ -125,7 +125,7 @@ func TestGPTScript(t *testing.T) {
 	if err := os.Truncate(path, 768<<20); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("/usr/sbin/sfdisk", "--no-act", "--wipe=never", "--wipe-partitions=never", path)
+	cmd := exec.Command("/usr/sbin/sfdisk", "--no-act", "--wipe=never", "--wipe-partitions=always", path)
 	cmd.Stdin = strings.NewReader(gptScript)
 	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), path+"1") {
 		t.Fatal(err, string(out))

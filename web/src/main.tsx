@@ -1,4 +1,4 @@
-import { Capacity, LoadingState, notify, Notice } from "./feedback";
+import { AppModal, Capacity, LoadingState, notify, Notice } from "./feedback";
 import { Components, status } from "./Components";
 import { usePools, useServices, memberPaths } from "./spaces";
 import { useLocale, LanguagePicker, LanguageProvider } from "./locale";
@@ -16,7 +16,6 @@ import {
   Alert,
   Stack,
   Group,
-  Modal,
   Drawer,
   Tabs,
   Progress,
@@ -898,8 +897,8 @@ function Dashboard({ user }: { user: string }) {
             <div id="policy-actions" />
           </div>
         </main>
-        <Modal
-          closeButtonProps={{ "aria-label": t("关闭窗口") }}
+        <AppModal
+          size="sm"
           opened={!!dialog}
           onClose={() => {
             if (!busy) close();
@@ -986,7 +985,7 @@ function Dashboard({ user }: { user: string }) {
               </Group>
             </Stack>
           )}
-        </Modal>
+        </AppModal>
       </div>
     </Drafts.Provider>
   );

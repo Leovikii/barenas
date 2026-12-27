@@ -23,8 +23,18 @@ export const theme = createTheme({
       defaultProps: {
         centered: true,
         closeOnClickOutside: false,
-        size: "lg",
-        transitionProps: { duration: 180 },
+        size: "md",
+        overlayProps: { backgroundOpacity: 0.55, blur: 2 },
+        transitionProps: {
+          transition: {
+            in: { opacity: 1, transform: "translateY(0) scale(1)" },
+            out: { opacity: 0, transform: "translateY(8px) scale(0.98)" },
+            transitionProperty: "transform, opacity",
+          },
+          duration: 180,
+          exitDuration: 130,
+          timingFunction: "cubic-bezier(0.16, 1, 0.3, 1)",
+        },
       },
     },
     Button: { defaultProps: { size: "sm", radius: "md" } },

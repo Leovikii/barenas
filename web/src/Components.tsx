@@ -1,4 +1,4 @@
-import { LoadingState, notify } from "./feedback";
+import { AppModal, LoadingState, notify } from "./feedback";
 import type { ReactNode } from "react";
 import {
   Alert,
@@ -7,7 +7,6 @@ import {
   Collapse,
   Group,
   Badge,
-  Modal,
   Paper,
   Stack,
   Text,
@@ -138,7 +137,7 @@ export function useAction(online: boolean) {
     requestAnimationFrame(() =>
       document
         .querySelector<HTMLElement>(
-          ".stable-modal .mantine-Modal-body :is(input,button):not(:disabled)",
+          ".mantine-Modal-content:not([inert]) .mantine-Modal-body :is(input,button):not(:disabled)",
         )
         ?.focus(),
     );
@@ -237,14 +236,15 @@ export function useAction(online: boolean) {
       close: () => void;
       form: ReactNode;
       prompt?: ReactNode;
+      anchored?: boolean;
+      size: "sm" | "md" | "lg";
     },
     progress?: ReactNode,
   ) {
     return (
-      <Modal
-        centered={!editor}
-        yOffset={editor ? "8vh" : undefined}
-        classNames={editor ? { content: "stable-modal" } : undefined}
+      <AppModal
+        anchored={!step?.plan && editor?.anchored}
+        size={step?.plan ? "md" : (editor?.size ?? "sm")}
         title={step?.plan ? t("安装组件") : panel ? t("确认") : editor?.title}
         opened={!!panel || !!editor}
         onClose={() => {
@@ -253,13 +253,12 @@ export function useAction(online: boolean) {
             else editor?.close();
           }
         }}
-        closeButtonProps={{ "aria-label": t("关闭窗口") }}
       >
         {editor?.prompt}
         <div hidden={!!panel}>{editor?.form}</div>
         {panel}
         {progress}
-      </Modal>
+      </AppModal>
     );
   }
   return { run, panel, modal, busy, back };

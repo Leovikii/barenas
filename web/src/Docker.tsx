@@ -392,6 +392,8 @@ export default function Docker({
         template
           ? {
               title: apps[template],
+              size: "md",
+              anchored: template === "qbittorrent" || template === "openlist",
               close: () => {
                 choose(undefined);
                 report("");

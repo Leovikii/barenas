@@ -8,6 +8,69 @@ const { tmpdir } = require("node:os");
 const assert = require("node:assert/strict");
 const sleep = require("node:timers/promises").setTimeout;
 const net = require("node:net");
+async function checkModal(page, width, anchored = false) {
+  const dialog = page.getByRole("dialog");
+  await dialog.waitFor();
+  await page.waitForTimeout(260);
+  const layout = await dialog.evaluate((el) => {
+    const rect = el.getBoundingClientRect();
+    const body = el.querySelector(".mantine-Modal-body");
+    const header = el.querySelector(".mantine-Modal-header");
+    return {
+      width: rect.width,
+      top: rect.top,
+      height: rect.height,
+      gap:
+        body.getBoundingClientRect().top -
+        header.getBoundingClientRect().bottom,
+      padding: getComputedStyle(body).paddingTop,
+      duration: el.style.transitionDuration,
+    };
+  });
+  const screen = page.viewportSize();
+  assert.equal(layout.width, Math.min(screen.width * 0.9, width));
+  const top = anchored
+    ? screen.height * (screen.width <= 600 ? 0.04 : 0.1)
+    : (screen.height - layout.height) / 2;
+  assert(Math.abs(layout.top - top) < 1, JSON.stringify(layout));
+  assert(Math.abs(layout.gap) < 1);
+  assert.equal(layout.padding, "16px");
+  assert.equal(layout.duration, "180ms");
+  await dialog.evaluate((el) => {
+    const text = el.innerText,
+      top = el.offsetTop;
+    window.modalExit = new Promise((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (el.style.opacity !== "0") return;
+        observer.disconnect();
+        resolve([
+          el.innerText === text,
+          el.offsetTop === top,
+          el.inert &&
+            !!document
+              .elementFromPoint(innerWidth / 2, innerHeight / 2)
+              ?.closest(".mantine-Modal-root"),
+          el.style.transitionDuration,
+        ]);
+      });
+      observer.observe(el, { attributes: true, attributeFilter: ["style"] });
+      setTimeout(() => {
+        observer.disconnect();
+        resolve(null);
+      }, 2000);
+    });
+  });
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await page.evaluate(() => window.modalExit), [
+    true,
+    true,
+    true,
+    "130ms",
+  ]);
+  await page.locator('[role="dialog"]').waitFor({ state: "detached" });
+  console.log("PASS modal", screen.width, width, anchored);
+}
+
 async function main() {
   const dir = await mkdtemp(tmpdir() + "/barenas-");
   const env = { ...process.env, BARENAS_RUN: dir, BARENAS_STATE: dir };
@@ -258,7 +321,7 @@ async function main() {
     await choices.nth(1).check();
     await page.getByRole("button", { name: "应用", exact: true }).click();
     await page.getByRole("dialog", { name: "安装组件" }).waitFor();
-    await page.getByRole("button", { name: "返回", exact: true }).click();
+    await checkModal(page, 440);
     await page.getByRole("button", { name: "复位", exact: true }).click();
     await page.getByRole("button", { name: "总览", exact: true }).click();
     console.log(
@@ -463,6 +526,7 @@ async function main() {
       ),
     );
     await page.screenshot({ path: "build/mobile.png", fullPage: true });
+    let indirect = false;
     await page.route("**/api/v1/storage", (route) =>
       route.fulfill({
         json: [
@@ -475,9 +539,9 @@ async function main() {
             pkname: "",
             ro: false,
             wwn: "fixture",
-            blocked: "system",
+            blocked: indirect ? "mounted" : "system",
             canFormat: false,
-            mountpoints: ["/"],
+            mountpoints: indirect ? [] : ["/"],
             fstype: "ext4",
             size: 4096,
           },
@@ -531,7 +595,17 @@ async function main() {
     await page.getByText("30 °C").waitFor();
     await visit("总览");
     assert.equal(await page.getByText(/上次检测休眠|挂载卷/).count(), 0);
+    indirect = true;
     await visit("磁盘管理");
+    await page.getByText("已挂载", { exact: true }).waitFor();
+    assert(
+      await page
+        .getByText("已挂载", { exact: true })
+        .first()
+        .evaluate((el) =>
+          el.closest(".mantine-Badge-root").style.cssText.includes("green"),
+        ),
+    );
     await tab("SMART").click();
     await page.getByText("30 °C").waitFor();
     assert.equal(healthReads, 1);
@@ -829,6 +903,10 @@ async function main() {
     await page.unroute("**/api/v1/logs?*");
     await visit("系统设置");
     await page.locator(".user").click();
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.getByRole("menuitem", { name: "修改密码" }).click();
+    await checkModal(page, 380);
+    await page.locator(".user").click();
     await page.getByRole("menuitem", { name: "修改密码" }).click();
     await page.getByLabel("当前密码").fill("draft");
     await page.goBack();
@@ -901,7 +979,8 @@ async function main() {
     await page.waitForTimeout(250);
     assert(Math.abs((await dialog21.boundingBox()).y - top) <= 1);
     await page.screenshot({ path: "build/create30.png" });
-    await button("取消").click();
+    await checkModal(page, 620, true);
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await dialog21.waitFor({ state: "hidden" });
     await page.waitForSelector("#page-actions button:focus");
     assert.equal(await page.locator("nav [data-dirty=true]").count(), 0);
@@ -964,6 +1043,7 @@ async function main() {
       await page.keyboard.press("Enter");
       await page.getByRole("dialog").waitFor({ state: "hidden" });
       assert.equal(await page.getByRole("tab").count(), 0);
+      await page.emulateMedia({ reducedMotion: "no-preference" });
       await button("部署").nth(1).click();
       await page.getByText("/srv/media/Downloads", { exact: true }).waitFor();
       await page
@@ -976,8 +1056,10 @@ async function main() {
       );
       await page.screenshot({ path: "build/presets24-" + width + ".png" });
       assert.equal(await page.getByRole("dialog").count(), 1);
-      await button("取消").click();
-      await page.getByRole("dialog").waitFor({ state: "hidden" });
+      await checkModal(page, 440, true);
+      await button("部署").first().press("Enter");
+      await checkModal(page, 440);
+      await page.emulateMedia({ reducedMotion: "reduce" });
       await button("部署").first().press("Enter");
       await page.getByText(/Docker socket/).waitFor();
       await button("确认部署").click();
@@ -1317,6 +1399,10 @@ async function main() {
       }
     }
     await page.setViewportSize({ width: 375, height: 760 });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await button("＋ New share").click();
+    await checkModal(page, 620, true);
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await button("＋ New share").click();
     const editor = page.getByRole("dialog");
     await editor.getByLabel("Share name").fill("media");

@@ -42,14 +42,13 @@ func active(ctx context.Context, unit string) bool {
 func installed(path string) bool { _, err := os.Stat(path); return err == nil }
 func status(ctx context.Context) (State, string, string, error) {
 	s := State{Installed: installed("/usr/sbin/smbd"), Users: []string{}, Shares: []Share{}, Targets: []storage.Target{}}
-	hasDiscovery := installed("/usr/sbin/wsdd2")
-	discovering := hasDiscovery && active(ctx, "wsdd2.service")
 	if !s.Installed {
-		s.Revision = fmt.Sprintf("%t:%t", hasDiscovery, discovering)
 		var err error
 		s.Targets, err = storage.Targets(ctx)
 		return s, "", "", err
 	}
+	hasDiscovery := installed("/usr/sbin/wsdd2")
+	discovering := hasDiscovery && active(ctx, "wsdd2.service")
 	s.Running, s.Failed = native.ServiceState(ctx, "smbd.service")
 
 	data, err := os.ReadFile(config)

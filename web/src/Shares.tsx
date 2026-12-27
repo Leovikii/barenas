@@ -330,7 +330,16 @@ export default function Shares({ online }: { online: boolean }) {
   return (
     <Stack>
       {review.modal(
-        a ? { title: msg(titles[a]), form, close: cancel, prompt } : undefined,
+        a
+          ? {
+              title: msg(titles[a]),
+              anchored: resource,
+              size: resource ? "lg" : "sm",
+              form,
+              close: cancel,
+              prompt,
+            }
+          : undefined,
       )}
       {!draft && message && <Alert color="red">{msg(message)}</Alert>}
       {error && <Alert color="red">{msg(error.message)}</Alert>}

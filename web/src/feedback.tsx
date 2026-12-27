@@ -1,5 +1,7 @@
 import {
   Center,
+  Modal,
+  type ModalProps,
   Loader,
   Notification,
   Transition,
@@ -7,9 +9,55 @@ import {
   Text,
   Progress,
 } from "@mantine/core";
-import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useEffect,
+  useEffectEvent,
+  useState,
+  type ReactNode,
+} from "react";
 import { useLocale } from "./locale";
 import { size } from "./size";
+
+export function AppModal(
+  props: Pick<
+    ModalProps,
+    "title" | "children" | "size" | "opened" | "onClose"
+  > & { anchored?: boolean },
+) {
+  const { t } = useLocale();
+  const last = useRef<typeof props | null>(null);
+  const { opened, onClose } = props;
+  useLayoutEffect(() => {
+    if (opened) last.current = props;
+  });
+  const { anchored, title, children, size } = opened
+    ? props
+    : (last.current ?? props);
+  return (
+    <Modal
+      opened={opened}
+      onClose={onClose}
+      onExitTransitionEnd={() => {
+        last.current = null;
+      }}
+      attributes={{ content: { inert: !opened } }}
+      title={title}
+      size={size}
+      centered={!anchored}
+      yOffset={anchored ? "var(--top-offset)" : undefined}
+      classNames={
+        anchored
+          ? { root: "anchored-modal", content: "stable-modal" }
+          : undefined
+      }
+      closeButtonProps={{ "aria-label": t("关闭窗口") }}
+    >
+      {children}
+    </Modal>
+  );
+}
 
 export function LoadingState() {
   const { t } = useLocale();

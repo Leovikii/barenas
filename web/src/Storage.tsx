@@ -1,6 +1,11 @@
 import { IconArrowRight } from "@tabler/icons-react";
-import { useFocusReturn } from "@mantine/hooks";
-import { LoadingState, EmptyState, Capacity, notify } from "./feedback";
+import {
+  AppModal,
+  LoadingState,
+  EmptyState,
+  Capacity,
+  notify,
+} from "./feedback";
 import { useAction } from "./Components";
 import { status } from "./Components";
 import { usePools, useServices, memberPaths, type Pool } from "./spaces";
@@ -14,7 +19,6 @@ import {
   Text,
   TextInput,
   Select,
-  Modal,
   Group,
   Alert,
   Badge,
@@ -165,7 +169,6 @@ export default function Storage({ page, online, navigate }: Props) {
     undefined,
   );
 
-  useFocusReturn({ opened: !!selected });
   const { data, error } = useQuery({
     queryKey: ["storage"],
     queryFn: devices,
@@ -185,10 +188,11 @@ export default function Storage({ page, online, navigate }: Props) {
           (d.mountpoints.length === 1 && d.mountpoints[0].startsWith("/srv/"))),
     )
     .map(asVolume);
-  const editor = selected && (
+  const editor = (
     <VolumeEditor
+      page={page}
       navigate={navigate}
-      model={disks.find((d) => d.name === selected.name)?.model}
+      model={disks.find((d) => d.name === selected?.name)?.model}
       options={options}
       volume={selected}
       close={() => select(undefined)}
@@ -236,7 +240,14 @@ export default function Storage({ page, online, navigate }: Props) {
                             (d.canFormat ? t("空白") : t("文件系统未知"))
                           : volumes.length + " " + t("分区")}
                       </Badge>
-                      <Badge size="md" color={paths.length ? "green" : "gray"}>
+                      <Badge
+                        size="md"
+                        color={
+                          paths.length || d.blocked === "mounted"
+                            ? "green"
+                            : "gray"
+                        }
+                      >
                         {paths.join(", ") ||
                           (d.blocked === "mounted" ? t("已挂载") : t("未挂载"))}
                       </Badge>
@@ -567,6 +578,7 @@ function Spaces({
   );
 }
 function VolumeEditor({
+  page,
   navigate,
   model,
   options,
@@ -575,15 +587,16 @@ function VolumeEditor({
   online,
 }: {
   options: Volume[];
-  volume: Volume;
+  page: Props["page"];
+  volume?: Volume;
   navigate: Props["navigate"];
   model?: string;
   close: () => void;
   online: boolean;
 }) {
   const { t, msg } = useLocale();
-  const [plan, setPlan, reset, dirty] = useField(
-    volume.action === "format" ? "storage/disks" : "spaces",
+  const [draft, setPlan, reset, dirty] = useField(
+    page === "storage" ? "storage/disks" : "spaces",
     volume,
   );
   const [preview, setPreview] = useState<{ token: string; layout: Device[] }>();
@@ -593,11 +606,17 @@ function VolumeEditor({
   const [error, setError] = useState("");
   const review = useAction(online);
 
+  if (!volume || !draft) return <AppModal opened={false} onClose={close} />;
+  const plan = draft;
+  function dismiss() {
+    reset();
+    setPreview(undefined);
+    setBlocks([]);
+    setError("");
+    close();
+  }
   function cancel() {
-    if (!busy && !review.busy) {
-      reset();
-      close();
-    }
+    if (!busy && !review.busy) dismiss();
   }
 
   const format = plan.action === "format",
@@ -639,8 +658,7 @@ function VolumeEditor({
     try {
       const finish = async () => {
         await refreshStorage();
-        reset();
-        close();
+        dismiss();
       };
       if (token) {
         await call("storage/apply", "POST", { token }, true);
@@ -1057,17 +1075,16 @@ function VolumeEditor({
     </Stack>
   );
   return (
-    <Modal
-      centered={false}
-      yOffset="8vh"
-      classNames={{ content: "stable-modal" }}
+    <AppModal
+      anchored={!review.panel}
+      size={
+        !review.panel && (creating || plan.action === "update") ? "lg" : "md"
+      }
       opened
-      returnFocus={false}
       onClose={back}
       title={review.panel ? t("安装组件") : title}
-      closeButtonProps={{ "aria-label": t("关闭窗口") }}
     >
       {review.panel ?? form}
-    </Modal>
+    </AppModal>
   );
 }

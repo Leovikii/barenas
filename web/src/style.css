@@ -448,13 +448,18 @@ html {
   flex-wrap: wrap;
 }
 
+.mantine-Modal-inner:has(> [inert]) {
+  pointer-events: auto;
+}
 .mantine-Modal-title {
   font-weight: 650;
   font-size: 1.1rem;
 }
 .mantine-Modal-header {
   border-bottom: 1px solid var(--panel);
-  margin-bottom: 16px;
+}
+.mantine-Modal-header + .mantine-Modal-body {
+  padding-top: 16px;
 }
 .mantine-Modal-body code {
   font-size: 0.9rem;
@@ -634,18 +639,6 @@ html {
   overflow-wrap: anywhere;
   line-height: 1.45;
 }
-.interface-row {
-  display: grid;
-  grid-template-columns: 1fr 1.6fr auto;
-  gap: 8px;
-  align-items: center;
-}
-@media (max-width: 760px) {
-  .interface-row {
-    grid-template-columns: 1fr;
-  }
-}
-
 .app-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -656,21 +649,14 @@ html {
   align-items: center;
   gap: 6px;
 }
-.app-grid .mantine-Badge-root {
-  height: auto;
-  min-height: 24px;
-  white-space: normal;
-}
-.app-grid .mantine-Badge-label {
-  white-space: normal;
-  line-height: 1.4;
-}
 .network-links {
   margin-top: 16px;
   padding-top: 16px;
   border-top: 1px solid var(--mantine-color-dark-5);
 }
 .network-links .interface-row {
+  display: grid;
+  align-items: center;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 4px;
 }
@@ -681,8 +667,19 @@ html {
 .stable-modal {
   display: flex;
   flex-direction: column;
-  max-height: 84dvh;
+  max-height: 80dvh;
   overflow: hidden;
+}
+.anchored-modal {
+  --top-offset: 10vh;
+}
+@media (max-width: 600px) {
+  .anchored-modal {
+    --top-offset: 4vh;
+  }
+  .stable-modal {
+    max-height: 92dvh;
+  }
 }
 .stable-modal .mantine-Modal-header {
   flex-shrink: 0;

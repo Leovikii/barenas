@@ -2,7 +2,7 @@
 
 用 WebUI 初始化和管理 Debian 13 家用 NAS。BareNAS 调用原生工具，配置保留在系统中。停止或卸载控制器后，仍可用 SSH 和原生命令维护服务。
 
-**当前测试包 [0.1.0-dev.31](docs/0.1.0/dev.31.md)** · [安装与升级](docs/0.1.0/release.md) · [开发台账](docs/0.1.0/ledger.md)
+**当前测试包 [0.1.0-dev.32](docs/0.1.0/dev.32.md)** · [安装与升级](docs/0.1.0/release.md) · [开发台账](docs/0.1.0/ledger.md)
 
 首个 Alpha 尚未发布。当前版本仅供隔离测试，真实磁盘、断电保护和定时唤醒仍需[实机验收](docs/0.1.0/hardware.md)。
 

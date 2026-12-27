@@ -75,15 +75,19 @@ def exercise(send, wait, password):
     assert updated["partuuid"]!=part4["partuuid"]
     print("PASS: fstab reference, renewed PARTUUID, ext4 to XFS",flush=True)
     interrupted=volume(5)
+    guest('dev=/dev/disk/by-id/wwn-0x5000000000000005; mkfs.ext4 -q -E offset=1048576 "$dev" 65536; test "$(blkid -p -O 1048576 -s TYPE -o value "$dev")" = ext4')
 
     body=preview(interrupted)
     # Hold the real formatter at entry so disconnection cannot race request delivery.
     guest("""tool=$(readlink -f /usr/sbin/mkfs.ext4); mkdir /usr/local/fixture; cp "$tool" /usr/local/fixture/mkfs.ext4; printf '%s\\n' '#!/bin/sh' 'touch /run/format-ready' 'for i in $(seq 1 30); do if test -f /run/continue; then exec /usr/local/fixture/mkfs.ext4 "$@"; fi; sleep 1; done' 'exit 1' >/usr/local/fixture/gate; chmod 755 /usr/local/fixture/gate; mount --bind /usr/local/fixture/gate "$tool" """)
     api(body,"storage/apply",disconnect_after="for i in $(seq 1 60); do test -f /run/format-ready && break; sleep 1; done; test -f /run/format-ready")
+    guest('types=$(wipefs --noheadings -o TYPE "$dev-part1") && test -z "$types"')
     guest('touch /run/continue; flock -w 60 /run/barenas-storage.lock true; umount "$tool"; ! grep -q /srv/failure /etc/fstab || exit 1')
     api(body,"storage/apply","过期")
     part=next(row for row in api() if row["pkname"]==interrupted["name"])
     assert part["fstype"]=="ext4" and part["uuid"] and not part["mountpoints"]
+    guest(f"""test "$(blkid -p -s UUID -o value "$dev-part1")" = "{part['uuid']}" """)
+    print("PASS: stale ext4 signature at 1 MiB removed before mkfs, new UUID verified",flush=True)
     mount=dict(action="mount",name=part["name"],id=part["uuid"],size=part["size"],fs="ext4",target="/srv/recovery")
     guest(f"mount UUID={part['uuid']} /mnt; echo existing >/mnt/marker; sha256sum /mnt/marker | sed s,/mnt/,/srv/recovery/, >/root/original; umount /mnt")
     api(dict(mount,target="/srv/data"))

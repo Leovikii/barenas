@@ -418,14 +418,14 @@ func formatPaths(layout []Device) ([]string, error) {
 }
 func initialize(ctx context.Context, d Device, paths []string, v Volume) error {
 	path := paths[len(paths)-1]
-	if run(ctx, "/usr/sbin/wipefs", append([]string{"--all", "--lock=nonblock"}, paths...)...) != nil {
+	if run(ctx, "/usr/sbin/wipefs", append([]string{"--all", "--lock=yes"}, paths...)...) != nil {
 		return errors.New("清除磁盘签名失败，请重新检查磁盘")
 	}
 	// wipefs requests a partition table reread. Let udev release the old partitions first.
 	if run(ctx, "/usr/bin/udevadm", "settle", "--timeout=15") != nil || exclusive(path) != nil {
 		return unsafeDisk
 	}
-	cmd := exec.CommandContext(ctx, "/usr/sbin/sfdisk", "--lock=yes", "--wipe=never", "--wipe-partitions=never", path)
+	cmd := exec.CommandContext(ctx, "/usr/sbin/sfdisk", "--lock=yes", "--wipe=never", "--wipe-partitions=always", path)
 	cmd.Stdin = strings.NewReader(gptScript)
 	if cmd.Run() != nil {
 		return errors.New("分区未能确认，请重新检查磁盘")
