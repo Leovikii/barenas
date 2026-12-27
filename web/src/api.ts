@@ -56,13 +56,15 @@ export async function call(
     signal: AbortSignal.timeout(
       path === "components" && method === "POST"
         ? 635000
-        : path.startsWith("storage") ||
-            path === "shares" ||
-            path === "power" ||
-            path === "ups" ||
-            path.startsWith("docker")
-          ? 240000
-          : 15000,
+        : path.startsWith("docker") && method === "POST"
+          ? 330000
+          : path.startsWith("storage") ||
+              path === "shares" ||
+              path === "power" ||
+              path === "ups" ||
+              path.startsWith("docker")
+            ? 240000
+            : 15000,
     ),
   });
   if (res.status === 204) return;

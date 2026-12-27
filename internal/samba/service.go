@@ -26,16 +26,14 @@ type Request struct {
 	Enabled  bool   `json:"enabled"`
 }
 type State struct {
-	Installed          bool             `json:"installed"`
-	Failed             bool             `json:"failed"`
-	Running            bool             `json:"running"`
-	Discovery          bool             `json:"discovery"`
-	DiscoveryInstalled bool             `json:"discoveryInstalled"`
-	Targets            []storage.Target `json:"targets"`
-	Shares             []Share          `json:"shares"`
-	Users              []string         `json:"users"`
-	Revision           string           `json:"revision"`
-	Error              string           `json:"error,omitempty"`
+	Installed bool             `json:"installed"`
+	Failed    bool             `json:"failed"`
+	Running   bool             `json:"running"`
+	Targets   []storage.Target `json:"targets"`
+	Shares    []Share          `json:"shares"`
+	Users     []string         `json:"users"`
+	Revision  string           `json:"revision"`
+	Error     string           `json:"error,omitempty"`
 }
 
 func active(ctx context.Context, unit string) bool {
@@ -43,10 +41,11 @@ func active(ctx context.Context, unit string) bool {
 }
 func installed(path string) bool { _, err := os.Stat(path); return err == nil }
 func status(ctx context.Context) (State, string, string, error) {
-	s := State{Installed: installed("/usr/sbin/smbd"), DiscoveryInstalled: installed("/usr/sbin/wsdd2"), Users: []string{}, Shares: []Share{}, Targets: []storage.Target{}}
-	s.Discovery = s.DiscoveryInstalled && active(ctx, "wsdd2.service")
+	s := State{Installed: installed("/usr/sbin/smbd"), Users: []string{}, Shares: []Share{}, Targets: []storage.Target{}}
+	hasDiscovery := installed("/usr/sbin/wsdd2")
+	discovering := hasDiscovery && active(ctx, "wsdd2.service")
 	if !s.Installed {
-		s.Revision = fmt.Sprintf("%t:%t", s.DiscoveryInstalled, s.Discovery)
+		s.Revision = fmt.Sprintf("%t:%t", hasDiscovery, discovering)
 		var err error
 		s.Targets, err = storage.Targets(ctx)
 		return s, "", "", err
@@ -78,7 +77,7 @@ func status(ctx context.Context) (State, string, string, error) {
 	if err != nil {
 		return s, "", "", errors.New("无法核对挂载来源")
 	}
-	s.Revision = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%v:%t:%t:%t", data, s.Users, s.Running, s.DiscoveryInstalled, s.Discovery))))
+	s.Revision = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%v:%t:%t:%t", data, s.Users, s.Running, hasDiscovery, discovering))))
 	return s, string(data), base, nil
 }
 
@@ -97,7 +96,6 @@ func Handle(ctx context.Context, r Request) State {
 		} else {
 			err = apply(ctx, s, r, before, base)
 		}
-		// The install may create paths not writable in this unit's original mount namespace.
 		s = State{}
 	}
 	if err != nil {
@@ -116,17 +114,18 @@ func toggle(ctx context.Context, unit string, on bool) error {
 	return nil
 }
 func apply(ctx context.Context, s State, r Request, before, base string) error {
-	if !s.Installed && r.Action != "discovery" {
+	if !s.Installed {
 		return errors.New("未安装 Samba")
 	}
 	switch r.Action {
 	case "service":
-		return toggle(ctx, "smbd.service", r.Enabled)
-	case "discovery":
-		if !s.DiscoveryInstalled {
-			return errors.New("未安装 wsdd2")
+		if err := toggle(ctx, "smbd.service", r.Enabled); err != nil {
+			return err
 		}
-		return toggle(ctx, "wsdd2.service", r.Enabled)
+		if installed("/usr/sbin/wsdd2") && toggle(ctx, "wsdd2.service", r.Enabled) != nil {
+			return errors.New("Windows 网络发现未能同步，请检查 wsdd2")
+		}
+		return nil
 	case "add-user", "password", "remove-user":
 		return account(ctx, s, r)
 	case "create", "edit", "delete":

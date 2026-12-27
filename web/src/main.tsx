@@ -3,7 +3,7 @@ import { Components, status } from "./Components";
 import { usePools, useServices, memberPaths } from "./spaces";
 import { useLocale, LanguagePicker, LanguageProvider } from "./locale";
 import { Drafts, useWorkspace, useLeavePrompt } from "./draft";
-import { Fragment, lazy, Suspense } from "react";
+import { memo, useCallback, Fragment, lazy, Suspense } from "react";
 import { size } from "./size";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -39,7 +39,7 @@ import {
   IconBrandDocker,
   IconFolderShare,
   IconCpu,
-  IconTemperature,
+  IconArrowRight,
   IconDeviceSdCard,
   IconDatabase,
   IconNetwork,
@@ -129,7 +129,7 @@ function Login({ setup }: { setup: boolean }) {
                 "aria-label": t("显示或隐藏密码"),
               }}
               label={t("密码")}
-              description={setup ? t("至少 8 字节") : undefined}
+              description={setup ? t("至少 4 位") : undefined}
               autoComplete={setup ? "new-password" : "current-password"}
               required
               {...form.getInputProps("password")}
@@ -156,7 +156,7 @@ function Login({ setup }: { setup: boolean }) {
               type="submit"
               disabled={
                 setup &&
-                (new TextEncoder().encode(form.values.password).length < 8 ||
+                (Array.from(form.values.password).length < 4 ||
                   form.values.password !== form.values.confirm)
               }
               loading={form.submitting}
@@ -198,7 +198,7 @@ function saveChecklist(value: typeof checklist) {
   }
 }
 type Navigate = (page: Page, section?: string) => void;
-function Checklist({
+function ChecklistView({
   navigate,
   mounted,
 }: {
@@ -235,7 +235,7 @@ function Checklist({
           aria-label={t("关闭引导")}
           onClick={() => {
             update({ visible: false, checked });
-            notify("可在系统设置的常规设置中重新显示引导");
+            notify("可在系统设置的常规设置中重新显示引导", "blue");
           }}
         />
       </div>
@@ -252,20 +252,30 @@ function Checklist({
               update({ visible: true, checked: next });
             }}
           />
-          <Button variant="subtle" onClick={() => navigate(key)}>
+          <Button
+            variant="default"
+            rightSection={<IconArrowRight size={15} />}
+            onClick={() => navigate(key)}
+          >
             {label}
           </Button>
           {key === "spaces" && (
             <Button
               ml="auto"
-              variant="subtle"
+              variant="default"
+              rightSection={<IconArrowRight size={15} />}
               onClick={() => navigate("storage")}
             >
               {t("磁盘管理")}
             </Button>
           )}
           {key === "power" && (
-            <Button ml="auto" variant="subtle" onClick={() => navigate("ups")}>
+            <Button
+              ml="auto"
+              variant="default"
+              rightSection={<IconArrowRight size={15} />}
+              onClick={() => navigate("ups")}
+            >
               UPS
             </Button>
           )}
@@ -274,12 +284,16 @@ function Checklist({
     </Paper>
   );
 }
+const Checklist = memo(ChecklistView),
+  AppCards = memo(Apps),
+  NetworkInterfaces = memo(Interfaces);
 function Overview({ navigate }: { navigate: Navigate }) {
+  const manage = useCallback(() => navigate("docker"), [navigate]);
   const { data: x } = useQuery<Snapshot>({
     queryKey: ["overview"],
     enabled: false,
   });
-  const { t, msg, locale } = useLocale();
+  const { t, locale } = useLocale();
   const { data: services } = useServices(true);
   const { data: pools = [] } = usePools();
   if (!x) return <LoadingState />;
@@ -291,6 +305,17 @@ function Overview({ navigate }: { navigate: Navigate }) {
   return (
     <>
       <Checklist navigate={navigate} mounted={!!services?.Volumes.length} />
+      {services && services.Failed.length > 0 && (
+        <Button
+          mb="sm"
+          color="red"
+          variant="light"
+          rightSection={<IconArrowRight size={16} />}
+          onClick={() => navigate("logs")}
+        >
+          {t("服务异常")} {services.Failed.join(t("、"))}
+        </Button>
+      )}
       <div className="meta">
         <b>{x.hostname}</b>
         <span>{x.os}</span>
@@ -299,6 +324,25 @@ function Overview({ navigate }: { navigate: Navigate }) {
           {Math.floor((seconds % 86400) / 3600)} {t("小时")}{" "}
           {Math.floor((seconds % 3600) / 60)} {t("分钟")}
         </span>
+        {services?.UPS && (
+          <Button
+            ml="auto"
+            size="xs"
+            variant="light"
+            color={services.UPS.includes("OB") ? "yellow" : "green"}
+            leftSection={<IconBatteryCharging size={16} />}
+            rightSection={<IconArrowRight size={16} />}
+            onClick={() => navigate("ups")}
+          >
+            UPS{" "}
+            {services.UPS.includes("OB")
+              ? t("电池供电")
+              : services.UPS.split(" ").includes("OL")
+                ? t("市电供电")
+                : services.UPS}{" "}
+            {services.Charge && services.Charge + "%"}
+          </Button>
+        )}
       </div>
       <div className="metrics">
         <Paper>
@@ -309,7 +353,10 @@ function Overview({ navigate }: { navigate: Navigate }) {
           <strong className="metric-value">
             {cpu === null ? "—" : cpu.toFixed(1) + "%"}
           </strong>
-          <Progress value={cpu ?? 0} />
+          <Progress aria-label="CPU" value={cpu ?? 0} />
+          <small>
+            {t("温度")} {temp == null ? "—" : temp + " °C"}
+          </small>
         </Paper>
         <Paper>
           <h3>
@@ -320,6 +367,7 @@ function Overview({ navigate }: { navigate: Navigate }) {
             {m ? ratio(m.usedBytes, m.totalBytes).toFixed(1) + "%" : "—"}
           </strong>
           <Progress
+            aria-label={t("内存")}
             color="blue"
             value={m ? ratio(m.usedBytes, m.totalBytes) : 0}
           />
@@ -327,15 +375,19 @@ function Overview({ navigate }: { navigate: Navigate }) {
         </Paper>
         <Paper>
           <h3>
-            <IconTemperature />
-            {t("CPU 温度")}
+            <IconDatabase />
+            {t("系统盘")}
           </h3>
           <strong className="metric-value">
-            {temp === null ? "—" : temp + " °C"}
+            {d
+              ? ratio(d.usedBytes, d.usedBytes + d.availableBytes).toFixed(1) +
+                "%"
+              : "—"}
           </strong>
-          <small>{temp === null && msg(x.unavailable?.cpuTempC ?? "")}</small>
+          {d && <Capacity {...d} />}
         </Paper>
       </div>
+      <AppCards manage={manage} />
       <div className="details">
         <Paper>
           <h3>
@@ -356,88 +408,30 @@ function Overview({ navigate }: { navigate: Navigate }) {
             </span>
             <b>{n ? size(n.txBytesPerSecond) + "/s" : "—"}</b>
           </div>
+          <NetworkInterfaces />
         </Paper>
-        <Paper>
-          <h3>
-            <IconDatabase />
-            {t("存储 /")}
-          </h3>
-          {d ? (
-            <>
-              <div className="kv-row">
-                <span>{t("可用")}</span>
-                <b>{size(d.availableBytes)}</b>
-              </div>
-              <Capacity {...d} />
-            </>
-          ) : (
-            "—"
-          )}
-        </Paper>
-      </div>
-      <Apps manage={() => navigate("docker")} />
-      <Interfaces />
-      {services && (
-        <>
-          {volumes.length > 0 && (
-            <Paper mt="md">
-              <h3>
-                <IconDatabase />
-                {t("挂载卷")}
-              </h3>
-              {volumes.map((d) => (
-                <div key={d.Path} className="volume-row">
-                  <Button
-                    size="compact-sm"
-                    variant="subtle"
-                    onClick={() => navigate("spaces")}
-                  >
-                    {d.Path}
-                  </Button>
-                  <Capacity {...d} />
-                </div>
-              ))}
-            </Paper>
-          )}
-          <div className="summaries">
-            {services.Standby > 0 && (
-              <Paper
-                component="button"
-                onClick={() => navigate("storage", "smart")}
-              >
-                <IconServer />
-                {t("上次检测休眠")}{" "}
-                <Badge color="blue">
-                  {services.Standby}
-                  {t(" 块")}
-                </Badge>
-              </Paper>
-            )}
-            {services.UPS && (
-              <Paper component="button" onClick={() => navigate("ups")}>
-                <IconBatteryCharging />
-                UPS{" "}
-                <Badge
-                  color={
-                    services.UPS.split(" ").includes("OB") ? "yellow" : "green"
-                  }
+        {volumes.length > 0 && (
+          <Paper>
+            <h3>
+              <IconDatabase />
+              {t("挂载卷")}
+            </h3>
+            {volumes.map((d) => (
+              <div key={d.Path} className="volume-row">
+                <Button
+                  size="compact-sm"
+                  variant="default"
+                  rightSection={<IconArrowRight size={15} />}
+                  onClick={() => navigate("spaces")}
                 >
-                  {services.UPS.split(" ").includes("OB")
-                    ? t("电池供电")
-                    : services.UPS}{" "}
-                  {services.Charge && services.Charge + "%"}
-                </Badge>
-              </Paper>
-            )}
-            {services.Failed.length > 0 && (
-              <Paper component="button" onClick={() => navigate("logs")}>
-                <Badge color="red">{t("服务异常")}</Badge>
-                {services.Failed.slice(0, 3).join(t("、"))}
-              </Paper>
-            )}
-          </div>
-        </>
-      )}
+                  {d.Path}
+                </Button>
+                <Capacity {...d} />
+              </div>
+            ))}
+          </Paper>
+        )}
+      </div>
       <div className="stamp">
         {t("采样于")} {new Date(x.sampledAt).toLocaleTimeString(locale)}
       </div>
@@ -653,7 +647,7 @@ function Dashboard({ user }: { user: string }) {
               {group && <div className="group">{msg(group)}</div>}
               <button
                 data-dirty={marked(key)}
-                aria-current={page === key}
+                aria-current={page === key ? "page" : undefined}
                 onKeyDown={(e) => {
                   const step = ["ArrowRight", "ArrowDown"].includes(e.key)
                     ? 1
@@ -858,7 +852,12 @@ function Dashboard({ user }: { user: string }) {
                 </Suspense>
               ) : page === "storage" || page === "spaces" ? (
                 <Suspense fallback={<LoadingState />}>
-                  <Storage navigate={navigate} page={page} online={online} />
+                  <Storage
+                    key={page}
+                    navigate={navigate}
+                    page={page}
+                    online={online}
+                  />
                 </Suspense>
               ) : page === "settings" ? (
                 <>
@@ -929,9 +928,7 @@ function Dashboard({ user }: { user: string }) {
                       k === "current" ? "current-password" : "new-password"
                     }
                     label={k === "current" ? t("当前密码") : t("新密码")}
-                    description={
-                      k === "password" ? t("至少 8 字节") : undefined
-                    }
+                    description={k === "password" ? t("至少 4 位") : undefined}
                     visibilityToggleButtonProps={{
                       "aria-label": t("显示或隐藏密码"),
                     }}
@@ -951,7 +948,7 @@ function Dashboard({ user }: { user: string }) {
                     disabled={
                       !online ||
                       !pass.values.current ||
-                      new TextEncoder().encode(pass.values.password).length < 8
+                      Array.from(pass.values.password).length < 4
                     }
                   >
                     {t("保存")}

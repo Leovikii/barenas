@@ -2,6 +2,14 @@
 set -eu
 # Invoked by the root-owned timer. Elapsed time uses the current boot's monotonic clock.
 state=/run/barenas-ups/onbattery
+case "$DELAY:$CHARGE:$RUNTIME" in
+    *[!0-9:]*) exit 1 ;;
+    0:0:0) exit 1 ;;
+    0:0:*) mode=runtime ;;
+    0:*:0) mode=charge ;;
+    *:0:0) mode=delay ;;
+    *) exit 1 ;;
+esac
 sample() {
     upsc "$DEVICE@127.0.0.1" | awk '
     /^ups.status: / {for(i=2;i<=NF;i++) flags[$i]=1}
@@ -19,14 +27,21 @@ check() {
         battery) ;;
         *) return 1 ;;
     esac
-    read -r uptime rest </proc/uptime
-    now=${uptime%.*}
-    if [ ! -f "$state" ]; then echo "$now" >"$state"; fi
-    read -r start <"$state"
-    [ "$DELAY" -gt 0 ] && [ "$((now-start))" -ge "$DELAY" ] && return 0
-    [ "$CHARGE" -gt 0 ] && [ "$2" != - ] && [ "$2" -le "$CHARGE" ] && return 0
-    [ "$RUNTIME" -gt 0 ] && [ "$3" != - ] && [ "$3" -le "$RUNTIME" ] && return 0
-    return 1
+    case "$mode" in
+        charge) [ "$2" != - ] && [ "$2" -le "$CHARGE" ] ;;
+        runtime) [ "$3" != - ] && [ "$3" -le "$RUNTIME" ] ;;
+        delay)
+            read -r uptime rest </proc/uptime
+            now=${uptime%.*}
+            start=
+            if [ -f "$state" ]; then read -r start <"$state" || start=; fi
+            case "$start" in ''|*[!0-9]*|0?*) start= ;; esac
+            if [ -z "$start" ] || ! [ "$start" -le "$now" ] 2>/dev/null; then
+                echo "$now" >"$state" || exit 1
+                return 1
+            fi
+            [ "$((now-start))" -ge "$DELAY" ] ;;
+    esac
 }
 if check $(sample) && check $(sample); then
     upsmon -c fsd

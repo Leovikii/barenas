@@ -24,20 +24,6 @@ func TestMountBoundaries(t *testing.T) {
 		t.Fatal(got, e)
 	}
 }
-func TestFormatReasons(t *testing.T) {
-	d := Device{Type: "disk", Name: "sda"}
-	p := Device{Name: "sda1", Parent: d.Name}
-	for fs, code := range map[string]string{"ext4": "filesystem", "xfs": "filesystem", "ntfs": "unknownfs", "": "partition"} {
-		p.FileSystem = fs
-		if got := d.formatBlock([]Device{d, p}); got != code {
-			t.Fatalf("%s: %s", fs, got)
-		}
-	}
-	p.Mounts = []string{"/"}
-	if d.formatBlock([]Device{d, p}) != "system" {
-		t.Fatal("system partition")
-	}
-}
 func TestBlockedShares(t *testing.T) {
 	b := shareBlocks("[One]\n path = /srv/data/a\n[Other]\npath = /srv/data2\n[Two]\npath = /srv/data", "/srv/data")
 	if len(b) != 2 || b[0].Name != "One" || b[1].Name != "Two" {

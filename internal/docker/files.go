@@ -73,7 +73,7 @@ func (p project) deploy(ctx context.Context, paths []string, targets []storage.T
 	up, cancel := context.WithTimeout(ctx, 185*time.Second)
 	defer cancel()
 	if _, err = p.run(up, "up", "-d", "--wait"); err == nil {
-		return p.checkUI(up)
+		return p.checkUI(ctx)
 	}
 	rollback, stop := native.Rollback()
 	defer stop()

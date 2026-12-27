@@ -204,21 +204,19 @@ func TestHealthCache(t *testing.T) {
 		t.Fatal("wrong disk")
 	}
 	if s.healthCache["one"].State != "休眠" || s.healthCache["two"].State != "休眠" {
-		t.Fatal("overview missed standby")
+		t.Fatal("standby state not cached")
 	}
 	s.auth.Sessions = map[string]time.Time{digest("fixture"): now.Add(time.Hour)}
 	s.serviceSummary(func(context.Context) monitor.Services { return monitor.Services{} })
 	h := s.handler()
-	check := func(want string) {
-		t.Helper()
-		w := request(h, "GET", "/services", "", &http.Cookie{Name: "barenas", Value: "fixture"})
-		if !strings.Contains(w.Body.String(), `"Standby":`+want) {
-			t.Fatal(w.Body.String())
-		}
+	w := request(h, "GET", "/services", "", &http.Cookie{Name: "barenas", Value: "fixture"})
+	if w.Code != 200 || strings.Contains(w.Body.String(), "Standby") {
+		t.Fatal(w.Body.String())
 	}
-	check("2")
 	s.pruneHealth([]storage.Device{{Type: "disk", WWN: "one"}})
-	check("1")
+	if len(s.healthCache) != 1 {
+		t.Fatal(s.healthCache)
+	}
 	s.remember("two", sleep)
 	s.remember("one", storage.Health{State: "正常", At: now.Add(time.Hour)})
 	s.remember("two", storage.Health{State: "电源状态未知"})
@@ -226,7 +224,6 @@ func TestHealthCache(t *testing.T) {
 	if len(s.healthCache) != 2 || s.healthCache["one"].State != "正常" || s.healthCache["two"].State != "电源状态未知" {
 		t.Fatal("stale standby or unknown disk cached")
 	}
-	check("0")
 
 }
 func TestPreviewConsumed(t *testing.T) {
@@ -375,7 +372,7 @@ func TestConcurrentSetup(t *testing.T) {
 	}
 }
 
-func TestAccountAndLegacySettings(t *testing.T) {
+func TestAccountAndUnrelatedFiles(t *testing.T) {
 	dir := t.TempDir()
 	s, e := New(dir, os.DirFS(dir))
 	if e != nil {
@@ -388,7 +385,7 @@ func TestAccountAndLegacySettings(t *testing.T) {
 		name, data string
 		valid      bool
 	}{
-		{"settings", `{"temperatureUnit":"F","revision":2}`, true},
+		{"unrelated", `{"untouched":true}`, true},
 		{"settings", "{", true},
 		{"account", "{", false},
 	} {
@@ -419,8 +416,14 @@ func TestPasswordAndReset(t *testing.T) {
 		}
 		return w.Result().Cookies()[0]
 	}
-	a := login("/setup", "password1")
-	b := login("/session", "password1")
+	if w := request(h, "POST", "/setup", `{"username":"test","password":"一二三"}`, nil); w.Code != 400 {
+		t.Fatal(w.Code)
+	}
+	a := login("/setup", "一二三四")
+	if w := request(h, "PUT", "/password", `{"current":"一二三四","password":"123"}`, a); w.Code != 400 {
+		t.Fatal(w.Code)
+	}
+	b := login("/session", "一二三四")
 	for path, code := range map[string]int{"/power": 400, "/ups": 400, "/shares": 400, "/preview/power": 404, "/storage/preview": 400} {
 		if w := request(h, "POST", path, "{}", a); w.Code != code {
 			t.Fatal(path, w.Code)
@@ -430,25 +433,25 @@ func TestPasswordAndReset(t *testing.T) {
 		t.Fatal("format bypass")
 	}
 	change := func(old string) int {
-		return request(h, "PUT", "/password", "{\"current\":\""+old+"\",\"password\":\"password2\"}", a).Code
+		return request(h, "PUT", "/password", "{\"current\":\""+old+"\",\"password\":\"1234\"}", a).Code
 	}
 	if change("bad") != 403 {
 		t.Fatal("bad password")
 	}
 	s.auth.attempts = 8
-	if change("password1") != 429 {
+	if change("一二三四") != 429 {
 		t.Fatal("rate")
 	}
 	s.auth.window = time.Time{}
-	if change("password1") != 204 || request(h, "GET", "/session", "", b).Code != 401 || request(h, "GET", "/session", "", a).Code != 401 {
+	if change("一二三四") != 204 || request(h, "GET", "/session", "", b).Code != 401 || request(h, "GET", "/session", "", a).Code != 401 {
 		t.Fatal("password revocation")
 	}
-	a = login("/session", "password2")
-	b = login("/session", "password2")
+	a = login("/session", "1234")
+	b = login("/session", "1234")
 	if request(h, "DELETE", "/sessions", "", a).Code != 204 || request(h, "GET", "/session", "", b).Code != 401 {
 		t.Fatal("session revocation")
 	}
-	a = login("/session", "password2")
+	a = login("/session", "1234")
 	w := httptest.NewRecorder()
 	s.localHandler().ServeHTTP(w, httptest.NewRequest("DELETE", "/account", nil))
 	if w.Code != 200 || s.auth.Name != "" || request(h, "GET", "/session", "", a).Code != 401 {

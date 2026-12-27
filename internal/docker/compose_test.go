@@ -31,6 +31,9 @@ func TestPresets(t *testing.T) {
 			t.Fatal("unexpected external edit")
 		}
 		if name == "qbittorrent" {
+			if s, ok := recognize(name, strings.Replace(y, "6881:6881/udp", "16881:6881/udp", 1)); !ok || s.Revision != "" {
+				t.Fatal("custom UDP port must stay read-only")
+			}
 			s, ok := recognize(name, strings.Replace(y, "8080:8080", "18080:8080", 1))
 			if !ok || s.Revision != "" {
 				t.Fatal("port change must remain read only")

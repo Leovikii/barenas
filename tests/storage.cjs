@@ -71,7 +71,7 @@ async function main() {
       if (!packages.length) return;
       await click(
         feature === "health"
-          ? "读取健康信息"
+          ? "安装 smartmontools"
           : feature === "pool"
             ? "保存"
             : "预览",
@@ -158,8 +158,30 @@ async function main() {
       await submit("确认格式化");
       await dialog.waitFor({ state: "hidden" });
       const after = await rows();
-      assert.equal(after.find((d) => d.name === disk.name).canFormat, false);
-      const part = after.find((d) => d.pkname === disk.name);
+      assert.equal(after.find((d) => d.name === disk.name).canFormat, true);
+      let part = after.find((d) => d.pkname === disk.name);
+      const original = part.uuid;
+
+      await page
+        .locator('[data-device="' + disk.name + '"]')
+        .getByRole("button", { name: "格式化" })
+        .click();
+
+      await editor.getByRole("combobox").click();
+      await page.getByRole("option", { name: part.fstype }).click();
+      await submit("预览");
+      await dialog.getByText("/dev/" + part.name, { exact: false }).waitFor();
+      await dialog.getByText(/清除盘上数据/).waitFor();
+      await submit("确认格式化");
+      await dialog.waitFor({ state: "hidden" });
+      const replacement = (await rows()).find((d) => d.pkname === disk.name);
+      assert.notEqual(original, replacement.uuid);
+      assert.notEqual(part.partuuid, replacement.partuuid);
+      part = replacement;
+      console.log(
+        "PASS reformat rebuilds partition and renews UUID",
+        part.fstype,
+      );
       assert.deepEqual(part.mountpoints, []);
       await page
         .locator('[data-device="' + disk.name + '"]')
@@ -173,6 +195,23 @@ async function main() {
         .getByText(new RegExp(target))
         .waitFor({ timeout: 15000 });
       console.log("PASS: format", part.fstype);
+      assert.equal(
+        (await rows()).find((d) => d.name === disk.name).canFormat,
+        false,
+      );
+      assert.equal(
+        (
+          await post("/preview", {
+            action: "format",
+            name: disk.name,
+            fs: part.fstype,
+            id: disk.wwn,
+            size: disk.size,
+            target: "",
+          })
+        ).status(),
+        409,
+      );
       const panel = page.locator('[data-device="' + part.name + '"]');
       await panel.getByText("卸载", { exact: true }).click();
 

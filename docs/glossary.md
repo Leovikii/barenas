@@ -39,13 +39,17 @@
 | 重映射扇区 / 待处理扇区 / 不可校正扇区 | Reallocated sectors / Pending sectors / Uncorrectable sectors | SATA SMART 05、C5、C6 |
 | 挂载点 / 挂载 / 卸载 | Mount point / Mount / Unmount | 卸载卷不删除文件 |
 | 已挂载 / 未挂载 | Mounted / Unmounted | 按实际挂载显示 |
-| Windows 网络发现 | Windows network discovery | 文件共享中的可选开关 |
+| Windows 网络发现 | Windows network discovery | 随 Samba 启停 |
 | 解除共享 | Stop sharing | 仅移除共享定义，保留目录和文件 |
 | 解除合并 | Unmerge | 保留各成员挂载和原有文件 |
-| 仅使用 NUT 保护 | NUT protection only | 停用附加条件 |
-| 断电持续时间 / 剩余电量 / 剩余续航 | Time on battery / Battery charge / Remaining runtime | 单选附加条件 |
-| 附加关机条件 | Additional shutdown condition | 独立于 NUT 原生低电量保护 |
-| 格式化 | Format | 提示不可撤销，展示 WWN，无需手输 |
+| UPS 低电量告警 | UPS low battery alert | 默认项，仅使用 NUT 原生保护 |
+| 断电时长 / 剩余电量 / 剩余续航 | Time on battery / Battery charge / Remaining runtime | 单选附加条件 |
+| 关机条件 | Shutdown trigger | 仅选一项，保留 NUT 原生保护 |
+| 低电量告警始终触发关机 | A low battery alert always triggers shutdown | 仅在监控就绪时显示 |
+| 监控未就绪 | Monitoring not ready | 不宣称保护已生效 |
+| 配置不受支持，请重新选择 | Unsupported configuration. Select a new trigger. | 不自动转换 |
+| 格式化 | Format | 清除整盘分区并重建 GPT 单分区，展示 WWN 和数据丢失风险，无需手输 |
+| 分区受限 | Unsupported layout | 不满足单一 Linux 数据分区条件 |
 | 休眠 / 短测 / 长测 | Standby / Short test / Extended test | 机械盘状态与原生 SMART 历史记录 |
 | 禁止 / 只读 / 读写 | No access / Read only / Read/write | 文件共享权限 |
 | Compose 项目 / 镜像 / 容器 | Compose projects / Image / Container | 按项目部署，拉取镜像，运行容器 |

@@ -7,6 +7,40 @@ import (
 	"testing"
 )
 
+func TestFormatLayout(t *testing.T) {
+	d := Device{Name: "sda", Type: "disk", WWN: "0x500001234567abcd", Seq: 1, Size: 1 << 30, PartitionTable: "dos"}
+	p := Device{Name: "sda1", Parent: d.Name, Type: "part", FileSystem: "ntfs", UUID: "ABCD", Label: "Old Disk"}
+	q := Device{Name: "sda2", Parent: d.Name, Type: "part", FileSystem: "ext4", PartUUID: "abc-02", PartLabel: "Data"}
+	devices := []Device{d, p, q}
+	if !d.canFormat(devices) || len(d.layout(devices)) != 3 {
+		t.Fatal(devices)
+	}
+	for _, src := range []string{"/dev/sda", "/dev/sda2", `UUID="ABCD"`, `PARTUUID="abc-02"`, `LABEL="Old\040Disk"`, "PARTLABEL=Data"} {
+		if !referenced(src+" /data auto noauto 0 0", devices) {
+			t.Fatal(src)
+		}
+	}
+	if formatUse([]Device{{Name: "missing-barenas-test-device"}}, "") != "busy" {
+		t.Fatal("missing holders must fail closed")
+	}
+	if referenced("# /dev/sda x\nUUID=other /data auto defaults", devices) {
+		t.Fatal("unrelated entry")
+	}
+	for mount, want := range map[string]string{"/": "system", "/boot": "system", "/boot/efi": "system", "[SWAP]": "system", "/srv/x": "mounted"} {
+		devices[2].Mounts = []string{mount}
+		if got := d.formatBlock(devices); got != want {
+			t.Fatal(mount, got)
+		}
+	}
+	devices[2].Mounts = nil
+	devices = append(devices, Device{Name: "crypt", Parent: q.Name})
+	if d.formatBlock(devices) != "busy" {
+		t.Fatal("active holder")
+	}
+	if d.formatBlock(append(devices, Device{Name: "root", Parent: "crypt", Mounts: []string{"/"}})) != "system" {
+		t.Fatal("nested system disk")
+	}
+}
 func TestSelectDevice(t *testing.T) {
 	d := Device{Name: "sdb", Type: "disk", Size: 1 << 30, Seq: 3, WWN: "0x500001234567abcd"}
 	v := Volume{nil, "format", "sdb", d.WWN, d.Size, "xfs", ""}
@@ -21,23 +55,20 @@ func TestSelectDevice(t *testing.T) {
 	if !d.canFormat([]Device{d}) {
 		t.Fatal("eligible disk hidden")
 	}
-	for _, other := range []Device{{Name: "sdc", Type: "disk", WWN: d.WWN}, {Parent: d.Name, Type: "part"}} {
+	for _, other := range []Device{{Name: "sdc", Type: "disk", WWN: d.WWN}, {Name: "dm-0", Parent: d.Name, Type: "crypt"}} {
 		disks := []Device{d, other}
 		if _, err := selectDevice(disks, v); err == nil || d.canFormat(disks) {
-			t.Fatal("duplicate WWN or existing partition", other)
+			t.Fatal("duplicate WWN or active holder", other)
 		}
 	}
 	for _, modify := range []func(*Device){
 		func(d *Device) { d.Mounts = []string{"/"} },
 		func(d *Device) { d.Mounts = []string{"[SWAP]"} },
-		func(d *Device) { d.FileSystem = "linux_raid_member" },
-		func(d *Device) { d.FileSystem = "LVM2_member" },
-		func(d *Device) { d.PartitionTable = "gpt" },
 		func(d *Device) { d.ReadOnly = true },
 		func(d *Device) { d.Seq = 0 },
-		func(d *Device) { d.UUID = "existing" },
+		func(d *Device) { d.WWN = "" },
 		func(d *Device) { d.WWN = "nvme.1b36-1234567890" },
-		func(d *Device) { d.Size = 511 << 20 },
+		func(d *Device) { d.Size = 0 },
 	} {
 		bad := d
 		modify(&bad)

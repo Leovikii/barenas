@@ -4,6 +4,13 @@ import (
 	"testing"
 )
 
+func TestShareFeatures(t *testing.T) {
+	f := catalog("").Features
+	if len(f["shares"]) != 2 || f["shares"][0] != "samba" || f["shares"][1] != "wsdd2" || f["discovery"] != nil || f["samba"] != nil {
+		t.Fatal(f)
+	}
+}
+
 func TestSelection(t *testing.T) {
 	s := catalog("samba installed\nwsdd2 config-files\nfdisk installed\n")
 	if !s.Allows(Selection{Packages: []string{"wsdd2", "xfsprogs"}}) {

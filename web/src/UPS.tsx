@@ -14,7 +14,7 @@ import {
   Stack,
 } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { call } from "./api";
 type State = {
   Device: string;
@@ -29,7 +29,7 @@ type State = {
   Runtime: number;
 };
 const fields = {
-  Delay: "断电延时（秒）",
+  Delay: "断电时长（秒）",
   Charge: "剩余电量（%）",
   Runtime: "剩余续航（秒）",
 };
@@ -75,15 +75,18 @@ export default function UPS({ online }: { online: boolean }) {
       <LoadingState />
     );
   return (
-    <Settings
-      key={s.Device}
-      s={s}
-      review={review}
-      online={online}
-      message={message}
-      report={report}
-      reload={() => refetch()}
-    />
+    <>
+      {error && <Alert color="red">{msg(error.message)}</Alert>}
+      <Settings
+        key={s.Device}
+        s={s}
+        review={review}
+        online={online}
+        message={message}
+        report={report}
+        reload={() => refetch()}
+      />
+    </>
   );
 }
 function Settings({
@@ -104,21 +107,25 @@ function Settings({
   const { t, msg } = useLocale();
   type Key = keyof typeof fields;
   const keys = Object.keys(fields) as Key[];
-  const active = keys.filter((k) => s.Active && s[k] > 0);
+  const active = keys.filter((k) => s[k] > 0);
   const combined = active.length > 1;
   const [draft, edit, reset, dirty] = useField("ups", {
-    mode: combined ? "combined" : (active[0] ?? "native"),
-    value: active.length === 1 ? s[active[0]] : 0,
+    mode: combined ? "" : s.Active ? (active[0] ?? "native") : "native",
+    value: s.Active && active.length === 1 ? s[active[0]] : 0,
     Revision: s.Revision,
     Device: s.Device,
   });
+  useEffect(() => {
+    if (dirty && draft.Device !== s.Device) reset();
+  }, [dirty, draft.Device, s.Device]);
+  const [touched, setTouched] = useState(false);
   const key = keys.find((k) => k === draft.mode);
   const unavailable = (k: Key) =>
     k !== "Delay" &&
     !/^\d+(\.\d+)?$/.test(
       s.Values[k === "Charge" ? "battery.charge" : "battery.runtime"] ?? "",
     );
-  const summary = active.map((k) => msg(fields[k]) + " " + s[k]).join(t("、"));
+
   function reading(key: string, value: string) {
     if (!value) return "—";
     if (key === "battery.runtime" && Number.isFinite(Number(value)))
@@ -166,20 +173,9 @@ function Settings({
         async () => {
           await reload();
         },
-        Action === "test.battery.start.quick" ? (
-          msg(controls[Action])
-        ) : combined && (Action === "apply" || Action === "disable") ? (
-          <Stack>
-            <Text>{t("将替换现有组合条件")}</Text>
-            {active
-              .filter((k) => k !== key)
-              .map((k) => (
-                <Text key={k}>
-                  {t("停用")} {msg(fields[k])} {s[k]}
-                </Text>
-              ))}
-          </Stack>
-        ) : undefined,
+        Action === "test.battery.start.quick"
+          ? msg(controls[Action])
+          : undefined,
       );
     } catch (e) {
       report((e as Error).message);
@@ -245,43 +241,42 @@ function Settings({
           <div className="card-head">
             <b>{t("断电保护")}</b>
             <Badge color={s.Monitor ? "green" : "gray"}>
-              {s.Monitor ? t("监控中") : t("NUT 未监控")}
+              {s.Monitor ? t("监控中") : t("监控未就绪")}
             </Badge>
           </div>
-          {!s.Device && (
+          {(!s.Device || !s.Monitor) && (
             <>
               <Text size="sm">{t("启用 NUT 低电量关机")}</Text>{" "}
-              <Button
-                disabled={disabled || s.Monitor}
-                onClick={() => open("setup")}
-              >
-                {t("连接 USB UPS")}
+              <Button disabled={disabled} onClick={() => open("setup")}>
+                {s.Device ? t("恢复监控") : t("连接 USB UPS")}
               </Button>
             </>
           )}
 
-          {s.Device && (
+          {s.Device && s.Monitor && (
             <>
-              {combined && (
-                <Alert color="yellow" title={t("任一满足即关机")}>
-                  {summary}
-                </Alert>
+              <Text size="sm" c="dimmed">
+                {t("低电量告警始终触发关机")}
+              </Text>
+              {!draft.mode && (
+                <Alert color="yellow">{t("配置不受支持，请重新选择")}</Alert>
+              )}
+              {(!status.includes("OL") || status.includes("OB")) && (
+                <Alert color="yellow">{t("市电异常，暂时无法应用")}</Alert>
               )}
               <Select
-                label={t("附加关机条件")}
+                label={t("关机条件")}
                 allowDeselect={false}
-                value={draft.mode}
+                value={draft.mode || null}
+                placeholder={t("请选择")}
                 disabled={disabled}
                 data={[
-                  ...(combined
-                    ? [{ value: "combined", label: t("现有组合条件") }]
-                    : []),
-                  { value: "native", label: t("仅使用 NUT 保护") },
+                  { value: "native", label: t("UPS 低电量告警") },
                   ...keys.map((k) => ({
                     value: k,
                     label: msg(
                       {
-                        Delay: "断电持续时间",
+                        Delay: "断电时长",
                         Charge: "剩余电量",
                         Runtime: "剩余续航",
                       }[k],
@@ -292,6 +287,7 @@ function Settings({
                 onChange={(mode) => {
                   if (!mode) return;
                   const field = keys.find((k) => k === mode);
+                  setTouched(false);
                   edit({ ...draft, mode, value: field ? s[field] : 0 });
                 }}
               />
@@ -309,24 +305,25 @@ function Settings({
                   allowDecimal={false}
                   disabled={disabled || unavailable(key)}
                   value={draft.value || ""}
-                  onChange={(n) => edit({ ...draft, value: Number(n) })}
+                  onBlur={() => setTouched(true)}
+                  error={touched && !draft.value ? t("请输入数值") : undefined}
+                  onChange={(n) => {
+                    setTouched(true);
+                    edit({ ...draft, value: Number(n) });
+                  }}
                 />
               )}
             </>
           )}
-          {dirty && (
+          {dirty && s.Monitor && s.Device && (
             <ActionBar
               reset={reset}
               disabled={
                 disabled ||
-                !s.Device ||
-                draft.mode === "combined" ||
-                (!!key &&
-                  (!draft.value ||
-                    unavailable(key) ||
-                    !s.Monitor ||
-                    !status.includes("OL") ||
-                    status.includes("OB")))
+                !draft.mode ||
+                !status.includes("OL") ||
+                status.includes("OB") ||
+                (!!key && (!draft.value || unavailable(key)))
               }
               apply={() => open(key ? "apply" : "disable")}
             />

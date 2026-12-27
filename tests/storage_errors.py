@@ -11,6 +11,31 @@ def exercise(send, wait, password):
         return dict(action="format",name=d["name"],id=d["wwn"],size=d["size"],fs="ext4",target="")
     def preview(v,client=api):
         return dict(token=client(v,"storage/preview")["token"])
+    guest('iface=$(basename "$(dirname /sys/class/net/*/device)"); ip addr add 169.254.42.2/16 dev "$iface"')
+    addresses=[a for link in api(path="interfaces") for a in link["Addresses"]]
+    assert "10.0.2.15/24" in addresses and "169.254.42.2/16" not in addresses
+    guest('ip addr del 169.254.42.2/16 dev "$iface"')
+    print("PASS: link-local address filtered",flush=True)
+    raw=volume(6)
+    guest("mkfs.ext4 -q /dev/disk/by-id/wwn-0x5000000000000006; udevadm settle")
+    old=next(d for d in api() if d["name"]==raw["name"])
+    assert old["canFormat"] and old["uuid"]
+    raw.update(fs="xfs")
+    stale=preview(raw)
+    guest("printf 'label: dos\\n,256M,7\\n,,83\\n' | sfdisk --wipe always /dev/disk/by-id/wwn-0x5000000000000006; udevadm settle")
+    guest("mkfs.ext4 -q /dev/disk/by-id/wwn-0x5000000000000006-part2; udevadm settle")
+    api(stale,"storage/apply","已变化")
+    parts=[p for p in api() if p["pkname"]==raw["name"]]
+    assert len(parts)==2 and parts[1]["uuid"]
+    guest(f"""echo 'PARTUUID="{parts[1]['partuuid']}" /srv/reserved ext4 noauto 0 0' >>/etc/fstab""")
+    assert next(p for p in api() if p["name"]==raw["name"])["blocked"]=="fstab"
+    api(raw,"storage/preview","fstab")
+    guest("sed -i '/reserved/d' /etc/fstab")
+    api(preview(raw),"storage/apply")
+    new,=[d for d in api() if d["pkname"]==raw["name"]]
+    assert next(d for d in api() if d["name"]==raw["name"])["pttype"]=="gpt"
+    assert new["fstype"]=="xfs" and new["uuid"]!=old["uuid"] and not new["mountpoints"]
+    print("PASS: stale plan rejected, quoted PARTUUID protected, MBR multi-partition to single GPT XFS",flush=True)
     bad=volume(3)
     for binary,msg in [("sfdisk","分区未能确认"),("mkfs.ext4","格式化未能确认")]:
         guest(f"tool=$(readlink -f /usr/sbin/{binary}); mount --bind /usr/bin/false \"$tool\"")
@@ -28,7 +53,7 @@ def exercise(send, wait, password):
         conflict=client(body,"storage/apply",expected=None)
         if conflict is None:
             return True
-        assert any(x in conflict for x in ("已有存储操作","设备","身份"))
+        assert any(x in conflict for x in ("已有存储操作","设备","身份","确认无效"))
         return False
     second=preview(v,other)
     with ThreadPoolExecutor(2) as pool:
@@ -38,6 +63,17 @@ def exercise(send, wait, password):
     assert part4["uuid"] and not part4["mountpoints"]
     guest(f"test ! -e /srv/test4; ! grep -q {part4['uuid']} /etc/fstab || exit 1")
     print("PASS: unshared token and concurrent format requests",flush=True)
+    v.update(fs="xfs")
+    stale=preview(v)
+    guest(f"echo UUID={part4['uuid']} /srv/reserved ext4 noauto 0 0 >>/etc/fstab")
+    api(stale,"storage/apply","fstab")
+    guest("sed -i '/srv\\/reserved/d' /etc/fstab")
+    api(stale,"storage/apply","过期")
+    api(preview(v),"storage/apply")
+    updated,=[row for row in api() if row["pkname"]==v["name"]]
+    assert updated["fstype"]=="xfs" and not updated["mountpoints"] and updated["uuid"]!=part4["uuid"]
+    assert updated["partuuid"]!=part4["partuuid"]
+    print("PASS: fstab reference, renewed PARTUUID, ext4 to XFS",flush=True)
     interrupted=volume(5)
 
     body=preview(interrupted)
@@ -64,9 +100,13 @@ def exercise(send, wait, password):
         api(edit)
         updated,=api(path="storage/pools")
         assert updated["mounted"] and updated["members"]==members and updated["policy"]==policy
+    # This guest has no Samba binaries. A leftover configuration cannot block a volume edit.
+    guest("test ! -e /usr/sbin/smbd; test ! -e /etc/samba/smb.conf; mkdir -p /etc/samba; echo '[global]' >/etc/samba/smb.conf")
     original=["/srv/data1","/srv/data2"]
     change(original+["/srv/recovery"],"mfs")
     guest("cmp /srv/pool/marker /srv/recovery/marker")
     change(original,"epmfs")
+    guest("rm /etc/samba/smb.conf")
+    print("PASS: stale Samba configuration without smbd",flush=True)
     guest("test ! -e /srv/pool/marker; sha256sum -c /root/original")
     print("PASS: existing data preserved through pool addition, policy change and removal",flush=True)

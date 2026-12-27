@@ -27,7 +27,7 @@ func (s *Server) docker(w http.ResponseWriter, r *http.Request) {
 		defer s.notifyStorage()
 	}
 	var state docker.State
-	if !exchange(w, r, map[string]any{"docker": req}, 225*time.Second, func(d *json.Decoder) error {
+	if !exchange(w, r, map[string]any{"docker": req}, 315*time.Second, func(d *json.Decoder) error {
 		return s.readDocker(d, &state)
 	}) {
 		return

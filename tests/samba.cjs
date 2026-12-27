@@ -36,6 +36,7 @@ async function main() {
     await click("文件共享");
     if (phase === "create") {
       await page.getByRole("switch", { name: "Samba 服务" }).press("Space");
+      await dialog.getByText(/wsdd2/).waitFor();
       await click("确认安装");
       await dialog.waitFor({ state: "hidden", timeout: 235000 });
       let requests = 0;
@@ -98,13 +99,9 @@ async function main() {
         await page.getByRole("tab", { name: "网络发现" }).count(),
         0,
       );
-      await page.getByRole("switch", { name: "Windows 网络发现" }).click();
-
-      await click("确认安装");
-      await dialog.waitFor({ state: "hidden", timeout: 235000 });
-      assert(
-        (await (await page.request.get(url + "/api/v1/shares")).json())
-          .discovery,
+      assert.equal(
+        await page.getByRole("switch", { name: "Windows 网络发现" }).count(),
+        0,
       );
     } else if (phase === "guest") {
       await click("编辑");
@@ -121,13 +118,6 @@ async function main() {
         .click();
       await apply();
       await tab("共享目录");
-      const discovery = page.getByRole("switch", { name: "Windows 网络发现" });
-      await Promise.all([
-        page.waitForResponse(
-          (r) => r.url().endsWith("/shares") && r.request().method() === "GET",
-        ),
-        discovery.click(),
-      ]);
       for (const checked of [true, false]) {
         const service = page.getByRole("switch", { name: "Samba 服务" });
         assert.equal(await service.isChecked(), checked);
@@ -147,7 +137,9 @@ async function main() {
         await page.request.get(url + "/api/v1/shares")
       ).json();
       assert(
-        final.running && !final.discovery && !final.users.includes("outsider"),
+        final.running &&
+          !("discovery" in final) &&
+          !final.users.includes("outsider"),
       );
     }
   } catch (e) {

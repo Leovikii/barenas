@@ -58,12 +58,18 @@ func TestOnline(t *testing.T) {
 	}
 }
 func TestSingleCondition(t *testing.T) {
-	r := Request{Device: "ups", Charge: 10, Delay: 900}
-	if _, err := r.config(); err != nil || r.singleCondition() {
-		t.Fatal("existing combination should be readable only")
+	for _, r := range []Request{
+		{Device: "ups", Charge: 10, Delay: 900},
+		{Device: "ups", Charge: 10, Runtime: 60},
+		{Device: "ups", Delay: 900, Runtime: 60},
+		{Device: "ups", Charge: 10, Delay: 900, Runtime: 60},
+	} {
+		s := State{Request: r}
+		if _, err := s.config(); err == nil || r.singleCondition() {
+			t.Fatal("multiple thresholds accepted", r)
+		}
 	}
-	r.Delay = 0
-	if !r.singleCondition() {
+	if !(Request{Device: "ups", Charge: 10}).singleCondition() {
 		t.Fatal("charge")
 	}
 }

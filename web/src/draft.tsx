@@ -11,7 +11,6 @@ import {
 import {
   createContext,
   useContext,
-  useLayoutEffect,
   useEffect,
   useState,
   type ReactNode,
@@ -52,12 +51,6 @@ export function useMemory<T>(key: string, initial: T) {
     change(value);
   }
   return [value, set] as const;
-}
-export function useMark(key: string, dirty: boolean) {
-  const memory = useContext(Drafts)!;
-  useLayoutEffect(() => {
-    memory.mark(key, dirty);
-  }, [memory, key, dirty]);
 }
 export function PageActions({ children }: { children: ReactNode }) {
   return <Portal target="#page-actions">{children}</Portal>;
@@ -192,7 +185,8 @@ export function useLeavePrompt(dirty: boolean, close: () => void) {
 }
 
 export function useField<T>(id: string, current: T) {
-  const [entry, set] = useMemory<{ base: T; value: T } | undefined>(
+  const memory = useContext(Drafts)!;
+  const [entry, save] = useMemory<{ base: T; value: T } | undefined>(
     id,
     undefined,
   );
@@ -203,7 +197,10 @@ export function useField<T>(id: string, current: T) {
         ? undefined
         : { base, value },
     );
-  useMark(id, !!entry);
+  function set(next: typeof entry) {
+    save(next);
+    memory.mark(id, next !== undefined);
+  }
   return [
     entry?.value ?? current,
     edit,

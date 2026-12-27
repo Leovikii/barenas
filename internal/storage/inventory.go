@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"os/exec"
 	"slices"
 	"time"
@@ -21,6 +22,9 @@ type Device struct {
 	FileSystem     string   `json:"fstype"`
 	UUID           string   `json:"uuid"`
 	WWN            string   `json:"wwn"`
+	PartLabel      string   `json:"partlabel"`
+	PartUUID       string   `json:"partuuid"`
+	Label          string   `json:"label"`
 	PartitionTable string   `json:"pttype"`
 	Seq            uint64   `json:"disk-seq"`
 	Mounts         []string `json:"mountpoints"`
@@ -30,7 +34,7 @@ func Devices(ctx context.Context) ([]Device, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	// Do not fall back to blkid probes on a page refresh.
-	out, err := exec.CommandContext(ctx, "/usr/bin/lsblk", "--json", "--bytes", "--list", "--properties-by", "udev", "--output", "NAME,TYPE,PKNAME,MODEL,TRAN,SIZE,RO,FSTYPE,UUID,WWN,PTTYPE,DISK-SEQ,MOUNTPOINTS").Output()
+	out, err := exec.CommandContext(ctx, "/usr/bin/lsblk", "--json", "--bytes", "--list", "--properties-by", "udev", "--output", "NAME,TYPE,PKNAME,MODEL,TRAN,SIZE,RO,FSTYPE,UUID,WWN,PTTYPE,PARTLABEL,PARTUUID,LABEL,DISK-SEQ,MOUNTPOINTS").Output()
 	if err != nil {
 		return nil, err
 	}
@@ -52,9 +56,27 @@ func parseDevices(out []byte) ([]Device, error) {
 		}
 		devices = append(devices, d)
 	}
+	return devices, nil
+}
+
+// Only the disk list needs eligibility. Do not open block devices on refresh.
+func Inventory(ctx context.Context) ([]Device, error) {
+	devices, err := Devices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	table, readErr := os.ReadFile("/etc/fstab")
 	for i, d := range devices {
-		devices[i].Blocked = d.formatBlock(devices)
-		devices[i].CanFormat = devices[i].Blocked == ""
+		reason := d.formatBlock(devices)
+		if reason == "" {
+			if readErr != nil {
+				reason = "fstab"
+			} else {
+				reason = formatUse(d.layout(devices), string(table))
+			}
+		}
+		devices[i].Blocked = reason
+		devices[i].CanFormat = reason == ""
 	}
 	return devices, nil
 }

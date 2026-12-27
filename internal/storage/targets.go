@@ -98,7 +98,7 @@ func consumers(ctx context.Context, target string) []Block {
 			}
 		}
 	}
-	if _, err := os.Stat("/etc/samba/smb.conf"); !os.IsNotExist(err) {
+	if _, err := os.Stat("/usr/sbin/smbd"); !os.IsNotExist(err) {
 		out, err := exec.CommandContext(ctx, "/usr/bin/testparm", "-s").Output()
 		if err != nil {
 			return append(blocks, Block{Code: "samba"})

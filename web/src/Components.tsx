@@ -86,7 +86,10 @@ export function More({
           <IconChevronDown
             aria-hidden
             size={16}
-            style={{ transform: open ? "rotate(180deg)" : undefined }}
+            style={{
+              transition: "transform 160ms ease",
+              transform: open ? "rotate(180deg)" : undefined,
+            }}
           />
         }
         onClick={() => setOpen(!open)}
@@ -124,6 +127,7 @@ export function useAction(online: boolean) {
   const { t, msg } = useLocale();
   const [step, set] = useState<{
     summary?: ReactNode;
+    success?: string;
     plan?: Plan;
 
     run: () => Promise<void>;
@@ -131,6 +135,13 @@ export function useAction(online: boolean) {
   const [busy, pending] = useState(false),
     [error, report] = useState("");
   function back() {
+    requestAnimationFrame(() =>
+      document
+        .querySelector<HTMLElement>(
+          ".stable-modal .mantine-Modal-body :is(input,button):not(:disabled)",
+        )
+        ?.focus(),
+    );
     set(undefined);
     report("");
   }
@@ -139,7 +150,7 @@ export function useAction(online: boolean) {
     apply: () => Promise<void>,
     installed: () => void | Promise<void> = () => {},
     summary?: ReactNode,
-    feedback = true,
+    feedback: string | boolean = true,
   ) {
     pending(true);
     report("");
@@ -162,7 +173,12 @@ export function useAction(online: boolean) {
           return;
         }
       }
-      if (summary) set({ summary, run: apply });
+      if (summary)
+        set({
+          summary,
+          run: apply,
+          success: typeof feedback === "string" ? feedback : undefined,
+        });
       else {
         await apply();
         if (feedback) notify();
@@ -177,7 +193,7 @@ export function useAction(online: boolean) {
     report("");
     try {
       await step.run();
-      notify(step.plan ? "已安装" : "已应用");
+      notify(step.plan ? "已安装" : step.success);
       back();
     } catch (e) {
       report((e as Error).message);
@@ -226,6 +242,9 @@ export function useAction(online: boolean) {
   ) {
     return (
       <Modal
+        centered={!editor}
+        yOffset={editor ? "8vh" : undefined}
+        classNames={editor ? { content: "stable-modal" } : undefined}
         title={step?.plan ? t("安装组件") : panel ? t("确认") : editor?.title}
         opened={!!panel || !!editor}
         onClose={() => {
@@ -297,8 +316,9 @@ export function Components({ online }: { online: boolean }) {
             const full = count === g.Packages.length,
               locked = g.ID === "base" || full;
             return (
-              <Group wrap="nowrap" key={g.ID}>
+              <Group wrap="nowrap" align="flex-start" key={g.ID}>
                 <Checkbox
+                  mt={3}
                   id={"pkg-" + g.ID}
                   aria-label={msg(labels[g.ID])}
                   checked={full || selected.includes(g.ID)}
@@ -318,7 +338,7 @@ export function Components({ online }: { online: boolean }) {
                       {g.ID === "base" && " (" + t("必需") + ")"}
                     </label>
                     <Text size="sm" c="dimmed">
-                      {!full && locked && t("请修复基础组件")}
+                      {!full && locked && t("请修复基础组件") + " "}
                       {full ? t("已安装") : count + " / " + g.Packages.length}
                     </Text>
                   </div>

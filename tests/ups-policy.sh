@@ -7,16 +7,28 @@ cd "$dir"
 printf '#!/bin/sh\ncat sample\n' >upsc
 printf '#!/bin/sh\necho "$@" >>actions\n' >upsmon
 chmod +x upsc upsmon
-export PATH="$dir:/usr/bin:/bin" DEVICE=fixture DELAY=60 CHARGE=20 RUNTIME=120
+export PATH="$dir:/usr/bin:/bin" DEVICE=fixture DELAY=60 CHARGE=0 RUNTIME=0
+if CHARGE=20 sh protect; then exit 1; fi
 printf 'ups.status: OB\n' >sample
 sh protect
 test -s start && test ! -e actions
+for invalid in '' bad 08 99999999999999999999999; do
+    printf '%s\n' "$invalid" >start
+    sh protect
+    test "$(cat start)" != "$invalid" && test ! -e actions || exit 1
+done
+: >start
+sh protect
+test -s start
 printf 'ups.status: OL CHRG\n' >sample
 sh protect
 test ! -e start
 for value in 'battery.charge: 20.9' 'battery.runtime: 119.0' 'battery.charge: 0'; do
     printf 'ups.status: OB\n%s\n' "$value" >sample
-    sh protect
+    case "$value" in
+        battery.charge*) DELAY=0 CHARGE=20 sh protect ;;
+        *) DELAY=0 RUNTIME=120 sh protect ;;
+    esac
 done
 test "$(grep -cx -- '-c fsd' actions)" = 3
 printf 'ups.status: OB OL\nbattery.charge: 0\n' >sample

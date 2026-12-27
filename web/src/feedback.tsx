@@ -2,11 +2,12 @@ import {
   Center,
   Loader,
   Notification,
+  Transition,
   Stack,
   Text,
   Progress,
 } from "@mantine/core";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 import { useLocale } from "./locale";
 import { size } from "./size";
 
@@ -51,18 +52,34 @@ export function Capacity({
     </div>
   );
 }
-export function notify(message = "已应用") {
-  window.dispatchEvent(new CustomEvent("barenas:notice", { detail: message }));
+export function notify(message = "已应用", color = "green") {
+  window.dispatchEvent(
+    new CustomEvent("barenas:notice", { detail: { message, color } }),
+  );
 }
 export function Notice() {
   const { msg } = useLocale();
-  const [message, set] = useState("");
+  const [item, set] = useState({
+    id: 0,
+    message: "",
+    color: "green",
+    show: false,
+  });
+  const duration = useEffectEvent((message: string, color: string) =>
+    color === "blue" || msg(message).length > 32 ? 5000 : 3000,
+  );
   useEffect(() => {
-    let timer: number;
+    let timer: number,
+      id = 0;
     function show(e: Event) {
-      set((e as CustomEvent<string>).detail);
+      const { message, color } = (e as CustomEvent).detail;
+      const key = ++id;
+      set({ message, color, id: key, show: true });
       clearTimeout(timer);
-      timer = window.setTimeout(() => set(""), 2800);
+      timer = window.setTimeout(
+        () => set((v) => (v.id === key ? { ...v, show: false } : v)),
+        duration(message, color),
+      );
     }
     window.addEventListener("barenas:notice", show);
     return () => {
@@ -72,11 +89,31 @@ export function Notice() {
   }, []);
   return (
     <div className="notice" role="status">
-      {message && (
-        <Notification color="green" withCloseButton={false}>
-          {msg(message)}
-        </Notification>
-      )}
+      <Transition
+        mounted={item.show}
+        duration={200}
+        exitDuration={160}
+        transition={{
+          in: { opacity: 1, transform: "translateX(0)" },
+          out: { opacity: 0, transform: "translateX(16px)" },
+          transitionProperty: "transform, opacity",
+        }}
+        onExited={() =>
+          set((v) => (v.id === item.id && !v.show ? { ...v, message: "" } : v))
+        }
+      >
+        {(style) => (
+          <Notification
+            style={style}
+            withBorder
+            role="presentation"
+            color={item.color}
+            withCloseButton={false}
+          >
+            {msg(item.message)}
+          </Notification>
+        )}
+      </Transition>
     </div>
   );
 }

@@ -45,7 +45,7 @@ if deps:
             archive.add(f, arcname=f.name)
     bundle.flush()
     args += ["-drive", f"file={bundle.name},format=raw,if=virtio,readonly=on", "-device", "virtio-scsi-pci,id=scsi"]
-    disks = [tempfile.NamedTemporaryFile() for _ in range(5 if faults else 2)]
+    disks = [tempfile.NamedTemporaryFile() for _ in range(6 if faults else 2)]
     for i, disk in enumerate(disks):
         disk.truncate(768 << 20)
         args += ["-drive", f"file={disk.name},if=none,format=raw,id=empty{i}",
@@ -146,16 +146,15 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
         login()
         send(f"head -c {first_size} /dev/vdb > /tmp/barenas.deb")
         send(f"tail -c +{first_size+1} /dev/vdb | head -c {second_size} > /tmp/next.deb")
-        send("dpkg -i /tmp/barenas.deb")
+        if not deps:
+            send("umask 0002; dpkg -i /tmp/barenas.deb; umask 0022; test $(stat -c %a /opt/docker) = 755; chmod 700 /opt/docker")
+        else:
+            send("dpkg -i /tmp/barenas.deb")
         send("systemctl is-enabled barenas; systemctl is-active barenas")
         send("for i in $(seq 1 30); do test -S /run/barenas/api.sock && break; sleep 0.2; done; barenas status")
         send("! runuser -u nobody -- barenas status || exit 1")
         send("echo first-install-ok")
         wait(b"first-install-ok")
-        if not deps:
-            send("""if test -e /var/lib/barenas/settings.json; then echo '{"temperatureUnit":"F","revision":2}' >/var/lib/barenas/settings.json; fi""")
-        if ups_only:
-            send("""printf '%s\\n' '[Service]' 'Environment=FROM=2300 UNTIL=0500 IDLE=30 INTERVAL=5 WAKE=08:00 DAYS=12345 "HOSTS="' 'ExecStart=/bin/sh /etc/barenas-auto.sh' >/etc/systemd/system/barenas-auto.service; echo outdated >/etc/barenas-auto.sh""")
         send("sha256sum /var/lib/barenas/*.json > /tmp/state")
         if ups_only:
             import base64
@@ -172,6 +171,8 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
         send("test $(stat -c %a /run/barenas-helper.sock) = 600")
         send("""perl -MIO::Socket::UNIX -e '$s=IO::Socket::UNIX->new(Peer=>"/run/barenas-helper.sock") or die; print $s q({"action":"erase","name":"no-disk","wwn":"fixture"}); $r=<$s>; die unless $r =~ /state/; print $r'""")
         if not deps:
+            send("test $(stat -c %a /opt/docker) = 700; echo docker-permissions-ok")
+            wait(b"docker-permissions-ok")
             send("""systemctl stop barenas; perl -MIO::Socket::INET -e 'my $s=IO::Socket::INET->new(LocalAddr=>"127.0.0.1",LocalPort=>80,Listen=>1) or die; print "busy\\n"; sleep 90' & owner=$!""")
             send("""for i in $(seq 1 30); do grep -q '0100007F:0050 ' /proc/net/tcp && break; sleep 0.2; done; grep -q '0100007F:0050 ' /proc/net/tcp""")
             send("""if systemctl start barenas; then exit 1; fi; ! barenas status || exit 1; sha256sum -c /tmp/state""")
@@ -219,7 +220,7 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             wait(b"nut-ready-ok")
             send("if test -r /sys/class/rtc/rtc0/wakealarm; then cat /sys/class/rtc/rtc0/wakealarm >/tmp/before-alarm; fi; echo rtc-initial-ok")
             wait(b"rtc-initial-ok")
-            send("grep -qx FROM=2300 /etc/default/barenas-auto; echo upgrade-policy-ok")
+            send("cmp /usr/share/barenas/auto.sh /var/lib/barenas-policy/auto.sh; cmp /usr/share/barenas/protect.sh /var/lib/barenas-policy/protect.sh; echo upgrade-policy-ok")
             wait(b"upgrade-policy-ok")
             ui("protect")
             send("grep -qx START_HD_IDLE=false /etc/default/hd-idle.barenas.bak")
@@ -273,6 +274,19 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             wait(b"battery-ok")
             send("sed -i s/OB/OL/ data.dev; sleep 6; upsc fixture ups.status |grep OL; systemctl start barenas-ups.service; test ! -e /run/barenas-ups/onbattery; echo restored-ok")
             wait(b"restored-ok")
+            state=api(path="ups")
+            assert state["Delay"]==900 and state["Charge"]==state["Runtime"]==0
+            send("sed -i s/CHARGE=0/CHARGE=10/ /etc/nut/barenas-limits; echo invalid-limits-ok")
+            wait(b"invalid-limits-ok")
+            api(path="ups",expected="本机策略文件已变更")
+            send("sed -i s/CHARGE=10/CHARGE=0/ /etc/nut/barenas-limits; echo 1 >/run/barenas-ups/onbattery; echo limits-restored-ok")
+            wait(b"limits-restored-ok")
+            api(dict(Action="apply", Device=state["Device"], Revision=state["Revision"], Charge=10),"ups")
+            send("test ! -e /run/barenas-ups/onbattery; echo timer-cleared-ok")
+            wait(b"timer-cleared-ok")
+            state=api(path="ups")
+            assert state["Charge"]==10 and state["Delay"]==state["Runtime"]==0
+            print("PASS switched from outage delay to charge only",flush=True)
             # Only in the disposable guest. No discard or scrub command is run.
             send("""systemctl stop fstrim.timer; printf '%s\\n' '[Service]' 'Type=oneshot' 'ExecStart=/usr/bin/false' >/run/systemd/system/fstrim.service; systemctl daemon-reload; systemctl show fstrim.service -p ExecStart | grep /usr/bin/false""")
             send("if systemctl start fstrim.service; then exit 1; fi; systemctl show fstrim.service -p Result | grep exit-code")
@@ -332,6 +346,13 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
         elif samba_only:
             send("DEBIAN_FRONTEND=noninteractive apt-get -qy install smbclient; echo client-ready-ok")
             wait(b"client-ready-ok")
+            from guest_api import connect
+            api,guest=connect(send,wait,passwd,"shares")
+            for enabled in (False, True):
+                api(dict(action="service",revision=api()["revision"],enabled=enabled))
+                active,boot=("active","enabled") if enabled else ("inactive","disabled")
+                guest(f'for unit in smbd wsdd2; do test "$(systemctl is-active $unit)" = {active}; test "$(systemctl is-enabled $unit)" = {boot}; done')
+            print("PASS Samba and wsdd2 runtime and boot state",flush=True)
             send("export PASSWD="+passwd)
             send("echo marker >/tmp/test; smbclient //127.0.0.1/media -U writer -c 'put /tmp/test marker'")
             send("smbclient //127.0.0.1/media -U reader -c 'get marker /tmp/read'; cmp /tmp/test /tmp/read")
@@ -356,6 +377,7 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             wait(b"samba-reinstalled-ok")
             send("export PASSWD="+passwd)
             ui("delete")
+            send("for s in smbd wsdd2; do systemctl is-active $s; systemctl is-enabled $s; done")
             send("cmp /tmp/test /srv/data1/media/marker; ! smbclient //127.0.0.1/media -U writer -c ls || exit 1; echo preserved-files-ok")
             wait(b"preserved-files-ok")
         elif deps:
@@ -385,12 +407,12 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                 # QEMU acknowledges STANDBY but immediately reports ACTIVE. Inject the smartctl response only.
                 guest("""printf '%s\\n' '#!/bin/sh' '[ "$*" != "-d sat -n standby,90,91 /dev/disk/by-id/wwn-0x5000000000000200" ] || exit 90' 'echo "{\\"smartctl\\":{\\"exit_status\\":3}}"' 'exit 3' >/usr/local/bin/standby-test; chmod 755 /usr/local/bin/standby-test; mount --bind /usr/local/bin/standby-test /usr/sbin/smartctl""")
                 assert api(path=path)==dict(awake,state="休眠")
-                assert api(path="services")["Standby"]==1
+                assert "Standby" not in api(path="services")
                 assert power_state()=="休眠"
                 guest("umount /usr/sbin/smartctl")
                 assert power_state()=="运行中"
                 print("PASS: SATA power-only query and recovery",flush=True)
-                assert api(path=path)["state"]=="正常" and api(path="services")["Standby"]==0
+                assert api(path=path)["state"]=="正常"
                 print("PASS: simulated standby, cached sample and live SMART recovery",flush=True)
                 api(dict(name=disk["name"],wwn=disk["wwn"],action="short"),"health",expected=405)
             if faults:

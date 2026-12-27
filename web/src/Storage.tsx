@@ -1,11 +1,12 @@
+import { IconArrowRight } from "@tabler/icons-react";
 import { useFocusReturn } from "@mantine/hooks";
 import { LoadingState, EmptyState, Capacity, notify } from "./feedback";
 import { useAction } from "./Components";
-import { status, More } from "./Components";
+import { status } from "./Components";
 import { usePools, useServices, memberPaths, type Pool } from "./spaces";
 import { useLocale } from "./locale";
 import { useField, useMemory, PageActions } from "./draft";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Button,
   Checkbox,
@@ -22,20 +23,19 @@ import {
   Tabs,
   SegmentedControl,
 } from "@mantine/core";
-import { useQuery } from "@tanstack/react-query";
+import { useIsFetching, useQuery } from "@tanstack/react-query";
 import { Failure, call, queries, refreshStorage } from "./api";
 import { size } from "./size";
 
 const disabledReasons: Record<string, string> = {
-  system: "系统盘或交换设备无法格式化",
+  system: "系统盘",
   readonly: "只读",
-  mounted: "已挂载，仅支持格式化空白盘",
-  unknownfs: "已有其他文件系统，无法挂载或重新格式化",
-  filesystem: "已有文件系统，请在存储空间管理",
-  partition: "已有分区，不支持重新格式化",
-  identity: "无法核实唯一磁盘标识，请重新检测",
-  size: "磁盘容量不足 512 MiB",
-  unsupported: "仅支持空白物理盘",
+  mounted: "已挂载",
+  busy: "设备正在使用",
+  fstab: "请先解除 fstab 中的挂载引用",
+  identity: "缺少标识",
+  size: "容量不足",
+  unsupported: "不支持",
 };
 const restrictions: Record<string, string> = {
   pool: "请先移出成员或解除合并",
@@ -62,7 +62,9 @@ type Device = {
 };
 
 async function devices(): Promise<Device[]> {
-  const rows = await call("storage");
+  return parseDevices(await call("storage"));
+}
+function parseDevices(rows: unknown): Device[] {
   if (
     !Array.isArray(rows) ||
     !rows.every(
@@ -106,6 +108,13 @@ type Volume = {
   target: string;
 };
 function HealthTools({ online }: { online: boolean }) {
+  const count = useIsFetching({ queryKey: ["storage", "health"] });
+  const last = useRef(0);
+  useEffect(() => {
+    if (!count && last.current)
+      void queries.invalidateQueries({ queryKey: ["storage", "services"] });
+    last.current = count;
+  }, [count]);
   const { t, msg } = useLocale();
   const { data, error } = useQuery({
     queryKey: ["components"],
@@ -131,7 +140,7 @@ function HealthTools({ online }: { online: boolean }) {
       )}
       {data && !data.Installed.smartmontools && (
         <Button disabled={!online || review.busy} onClick={check}>
-          {t("读取健康信息")}
+          {t("安装 smartmontools")}
         </Button>
       )}
       {review.modal()}
@@ -196,15 +205,6 @@ export default function Storage({ page, online, navigate }: Props) {
           <Tabs.Panel value="disks">
             <Stack>
               {!disks.length && <EmptyState>{t("未发现物理磁盘")}</EmptyState>}
-              {!!disks.length && (
-                <div className="device-row device-head">
-                  <span>{t("磁盘")}</span>
-                  <span>{t("容量")}</span>
-                  <span>{t("文件系统")}</span>
-                  <span>{t("挂载点")}</span>
-                  <span className="device-action">{t("操作")}</span>
-                </div>
-              )}
               {disks.map((d) => {
                 const partitions = data.filter((p) => p.pkname === d.name);
                 const volumes = partitions.length ? partitions : [d];
@@ -220,36 +220,55 @@ export default function Storage({ page, online, navigate }: Props) {
                     data-device={d.name}
                     style={{ overflowWrap: "anywhere" }}
                   >
-                    <div className="device-row">
-                      <div>
-                        <b>{d.model || "/dev/" + d.name}</b>
-                        {d.model && <small>/dev/{d.name}</small>}
-                      </div>
-                      <span>{size(d.size)}</span>
-                      <div>
+                    <Group justify="space-between" gap="xs">
+                      <Group gap="xs">
+                        <b>{d.model}</b>
+                        <Text size="sm" c="dimmed">
+                          /dev/{d.name}
+                        </Text>
+                      </Group>
+                      <b>{size(d.size)}</b>
+                    </Group>
+                    <Group mt="sm" gap="xs">
+                      <Badge size="md" color="blue">
                         {volumes.length === 1
                           ? volumes[0].fstype ||
                             (d.canFormat ? t("空白") : t("文件系统未知"))
                           : volumes.length + " " + t("分区")}
-                      </div>
-                      <div>
-                        {paths.length ? (
-                          paths.join(", ")
-                        ) : (
-                          <Badge color="gray">{t("未挂载")}</Badge>
-                        )}
-                      </div>
-                      <div className="device-action">
+                      </Badge>
+                      <Badge size="md" color={paths.length ? "green" : "gray"}>
+                        {paths.join(", ") ||
+                          (d.blocked === "mounted" ? t("已挂载") : t("未挂载"))}
+                      </Badge>
+                      {!d.canFormat && d.blocked !== "mounted" && (
+                        <Badge size="md" color="yellow">
+                          {msg(disabledReasons[d.blocked || ""] || "不支持")}
+                        </Badge>
+                      )}
+                    </Group>
+                    <Group mt="sm" justify="space-between" gap="xs">
+                      <Text size="xs" c="dimmed">
+                        WWN {d.wwn || "—"}
+                      </Text>
+                      <Group gap="xs" ml="auto">
+                        {d.blocked !== "system" &&
+                          (paths.some((p) => p.startsWith("/srv/")) ||
+                            volumes.some((p) =>
+                              options.some((o) => o.name === p.name),
+                            )) && (
+                            <Button
+                              variant="default"
+                              size="xs"
+                              rightSection={<IconArrowRight size={15} />}
+                              onClick={() => navigate("spaces")}
+                            >
+                              {t("存储空间")}
+                            </Button>
+                          )}
                         <Button
                           variant="default"
                           size="xs"
-                          disabled={
-                            !online ||
-                            !d.canFormat ||
-                            d.ro ||
-                            !d.wwn ||
-                            !!paths.length
-                          }
+                          disabled={!online || !d.canFormat}
                           onClick={() =>
                             select({
                               name: d.name,
@@ -263,30 +282,8 @@ export default function Storage({ page, online, navigate }: Props) {
                         >
                           {t("格式化")}
                         </Button>
-                        {(d.ro ||
-                          paths.length > 0 ||
-                          !d.canFormat ||
-                          !d.wwn) && (
-                          <small>
-                            {msg(
-                              disabledReasons[d.blocked ?? ""] ??
-                                "无法确认安全，请重新检测",
-                            )}
-                            {(d.blocked === "filesystem" ||
-                              d.blocked === "mounted") && (
-                              <Button
-                                variant="subtle"
-                                size="compact-xs"
-                                onClick={() => navigate("spaces")}
-                              >
-                                {t("存储空间")}
-                              </Button>
-                            )}
-                          </small>
-                        )}
-                      </div>
-                    </div>
-                    {d.wwn && <small>WWN {d.wwn}</small>}
+                      </Group>
+                    </Group>
                     {volumes.length > 1 &&
                       volumes.map((p) => (
                         <div className="member-row" key={p.name}>
@@ -347,7 +344,6 @@ function Disk({ disk }: { disk: Device }) {
         )
       )
         throw Error("健康数据无效");
-      void queries.invalidateQueries({ queryKey: ["storage", "services"] });
       return h;
     },
   });
@@ -383,20 +379,16 @@ function Disk({ disk }: { disk: Device }) {
       )}
       {h && !h.at.startsWith("0001") && (
         <>
-          <div className="kv-row">
-            <span>{t("温度")}</span>
-            {h.temp >= 55 ? <Badge color="yellow">{temp}</Badge> : temp}
-          </div>
-          <div className="kv-row">
-            <span>{t("通电时间")}</span>
-            {h.hours == null ? "—" : h.hours + " h"}
-          </div>
-          {state === "休眠" && (
-            <small>
-              {t("上次采样")} {new Date(h.at).toLocaleString(locale)}
-            </small>
-          )}
           <div className="readings">
+            {" "}
+            <div className="kv-row">
+              <span>{t("温度")}</span>
+              {h.temp >= 55 ? <Badge color="yellow">{temp}</Badge> : temp}
+            </div>
+            <div className="kv-row">
+              <span>{t("通电时间")}</span>
+              {h.hours == null ? "—" : h.hours + " h"}
+            </div>
             {tran === "sata" &&
               (
                 [
@@ -424,19 +416,15 @@ function Disk({ disk }: { disk: Device }) {
                 {h.wear == null ? "—" : h.wear + "%"} / {h.mediaErrors ?? "—"}
               </div>
             )}
-            {h.tests?.length > 0 && (
-              <More context={name} label={t("自检记录")}>
-                {h.tests.map((v: string, i: number) => (
-                  <small key={i}>{v}</small>
-                ))}
-              </More>
-            )}
-            {state !== "休眠" && (
-              <small>
-                {t("采样于")} {new Date(h.at).toLocaleString(locale)}
-              </small>
-            )}
+            <div className="kv-row">
+              <span>{t("最近自检")}</span>
+              {h.tests?.[0] || "—"}
+            </div>
           </div>
+          <small>
+            {state === "休眠" ? t("上次采样") : t("采样于")}{" "}
+            {new Date(h.at).toLocaleString(locale)}
+          </small>
         </>
       )}
     </Paper>
@@ -516,19 +504,15 @@ function Spaces({
           ) : (
             <small>{t("请先恢复成员挂载和合并空间")}</small>
           )}
-          <small>{t("卸载成员前请先移出成员或解除合并")}</small>
-          <Group mt="sm" gap="lg">
+          <Group mt="sm" gap="xs">
             <b>
               {t("成员")} ({p.members.length})
             </b>
-            <span>{msg(policyName(p.policy))}</span>
-            <span>
-              {t("最少保留")} {p.minimum} GiB
-            </span>
+            <Badge color="gray">{msg(policyName(p.policy))}</Badge>
+            <Badge color="blue">
+              {t("保留")} ≥ {p.minimum} GiB
+            </Badge>
           </Group>
-          <Text size="sm" c="dimmed">
-            {t("卸载成员前，请先编辑移出成员或解除合并")}
-          </Text>
           {p.members.map((path) => {
             const disk = mounted.find((m) => m.target === path);
             return (
@@ -602,7 +586,8 @@ function VolumeEditor({
     volume.action === "format" ? "storage/disks" : "spaces",
     volume,
   );
-  const [token, setToken] = useState("");
+  const [preview, setPreview] = useState<{ token: string; layout: Device[] }>();
+  const token = preview?.token;
   const [blocks, setBlocks] = useState<Failure["blocks"]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -614,6 +599,7 @@ function VolumeEditor({
       close();
     }
   }
+
   const format = plan.action === "format",
     unmount = plan.action === "unmount";
   const creating = volume.action === "mount";
@@ -667,7 +653,10 @@ function VolumeEditor({
             const result = await call("storage/preview", "POST", plan, true);
             if (typeof result?.token !== "string" || !result.token)
               throw Error("预览失败");
-            setToken(result.token);
+            const layout = parseDevices(result.layout);
+            if (!layout.length || layout[0].wwn !== plan.id)
+              throw Error("预览失败");
+            setPreview({ token: result.token, layout });
           },
           undefined,
           undefined,
@@ -682,7 +671,7 @@ function VolumeEditor({
     } catch (e) {
       setError((e as Error).message);
       if (e instanceof Failure) setBlocks(e.blocks);
-      setToken("");
+      setPreview(undefined);
     } finally {
       setBusy(false);
     }
@@ -705,7 +694,7 @@ function VolumeEditor({
     if (busy || review.busy) return;
     if (review.panel) review.back();
     else if (token) {
-      setToken("");
+      setPreview(undefined);
     } else cancel();
   }
   const form = (
@@ -764,12 +753,12 @@ function VolumeEditor({
                 label={t("挂载目录")}
                 error={
                   plan.target !== "/srv/" && !valid(plan.target)
-                    ? t("挂载目录格式无效")
+                    ? t(
+                        "/srv/ 后接 1–48 位字母、数字或下划线，以字母或数字开头",
+                      )
                     : undefined
                 }
-                description={t(
-                  "/srv/ 后接 1–48 位字母、数字或下划线，以字母或数字开头",
-                )}
+                description={t("/srv/ 后接字母、数字或下划线")}
                 value={pool.target}
                 disabled={busy || plan.action !== "create"}
                 onChange={(e) => change({ target: e.currentTarget.value })}
@@ -818,7 +807,9 @@ function VolumeEditor({
                           label={t("成员挂载点") + " — " + v.name}
                           error={
                             !valid(checked.target)
-                              ? t("挂载目录格式无效")
+                              ? t(
+                                  "/srv/ 后接 1–48 位字母、数字或下划线，以字母或数字开头",
+                                )
                               : undefined
                           }
                           disabled={busy}
@@ -853,6 +844,9 @@ function VolumeEditor({
               />
               <NumberInput
                 label={t("最小剩余空间")}
+                error={
+                  !Number.isFinite(pool.minimum) ? t("请输入数值") : undefined
+                }
                 step={10}
                 max={1048576}
                 suffix=" GiB"
@@ -869,12 +863,16 @@ function VolumeEditor({
           ) : (
             <>
               <b>{pool.target}</b>
+              <Text size="sm" c="dimmed">
+                {t("保留独立挂载")}
+              </Text>{" "}
               {existing.map((path) => {
                 const disk = options.find((v) => v.target === path);
                 return (
-                  <div key={path}>
-                    {t("保留独立挂载")} {path} {disk ? size(disk.size) : "—"}
-                  </div>
+                  <Group justify="space-between" key={path}>
+                    {path}
+                    <Badge color="gray">{disk ? size(disk.size) : "—"}</Badge>
+                  </Group>
                 );
               })}
               <Alert color="yellow">
@@ -897,6 +895,13 @@ function VolumeEditor({
                 {format ? "WWN " : ""}
                 {plan.id}
               </code>
+              {preview?.layout
+                .filter((p) => p.type === "part" || p.fstype)
+                .map((p) => (
+                  <Text size="sm" key={p.name}>
+                    /dev/{p.name}　{size(p.size)}　{p.fstype || "—"}
+                  </Text>
+                ))}
               {format && !token ? (
                 <Select
                   label={t("文件系统")}
@@ -924,12 +929,10 @@ function VolumeEditor({
               label={t("挂载目录")}
               error={
                 plan.target !== "/srv/" && !valid(plan.target)
-                  ? t("挂载目录格式无效")
+                  ? t("/srv/ 后接 1–48 位字母、数字或下划线，以字母或数字开头")
                   : undefined
               }
-              description={t(
-                "/srv/ 后接 1–48 位字母、数字或下划线，以字母或数字开头",
-              )}
+              description={t("/srv/ 后接字母、数字或下划线")}
               value={plan.target}
               disabled={busy}
               onChange={(e) =>
@@ -958,36 +961,57 @@ function VolumeEditor({
         <Alert color="yellow">{t("将中断合并空间访问，原盘文件保留")}</Alert>
       )}
       {blocks.length ? (
-        <Alert color="red">
-          {blocks.map(({ code, name, path }, i) => (
-            <div key={i}>
-              {msg(restrictions[code] ?? error)} {name} {path}
-            </div>
-          ))}
-          {blocks.some((b) => b.code === "share") && (
-            <Button
-              variant="subtle"
-              onClick={() => {
-                cancel();
-                navigate("shares");
-              }}
-            >
-              {t("文件共享")}
-            </Button>
-          )}
-          {blocks.some((b) =>
-            ["engine", "docker", "container"].includes(b.code),
-          ) && (
-            <Button
-              variant="subtle"
-              onClick={() => {
-                cancel();
-                navigate("docker");
-              }}
-            >
-              Docker
-            </Button>
-          )}
+        <Alert color="red" title={t("请先解除以下引用")}>
+          <Stack gap="xs">
+            {[...blocks]
+              .sort((a, b) => a.code.localeCompare(b.code))
+              .map(({ code, name, path }, i) => (
+                <Group key={i} gap="xs">
+                  {code === "share" || code === "container" ? (
+                    <Badge
+                      size="md"
+                      color={code === "share" ? "blue" : "yellow"}
+                    >
+                      {code === "share" ? t("共享") : t("容器")}
+                    </Badge>
+                  ) : (
+                    msg(restrictions[code] ?? error)
+                  )}
+                  <b>{name}</b>
+                  {path}
+                </Group>
+              ))}
+          </Stack>
+          <Group gap="xs" mt="sm">
+            {blocks.some((b) => b.code === "share") && (
+              <Button
+                variant="default"
+                size="xs"
+                rightSection={<IconArrowRight size={15} />}
+                onClick={() => {
+                  cancel();
+                  navigate("shares");
+                }}
+              >
+                {t("前往文件共享")}
+              </Button>
+            )}
+            {blocks.some((b) =>
+              ["engine", "docker", "container"].includes(b.code),
+            ) && (
+              <Button
+                variant="default"
+                size="xs"
+                rightSection={<IconArrowRight size={15} />}
+                onClick={() => {
+                  cancel();
+                  navigate("docker");
+                }}
+              >
+                {t("前往 Docker")}
+              </Button>
+            )}
+          </Group>
         </Alert>
       ) : (
         error && <Alert color="red">{msg(error)}</Alert>
@@ -997,7 +1021,7 @@ function VolumeEditor({
       )}
       <Group justify="end" key={token || "form"}>
         <Button
-          data-autofocus
+          data-autofocus={token || danger ? true : undefined}
           autoFocus={!!token}
           variant="default"
           disabled={busy}
@@ -1007,7 +1031,10 @@ function VolumeEditor({
         </Button>
         <Button
           loading={busy || review.busy}
-          color={token || danger ? "red" : undefined}
+          variant={blocks.length ? "default" : "filled"}
+          color={
+            blocks.length ? undefined : token || danger ? "red" : undefined
+          }
           disabled={
             !online ||
             (!danger &&
@@ -1018,17 +1045,22 @@ function VolumeEditor({
           }
           onClick={submit}
         >
-          {token || danger
-            ? t("确认{action}").replace("{action}", title)
-            : format
-              ? t("预览")
-              : t("保存")}
+          {blocks.length
+            ? t("重试")
+            : token || danger
+              ? t("确认{action}").replace("{action}", title)
+              : format
+                ? t("预览")
+                : t("保存")}
         </Button>
       </Group>
     </Stack>
   );
   return (
     <Modal
+      centered={false}
+      yOffset="8vh"
+      classNames={{ content: "stable-modal" }}
       opened
       returnFocus={false}
       onClose={back}

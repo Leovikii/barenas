@@ -1,13 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import {
-  ActionIcon,
-  Group,
-  Stack,
-  Paper,
-  Text,
-  Badge,
-  Alert,
-} from "@mantine/core";
+import { ActionIcon, Group, Stack, Text, Badge, Alert } from "@mantine/core";
 import { IconCopy } from "@tabler/icons-react";
 import { call } from "./api";
 import { useLocale } from "./locale";
@@ -54,9 +46,9 @@ async function copy(ip: string) {
           trigger.focus({ preventScroll: true });
       }
     }
-    notify("已复制");
+    notify("IP 已复制");
   } catch {
-    notify("请手动复制");
+    notify("请手动复制", "yellow");
   }
 }
 export default function Interfaces() {
@@ -70,7 +62,7 @@ export default function Interfaces() {
   if (error) return <Alert color="yellow">{t("无法读取网络接口")}</Alert>;
   if (!data?.length) return null;
   return (
-    <Paper mb="md">
+    <div className="network-links">
       <Stack gap="sm">
         <b>{t("网络接口")}</b>
         {data.map((d) => (
@@ -99,7 +91,7 @@ export default function Interfaces() {
             </div>
             <Text size="sm">
               {t("协商速率")}{" "}
-              {d.Speed
+              {d.Speed > 0
                 ? d.Speed >= 1000
                   ? d.Speed / 1000 + " Gbps"
                   : d.Speed + " Mbps"
@@ -108,6 +100,6 @@ export default function Interfaces() {
           </div>
         ))}
       </Stack>
-    </Paper>
+    </div>
   );
 }

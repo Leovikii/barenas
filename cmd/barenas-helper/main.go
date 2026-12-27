@@ -34,6 +34,9 @@ func main() {
 		os.Exit(1)
 	}
 	timeout := 200 * time.Second
+	if request.Docker != nil {
+		timeout = 300 * time.Second
+	}
 	if request.Components != nil {
 		timeout = 600 * time.Second
 	}

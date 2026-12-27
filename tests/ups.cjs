@@ -1,3 +1,4 @@
+const assert = require("node:assert/strict");
 const measure = require("./trace.cjs");
 const { chromium } = require("playwright");
 const password = JSON.parse(require("fs").readFileSync(0, "utf8"));
@@ -149,16 +150,42 @@ async function main() {
     } else {
       await page.getByText("市电供电").waitFor();
       await page.getByText("98%").waitFor();
-      const select = page.getByRole("combobox", { name: "附加关机条件" });
+      const select = page.getByRole("combobox", { name: "关机条件" });
       await select.click();
-      await page.getByRole("option", { name: "断电持续时间" }).click();
-      await page.getByLabel("断电延时（秒）").fill("900");
-      await require("./draft.cjs")(page, page.getByLabel("断电延时（秒）"));
+      await page.getByRole("option", { name: "断电时长" }).click();
+      const delay = page.getByLabel("断电时长（秒）");
+      await delay.waitFor();
+      assert.equal(await page.getByText("请输入数值").count(), 0);
+      assert(
+        await page
+          .getByRole("button", { name: "应用", exact: true })
+          .isDisabled(),
+      );
+      await delay.press("Tab");
+      await page.getByText("请输入数值").waitFor();
+      await delay.fill("900");
+      console.log("PASS empty UPS condition validates on blur");
+      await require("./draft.cjs")(page, page.getByLabel("断电时长（秒）"));
       await select.click();
       await page.getByRole("option", { name: "剩余电量" }).click();
       await page.getByLabel("剩余电量（%）").fill("10");
       await apply();
-      await page.getByLabel("剩余电量（%）").waitFor();
+      await page
+        .getByRole("button", { name: "应用", exact: true })
+        .waitFor({ state: "hidden" });
+      await select.click();
+      await page.getByRole("option", { name: "UPS 低电量告警" }).click();
+      await apply("native protection");
+      await page
+        .getByRole("button", { name: "应用", exact: true })
+        .waitFor({ state: "hidden" });
+      await select.click();
+      await page.getByRole("option", { name: "断电时长" }).click();
+      await page.getByLabel("断电时长（秒）").fill("900");
+      await apply("delay only");
+      await page
+        .getByRole("button", { name: "应用", exact: true })
+        .waitFor({ state: "hidden" });
       await click("系统设置");
       await page.getByRole("tab", { name: "系统维护" }).click();
       await page.getByText("SSD TRIM", { exact: true }).waitFor();

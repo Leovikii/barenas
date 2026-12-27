@@ -197,15 +197,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("DELETE /sessions", s.session)
 	mux.HandleFunc("PUT /password", s.session)
 	mux.HandleFunc("GET /services", func(w http.ResponseWriter, r *http.Request) {
-		x := s.serviceSummary(monitor.Summary)
-		s.mu.Lock()
-		for _, h := range s.healthCache {
-			if h.State == "休眠" {
-				x.Standby++
-			}
-		}
-		s.mu.Unlock()
-		send(w, 200, x)
+		send(w, 200, s.serviceSummary(monitor.Summary))
 	})
 	mux.HandleFunc("GET /interfaces", func(w http.ResponseWriter, r *http.Request) {
 		links, e := monitor.Interfaces()
@@ -254,7 +246,7 @@ func (s *Server) handler() http.Handler {
 		send(w, 200, pools)
 	})
 	mux.HandleFunc("GET /storage", func(w http.ResponseWriter, r *http.Request) {
-		devices, err := storage.Devices(r.Context())
+		devices, err := storage.Inventory(r.Context())
 		if err != nil {
 			fail(w, 503, "无法读取磁盘信息")
 			return

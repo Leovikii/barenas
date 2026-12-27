@@ -209,7 +209,12 @@ async function main() {
       .locator("button[aria-expanded][aria-controls]")
       .filter({ hasText: /查看软件包|收起/ })
       .nth(1);
+    await detail.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(250);
+    const boxBefore = await choices.nth(1).boundingBox();
     await detail.locator("svg").click();
+    await page.waitForTimeout(250);
+    assert(Math.abs((await choices.nth(1).boundingBox()).y - boxBefore.y) <= 1);
     assert.equal(await detail.getAttribute("aria-expanded"), "true");
     assert(!(await choices.nth(1).isChecked()));
     await detail.press("Space");
@@ -276,14 +281,14 @@ async function main() {
     await en.locator("input[type=password]").fill(password);
     await en.getByRole("button", { name: "Sign in", exact: true }).click();
     await en.locator(".online").waitFor();
-    await en.getByText("CPU temperature").waitFor();
+    await en.getByText(/^Temperature /).waitFor();
     await en.screenshot({ path: "build/en-overview.png" });
     await en.getByRole("button", { name: "Settings", exact: true }).click();
     await picker.selectOption("zh-CN");
     await en.getByRole("tab", { name: "常规设置" }).waitFor();
     await picker.selectOption("auto");
     await en.getByRole("tab", { name: "General" }).waitFor();
-    await page.getByText("CPU 温度").waitFor();
+    await page.getByText(/^温度 /).waitFor();
     await en.setViewportSize({ width: 375, height: 760 });
     await en.getByRole("checkbox", { name: "Docker" }).check();
     await en.getByRole("checkbox", { name: "Core components" }).waitFor();
@@ -470,9 +475,10 @@ async function main() {
             pkname: "",
             ro: false,
             wwn: "fixture",
+            blocked: "system",
             canFormat: false,
-            mountpoints: [],
-            fstype: "",
+            mountpoints: ["/"],
+            fstype: "ext4",
             size: 4096,
           },
         ],
@@ -483,7 +489,7 @@ async function main() {
       healthReads = 0;
     await page.route("**/api/v1/services", (route) =>
       route.fulfill({
-        json: { Volumes: [], Failed: [], UPS: "", Charge: "", Standby: 1 },
+        json: { Volumes: [], Failed: [], UPS: "", Charge: "" },
       }),
     );
     await page.route("**/api/v1/health*", (route) => {
@@ -511,6 +517,11 @@ async function main() {
     });
     await visit("磁盘管理");
     await page.locator('[data-device="sda"]').waitFor();
+    assert.equal(await page.locator(".device-head, .device-row").count(), 0);
+    assert.equal(
+      await page.locator('[data-device="sda"]').getByText("存储空间").count(),
+      0,
+    );
     assert.equal(healthReads, 0);
     await tab("SMART").click();
     await page.getByText("上次采样", { exact: false }).waitFor();
@@ -519,7 +530,9 @@ async function main() {
     assert.equal(await page.getByText("不可校正扇区").count(), 0);
     await page.getByText("30 °C").waitFor();
     await visit("总览");
-    await page.getByRole("button", { name: "上次检测休眠 1 块" }).click();
+    assert.equal(await page.getByText(/上次检测休眠|挂载卷/).count(), 0);
+    await visit("磁盘管理");
+    await tab("SMART").click();
     await page.getByText("30 °C").waitFor();
     assert.equal(healthReads, 1);
     for (const [value, display] of [
@@ -605,7 +618,7 @@ async function main() {
           await page
             .getByRole("heading", { name, exact: true, level: 1 })
             .waitFor();
-          assert.equal(await button(name).getAttribute("aria-current"), "true");
+          assert.equal(await button(name).getAttribute("aria-current"), "page");
         }
         const sections = await page.getByRole("tab").all();
         for (const t of sections) {
@@ -619,7 +632,7 @@ async function main() {
           await page.waitForTimeout(260);
           const list = page.locator(".sections");
           const png = await list.screenshot({
-            path: "build/hover29-" + width + ".png",
+            path: "build/hover30-" + width + ".png",
           });
           assert(
             await list.evaluate(async (el, data) => {
@@ -853,7 +866,6 @@ async function main() {
           Failed: [],
           UPS: "",
           Charge: "",
-          Standby: 0,
         },
       }),
     );
@@ -883,12 +895,21 @@ async function main() {
     );
     await button("＋ 新建存储空间").click();
     const dialog21 = page.getByRole("dialog");
+    await page.waitForTimeout(240);
+    const top = (await dialog21.boundingBox()).y;
     await dialog21.getByText("合并", { exact: true }).click();
     await page.waitForTimeout(250);
-    await page.screenshot({ path: "build/create21.png" });
+    assert(Math.abs((await dialog21.boundingBox()).y - top) <= 1);
+    await page.screenshot({ path: "build/create30.png" });
     await button("取消").click();
     await dialog21.waitFor({ state: "hidden" });
     await page.waitForSelector("#page-actions button:focus");
+    assert.equal(await page.locator("nav [data-dirty=true]").count(), 0);
+    await button("＋ 新建存储空间").click();
+    await dialog21.waitFor();
+    await page.keyboard.press("Escape");
+    await dialog21.waitFor({ state: "hidden" });
+    assert.equal(await page.locator("nav [data-dirty=true]").count(), 0);
     const fixture = {
       Containers: [
         { Name: "demo", State: "running", Ports: "0.0.0.0:5001->5001/tcp" },
@@ -1008,10 +1029,10 @@ async function main() {
         });
       });
       await visit("UPS");
-      await page.getByText("任一满足即关机").waitFor();
-      const condition = page.getByRole("combobox", { name: "附加关机条件" });
+      await page.getByText("配置不受支持，请重新选择").waitFor();
+      const condition = page.getByRole("combobox", { name: "关机条件" });
       for (const [mode, label, start, next] of [
-        ["断电持续时间", "断电延时（秒）", 90, 150],
+        ["断电时长", "断电时长（秒）", 90, 150],
         ["剩余电量", "剩余电量（%）", 15, 25],
       ]) {
         await condition.click();
@@ -1023,13 +1044,11 @@ async function main() {
         await input.fill("");
         assert(await button("应用").isDisabled());
         await input.fill(String(start + 1));
-        await button("应用").click();
-        await page.getByText("将替换现有组合条件").waitFor();
-        await button("返回").click();
+        assert(await button("应用").isEnabled());
         await button("复位").click();
       }
       assert.equal(writes, 0);
-      console.log("PASS combined UPS policy, step, cancel and reset");
+      console.log("PASS invalid UPS policy, single choice, step and reset");
       await page.unroute("**/api/v1/ups");
     }
     const saved = structuredClone(fixture);
@@ -1106,6 +1125,20 @@ async function main() {
         { once: true },
       ),
     );
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.evaluate(() => {
+      window.motion = [];
+      const notice = document.querySelector(".notice");
+      new MutationObserver(() => {
+        const el = notice.firstElementChild;
+        if (el)
+          window.motion.push([
+            el.style.transform,
+            document.documentElement.scrollWidth <= innerWidth,
+          ]);
+      }).observe(notice, { childList: true, subtree: true, attributes: true });
+    });
     await button("复制 IP 地址 192.0.2.19/24").press("Enter");
     assert.equal(
       await page.evaluate(
@@ -1114,6 +1147,12 @@ async function main() {
       "192.0.2.19",
     );
     await page.getByText(/2.5 Gbps/).waitFor();
+    await page.getByText("IP 已复制").waitFor();
+    assert.equal(await page.locator(".notice [role=alert]").count(), 0);
+    assert(
+      (await page.locator(".notice .mantine-Notification-root").boundingBox())
+        .height >= 60,
+    );
     for (const width of [375, 1280]) {
       await page.setViewportSize({ width, height: 800 });
       await page.waitForTimeout(250);
@@ -1122,18 +1161,53 @@ async function main() {
           () => document.documentElement.scrollWidth <= innerWidth,
         ),
       );
+      await page.evaluate(() => window.scrollTo(0, 0));
       await page.screenshot({
-        path: "build/apps29-" + width + ".png",
+        path: "build/apps30-" + width + ".png",
         fullPage: true,
       });
     }
     console.log(
       "PASS app ownership, ports, redeploy, network copy and responsive layout",
     );
+    const showNotice = () =>
+      page.evaluate(() =>
+        window.dispatchEvent(
+          new CustomEvent("barenas:notice", {
+            detail: { message: "停止 Samba 会断开共享连接", color: "green" },
+          }),
+        ),
+      );
+    await showNotice();
+    await page
+      .locator(".notice:empty")
+      .waitFor({ state: "attached", timeout: 4300 });
+    const motion = await page.evaluate(() => window.motion);
+    assert(
+      motion.some(([x]) => x === "translateX(16px)"),
+      JSON.stringify(motion),
+    );
+    assert(
+      motion.every(([x, noScroll]) => noScroll && !x.includes("translateY")),
+    );
     delete fixture.Settings;
     Object.assign(fixture, saved);
     await visit("系统设置");
     await page.locator("#language").selectOption("en");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await showNotice();
+    const toast = page.locator(".notice .mantine-Notification-root");
+    await toast.waitFor();
+    await page.waitForTimeout(3500);
+    assert(await toast.isVisible());
+    assert.equal(
+      await toast.evaluate((el) => getComputedStyle(el).transitionDuration),
+      "0s",
+    );
+    await toast.waitFor({ state: "hidden", timeout: 2500 });
+    console.log(
+      "PASS horizontal notice, reduced motion, 3/5s localized timeout",
+    );
     await visit("Docker");
     await page.getByText("Built-in apps").waitFor();
     await page.getByRole("switch", { name: "Docker service" }).waitFor();
@@ -1189,8 +1263,6 @@ async function main() {
             installed: true,
             running: true,
             failed: false,
-            discovery: false,
-            discoveryInstalled: true,
             targets: [targets[0]],
             users: [],
             shares: [],
@@ -1203,6 +1275,47 @@ async function main() {
         : route.fulfill({ status: 204 });
     });
     await visit("File sharing");
+    await page.setViewportSize({ width: 375, height: 760 });
+    for (const width of [375, 1280]) {
+      await page.setViewportSize({ width, height: 760 });
+      for (const [section, action] of [
+        ["Users", "＋ New user"],
+        ["Shares", "＋ New share"],
+      ]) {
+        await tab(section).click();
+        const create = page
+          .getByRole("tabpanel", { name: section })
+          .getByRole("button", { name: action });
+        await create.waitFor();
+        assert.equal(
+          await page.locator("#service-status").getByRole("switch").count(),
+          1,
+        );
+        assert.equal(await page.locator("#page-actions button").count(), 0);
+        assert(
+          await page.evaluate(() => {
+            const head = document.querySelector(".page-toolbar");
+            const y = [...head.children]
+              .filter((c) => c.offsetWidth)
+              .map((c) => c.getBoundingClientRect())
+              .map((b) => b.y + b.height / 2);
+            return (
+              Math.max(...y) - Math.min(...y) < 4 &&
+              document.documentElement.scrollWidth <= innerWidth
+            );
+          }),
+        );
+        assert(
+          await create.evaluate(
+            (el) =>
+              Math.abs(
+                el.getBoundingClientRect().right -
+                  el.closest("[role=tabpanel]").getBoundingClientRect().right,
+              ) < 3,
+          ),
+        );
+      }
+    }
     await page.setViewportSize({ width: 375, height: 760 });
     await button("＋ New share").click();
     const editor = page.getByRole("dialog");

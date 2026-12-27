@@ -41,6 +41,7 @@ export default function Maintenance() {
   if (!data.length) return <EmptyState />;
   return (
     <Paper>
+      {error && <Alert color="red">{msg(error.message)}</Alert>}
       <Table.ScrollContainer minWidth={640}>
         <Table>
           <Table.Thead>
@@ -76,11 +77,15 @@ export default function Maintenance() {
                 <Table.Td>{timer.Last || t("暂无记录")}</Table.Td>
                 <Table.Td>{timer.Next || "—"}</Table.Td>
                 <Table.Td>
-                  {["active", "activating"].includes(timer.State)
-                    ? t("运行中")
-                    : timer.Result === "success"
-                      ? t("成功")
-                      : timer.Result || t("暂无记录")}
+                  {["active", "activating"].includes(timer.State) ? (
+                    t("运行中")
+                  ) : timer.Result === "success" ? (
+                    t("成功")
+                  ) : timer.Result ? (
+                    <Badge color="red">{timer.Result}</Badge>
+                  ) : (
+                    t("暂无记录")
+                  )}
                 </Table.Td>
               </Table.Tr>
             ))}

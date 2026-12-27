@@ -152,7 +152,7 @@ export default function Logs({
               }
               notify("已复制");
             } catch {
-              report("请手动复制");
+              notify("请手动复制", "yellow");
             }
           }}
         >

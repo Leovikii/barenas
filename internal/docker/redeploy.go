@@ -22,7 +22,7 @@ type Settings struct{ Disk, Cache, Revision string }
 
 var sources = regexp.MustCompile(`(?m)^        source: (/srv/[a-zA-Z0-9][a-zA-Z0-9_]{0,47})/(Downloads|qbittorrent/incomplete|openlist/storage)$`)
 
-var published = regexp.MustCompile(`(?m)^      - "([0-9]{1,5}):([0-9]{1,5})"$`)
+var published = regexp.MustCompile(`(?m)^      - "([0-9]{1,5}):([0-9]{1,5})(/(tcp|udp))?"$`)
 
 // Only a host port override may differ, and makes the project read-only.
 func recognize(name, y string) (Settings, bool) {
@@ -172,7 +172,7 @@ func (p project) redeploy(ctx context.Context, r Request, targets []storage.Targ
 	up, cancel := context.WithTimeout(ctx, 160*time.Second)
 	defer cancel()
 	if _, err = p.run(up, "up", "-d", "--wait"); err == nil {
-		return p.checkUI(up)
+		return p.checkUI(ctx)
 	}
 	if replace(p, old) != nil {
 		return errors.New("重新部署失败，请检查项目和备份")

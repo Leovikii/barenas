@@ -105,6 +105,9 @@ func (r Request) singleCondition() bool {
 	return (r.Delay > 0 && r.Charge == 0 && r.Runtime == 0) || (r.Charge > 0 && r.Delay == 0 && r.Runtime == 0) || (r.Runtime > 0 && r.Delay == 0 && r.Charge == 0)
 }
 func (r Request) config() (string, error) {
+	if !r.singleCondition() {
+		return "", errors.New("请选择一个关机条件")
+	}
 	if !validName.MatchString(r.Device) || r.Delay < 0 || r.Delay > 86400 || r.Charge < 0 || r.Charge > 100 || r.Runtime < 0 || r.Runtime > 86400 || r.Delay+r.Charge+r.Runtime == 0 {
 		return "", errors.New("请设置至少一个有效阈值")
 	}
@@ -163,17 +166,39 @@ func Handle(ctx context.Context, r Request) State {
 	}
 	return s
 }
+func clearBatteryTime() error {
+	err := os.Remove("/run/barenas-ups/onbattery")
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return err
+}
 func apply(ctx context.Context, s State, r Request) error {
 	fail := errors.New("UPS 操作失败，请检查 NUT 和 systemd 日志")
 	if !s.Installed || s.Revision != r.Revision || s.Device != r.Device {
 		return errors.New("UPS 配置已变化，请刷新")
 	}
-	if r.Action == "setup" && s.Device == "" && !s.Monitor {
-		return setup(ctx)
+	if r.Action == "setup" && !s.Monitor {
+		if s.Device == "" {
+			return setup(ctx)
+		}
+		mon, e := os.ReadFile("/etc/nut/upsmon.conf")
+		if e != nil || !primary(string(mon), s.Device) || !online(s.Values["ups.status"]) || !native.Systemctl(ctx, "start", "nut-monitor.service") {
+			return errors.New("请检查 NUT 配置和市电供电")
+		}
+		return nil
 	}
 	if r.Action == "disable" {
+		if !s.Monitor || !online(s.Values["ups.status"]) || r.Delay != 0 || r.Charge != 0 || r.Runtime != 0 {
+			return errors.New("请先确认市电供电与 NUT 监控状态")
+		}
 		if native.Systemctl(ctx, "disable", "--now", "barenas-ups.timer") && native.Systemctl(ctx, "stop", "barenas-ups.service") {
-			os.Remove("/run/barenas-ups/onbattery")
+			if err := os.Remove(limits); err != nil && !os.IsNotExist(err) {
+				return fail
+			}
+			if err := clearBatteryTime(); err != nil {
+				return fail
+			}
 			return nil
 		}
 		return fail
@@ -191,8 +216,8 @@ func apply(ctx context.Context, s State, r Request) error {
 	if r.Action != "apply" || !s.Monitor || !online(s.Values["ups.status"]) {
 		return errors.New("请先确认市电供电与 NUT 监控状态")
 	}
-	if !r.singleCondition() {
-		return errors.New("请选择一个附加关机条件")
+	if r.Charge > 0 && s.Values["battery.charge"] == "" || r.Runtime > 0 && s.Values["battery.runtime"] == "" {
+		return errors.New("缺少读数的条件不可用")
 	}
 	data, e := r.config()
 	if e != nil {
@@ -218,6 +243,9 @@ func apply(ctx context.Context, s State, r Request) error {
 		if e != nil {
 			return fail
 		}
+	}
+	if clearBatteryTime() != nil {
+		return fail
 	}
 	for path, b := range next {
 		if e = native.WriteFile(path, b, 0644, nil); e != nil {

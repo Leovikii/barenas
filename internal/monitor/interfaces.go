@@ -37,7 +37,7 @@ func Interfaces() ([]Link, error) {
 			continue
 		}
 		for _, addr := range addrs {
-			if ip, _, err := net.ParseCIDR(addr.String()); err == nil && !ip.IsLoopback() {
+			if ip, _, err := net.ParseCIDR(addr.String()); err == nil && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() {
 				row.Addresses = append(row.Addresses, addr.String())
 			}
 		}

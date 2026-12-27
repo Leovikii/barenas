@@ -41,7 +41,6 @@ type Services = {
   Failed: string[];
   UPS: string;
   Charge: string;
-  Standby: number;
 };
 async function readServices(): Promise<Services> {
   const v = await call("services");
@@ -56,8 +55,7 @@ async function readServices(): Promise<Services> {
     !Array.isArray(v.Failed) ||
     !v.Failed.every((u: unknown) => typeof u === "string") ||
     typeof v.UPS !== "string" ||
-    typeof v.Charge !== "string" ||
-    !Number.isInteger(v.Standby)
+    typeof v.Charge !== "string"
   )
     throw Error("服务状态格式错误");
   return v;

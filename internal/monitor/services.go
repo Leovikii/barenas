@@ -18,7 +18,6 @@ type Services struct {
 	Volumes     []Volume
 	Failed      []string
 	UPS, Charge string
-	Standby     int
 }
 
 func Capacity(path string) *Root {

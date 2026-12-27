@@ -13,11 +13,11 @@ import {
   Text,
 } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
-import { IconExternalLink } from "@tabler/icons-react";
+import { IconArrowRight, IconExternalLink } from "@tabler/icons-react";
 import { useState } from "react";
 import { call, queries } from "./api";
 import { useAction } from "./Components";
-import { ServiceHeader, useUnloadWarning } from "./draft";
+import { ServiceHeader, useLeavePrompt } from "./draft";
 import { useLocale } from "./locale";
 import { useLocations, type Target } from "./spaces";
 
@@ -105,9 +105,12 @@ function link(c: Container) {
     const ip = match[1];
     if (ip.startsWith("127.") || ip === "[::1]" || ip === "::1") continue;
     if (
-      ip !== host &&
+      ip.replace(/^\[|\]$/g, "") !== host.replace(/^\[|\]$/g, "") &&
       !(ip === "0.0.0.0" && !host.includes(":")) &&
-      !((ip === "[::]" || ip === "::") && !/^\d+\./.test(host))
+      !(
+        (ip === "[::]" || ip === "::") &&
+        !/^(?:\d{1,3}\.){3}\d{1,3}$/.test(host)
+      )
     )
       continue;
     const n = Number(match[2]);
@@ -144,21 +147,26 @@ export function Apps({ manage }: { manage: () => void }) {
     <Stack gap="xs" mb="md">
       <Group justify="space-between">
         <b>{t("应用列表")}</b>
-        <Button variant="subtle" size="compact-sm" onClick={manage}>
+        <Button
+          variant="default"
+          size="xs"
+          rightSection={<IconArrowRight size={15} />}
+          onClick={manage}
+        >
           Docker
         </Button>
       </Group>
-      <SimpleGrid cols={{ base: 1, xs: 2, md: 3, lg: 4 }}>
+      <div className="app-grid">
         {rows.map((c) => {
           const url = link(c),
             name = apps[c.App as keyof typeof apps];
           const content = (
-            <Group justify="space-between">
+            <Stack gap="xs" align="start">
               <b>
                 {name} {url && <IconExternalLink size={16} aria-hidden />}
               </b>
               <Status c={c} />
-            </Group>
+            </Stack>
           );
           return url ? (
             <Paper
@@ -175,7 +183,7 @@ export function Apps({ manage }: { manage: () => void }) {
             <Paper key={c.Name}>{content}</Paper>
           );
         })}
-      </SimpleGrid>
+      </div>
     </Stack>
   );
 }
@@ -285,7 +293,11 @@ export default function Docker({
                     s.Running &&
                     !s.ListError && (
                       <Badge color={state ? "red" : "gray"}>
-                        {state ? t("名称冲突") : t("未部署")}
+                        {state === "deployed"
+                          ? t("容器缺失")
+                          : state
+                            ? t("名称冲突")
+                            : t("未部署")}
                       </Badge>
                     )
                   )}
@@ -434,7 +446,7 @@ function Paths({
       ? download !== initial.Disk || cache !== initial.Cache
       : local !== initial.Disk
     : !!download || !!cache || !!local;
-  useUnloadWarning(changed);
+  const prompt = useLeavePrompt(changed, cancel);
   const { paths, only, available } = useLocations(s.Targets, s.Space);
   const disk = download ?? only?.path ?? "";
   const valid = (path: string) => s.Targets.some((t) => t.path === path);
@@ -448,6 +460,7 @@ function Paths({
   ) {
     return (
       <Select
+        disabled={disabled}
         label={label}
         required={!fallback}
         allowDeselect={false}
@@ -466,6 +479,7 @@ function Paths({
     o = template === "openlist";
   return (
     <Stack>
+      {prompt}
       <code style={{ overflowWrap: "anywhere" }}>
         /opt/docker/{template}/compose.yml
       </code>
@@ -494,19 +508,23 @@ function Paths({
       {initial && changed && (
         <Alert color="yellow">
           {t("重新部署会中断服务，原文件不会自动迁移")}
-          <div>
-            {initial.Disk || t("不挂载")} → {q ? disk : local || t("不挂载")}
-          </div>
+          {(q ? disk : local) !== initial.Disk && (
+            <div>
+              {q ? t("下载目录") : t("本地存储")} {initial.Disk || t("不挂载")}{" "}
+              → {(q ? disk : local) || t("不挂载")}
+            </div>
+          )}
           {q && cache !== initial.Cache && (
             <div>
-              {initial.Cache || t("系统盘")} → {cache || t("系统盘")}
+              {t("下载缓存")} {initial.Cache || t("系统盘")} →{" "}
+              {cache || t("系统盘")}
             </div>
           )}
         </Alert>
       )}
       {message && <Alert color="red">{msg(message)}</Alert>}
       <Group justify="end">
-        <Button data-autofocus variant="default" onClick={cancel}>
+        <Button disabled={disabled} variant="default" onClick={cancel}>
           {t("取消")}
         </Button>
         <Button

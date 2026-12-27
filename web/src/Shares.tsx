@@ -2,17 +2,18 @@ import { LoadingState, EmptyState } from "./feedback";
 import { useAction } from "./Components";
 import { useLocations, useServices, type Target } from "./spaces";
 import { useLocale } from "./locale";
-import { useDraft, useLeavePrompt, PageActions } from "./draft";
+import { useDraft, useLeavePrompt, ServiceHeader } from "./draft";
 import { useState } from "react";
 import {
   Alert,
+  Badge,
+  Text,
   Button,
   Group,
   Paper,
   PasswordInput,
   Select,
   Stack,
-  SimpleGrid,
   Switch,
   Tabs,
   TextInput,
@@ -30,8 +31,6 @@ type State = {
   installed: boolean;
   running: boolean;
   failed: boolean;
-  discovery: boolean;
-  discoveryInstalled: boolean;
   targets: Target[];
   users: string[];
   shares: Share[];
@@ -39,7 +38,6 @@ type State = {
 };
 const titles = {
   service: "Samba 服务",
-  discovery: "Windows 网络发现",
   create: "新建共享",
   edit: "编辑共享",
   delete: "解除共享",
@@ -64,13 +62,9 @@ async function read(): Promise<State> {
   const v = await call("shares");
   if (
     !v ||
-    ![
-      "installed",
-      "running",
-      "failed",
-      "discovery",
-      "discoveryInstalled",
-    ].every((k) => typeof v[k] === "boolean") ||
+    !["installed", "running", "failed"].every(
+      (k) => typeof v[k] === "boolean",
+    ) ||
     typeof v.revision !== "string" ||
     !names(v.users) ||
     !Array.isArray(v.targets) ||
@@ -127,7 +121,6 @@ export default function Shares({ online }: { online: boolean }) {
   function open(action: Action, share = empty, user = "", enabled = false) {
     const value = { action, share, user, enabled, revision: s!.revision };
     if (
-      action === "discovery" ||
       action === "service" ||
       action === "delete" ||
       action === "remove-user"
@@ -164,37 +157,28 @@ export default function Shares({ online }: { online: boolean }) {
     if (!draft) return;
     report("");
     try {
-      const features = (
-        a === "discovery" ? !s?.discoveryInstalled : !s?.installed
-      )
-        ? [a === "discovery" ? "discovery" : "samba"]
-        : [];
+      const features = s?.installed ? [] : ["shares"];
       await review.run(
         features,
         () => apply(draft),
         async () => {
           const next = (await refetch()).data;
           if (!next) return;
-          if (
-            (a === "service" && next.running) ||
-            (a === "discovery" && next.discovery)
-          )
-            close();
-          else if (a !== "service" && a !== "discovery" && !s?.installed)
-            modify({ ...draft, revision: next.revision });
+          if (a === "service") close();
+          else modify({ ...draft, revision: next.revision });
         },
-        a === "service" && !draft.enabled
-          ? t("停止 Samba 会断开共享连接")
-          : a === "delete" || a === "remove-user"
-            ? msg(titles[draft.action]) +
-              " — " +
-              (draft.user ||
-                draft.share.path +
-                  "/" +
-                  draft.share.name +
-                  " — " +
-                  t("保留目录和文件"))
-            : undefined,
+        a === "service" && !draft.enabled ? (
+          t("停止 Samba 会断开共享连接")
+        ) : a === "delete" || a === "remove-user" ? (
+          <Stack gap="xs">
+            <b>{msg(titles[draft.action])}</b>
+            <Text>
+              {draft.user || draft.share.path + "/" + draft.share.name}
+            </Text>
+            {!draft.user && <Text c="dimmed">{t("保留目录和文件")}</Text>}
+          </Stack>
+        ) : undefined,
+        a === "delete" ? "已解除共享" : true,
       );
     } catch (e) {
       report((e as Error).message);
@@ -304,7 +288,7 @@ export default function Shares({ online }: { online: boolean }) {
               visibilityToggleButtonProps={{
                 "aria-label": t("显示或隐藏密码"),
               }}
-              description={t("密码需为 8 至 128 字节，不能包含换行")}
+              description={t("至少 8 位")}
               autoComplete="new-password"
               disabled={busy}
               value={password}
@@ -321,6 +305,14 @@ export default function Shares({ online }: { online: boolean }) {
           <Alert>{t("请先创建用户或启用访客只读")}</Alert>
         )}
         <Group justify="end">
+          {resource &&
+            !share.guest &&
+            !share.readers.length &&
+            !share.writers.length && (
+              <Text size="sm" c="yellow" mr="auto">
+                {t("请至少选择一项权限")}
+              </Text>
+            )}
           <Button variant="default" disabled={review.busy} onClick={cancel}>
             {t("取消")}
           </Button>
@@ -342,38 +334,24 @@ export default function Shares({ online }: { online: boolean }) {
       )}
       {!draft && message && <Alert color="red">{msg(message)}</Alert>}
       {error && <Alert color="red">{msg(error.message)}</Alert>}
+      <ServiceHeader
+        name={t("Samba 服务")}
+        installed={s.installed}
+        running={s.running}
+        failed={s.failed}
+        disabled={disabled}
+        toggle={() => open("service", empty, "", !s.running)}
+      />
       <Tabs.Panel value="shares">
         <Stack>
-          <Paper>
-            <SimpleGrid cols={{ base: 1, sm: 2 }}>
-              <Switch
-                label={t("Samba 服务")}
-                description={
-                  !s.installed ? t("未安装") : s.failed ? t("异常") : undefined
-                }
-                checked={s.running}
-                disabled={disabled}
-                onChange={() => open("service", empty, "", !s.running)}
-              />
-              <Switch
-                label={t("Windows 网络发现")}
-                description={t(
-                  "让 Windows 在网络中发现此设备，通过 IP 访问无需开启",
-                )}
-                checked={s.discovery}
-                disabled={disabled}
-                onChange={() => open("discovery", empty, "", !s.discovery)}
-              />
-            </SimpleGrid>
-          </Paper>
-          <PageActions>
+          <Group justify="end">
             <Button
               disabled={disabled || !s.targets.length}
               onClick={() => open("create", { ...empty, ...only })}
             >
               ＋ {t("新建共享")}
             </Button>
-          </PageActions>
+          </Group>
           {!s.targets.length && <Alert>{t("请先挂载数据卷")}</Alert>}
           {!s.shares.length && s.targets.length > 0 && <EmptyState />}
           {s.shares.map((sh) => (
@@ -385,15 +363,16 @@ export default function Shares({ online }: { online: boolean }) {
               {!s.targets.some(
                 (t) => t.path === sh.path && t.source === sh.source,
               ) && <Alert color="red">{t("挂载不可用")}</Alert>}
-              <small>
-                {t("只读")}{" "}
+              <Group mt="xs" gap="xs">
+                <Badge color="blue">{t("只读")}</Badge>
                 {[...sh.readers, ...(sh.guest ? [t("访客")] : [])].join(
                   t("、"),
                 ) || "—"}
-              </small>
-              <small>
-                {t("读写")} {sh.writers.join(t("、")) || "—"}
-              </small>
+              </Group>
+              <Group mt="xs" gap="xs">
+                <Badge color="green">{t("读写")}</Badge>
+                {sh.writers.join(t("、")) || "—"}
+              </Group>
               <Group mt="md">
                 <Button
                   variant="default"
@@ -416,11 +395,11 @@ export default function Shares({ online }: { online: boolean }) {
       </Tabs.Panel>
       <Tabs.Panel value="users">
         <Stack>
-          <PageActions>
+          <Group justify="end">
             <Button disabled={disabled} onClick={() => open("add-user")}>
               ＋ {t("新建用户")}
             </Button>
-          </PageActions>
+          </Group>
           {!s.users.length && <EmptyState />}
           {s.users.map((user) => (
             <Paper key={user}>

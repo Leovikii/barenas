@@ -30,9 +30,10 @@ type Operation struct {
 	Revision string
 }
 type Result struct {
-	Blocks   []Block `json:"blocks,omitempty"`
-	Revision string  `json:"revision,omitempty"`
-	Error    string  `json:"error,omitempty"`
+	Layout   []Device `json:"layout,omitempty"`
+	Blocks   []Block  `json:"blocks,omitempty"`
+	Revision string   `json:"revision,omitempty"`
+	Error    string   `json:"error,omitempty"`
 }
 
 var mountPoint = regexp.MustCompile(`^/srv/[a-zA-Z0-9][a-zA-Z0-9_]{0,47}$`)
@@ -48,51 +49,67 @@ func (d Device) formatBlock(devices []Device) string {
 	if d.Type != "disk" || d.Parent != "" || !diskName.MatchString(d.Name) {
 		return "unsupported"
 	}
-	if d.ReadOnly {
-		return "readonly"
-	}
 	matches := 0
-	parts := d.PartitionTable != ""
-	formatted := d.FileSystem != "" || d.UUID != ""
-	supported := d.FileSystem == "xfs" || d.FileSystem == "ext4"
-	mounted := false
-	for _, other := range devices {
-		if other.Type == "disk" && other.WWN == d.WWN {
-			matches++
-		}
-		if other.Parent == d.Name {
-			parts = true
-			formatted = formatted || other.FileSystem != ""
-			supported = supported || other.FileSystem == "xfs" || other.FileSystem == "ext4"
-		}
-		if other.Name == d.Name || other.Parent == d.Name {
-			for _, p := range other.Mounts {
-				if p == "/" || p == "/boot" || p == "/boot/efi" || p == "[SWAP]" {
-					return "system"
-				}
-				mounted = true
+	tree := map[string]bool{d.Name: true}
+	for changed := true; changed; {
+		changed = false
+		for _, x := range devices {
+			if tree[x.Parent] && !tree[x.Name] {
+				tree[x.Name] = true
+				changed = true
 			}
 		}
 	}
-	if len(d.Mounts) > 0 || mounted {
+	mounted, ro := false, false
+	for _, x := range devices {
+		if x.Type == "disk" && x.WWN == d.WWN {
+			matches++
+		}
+		if !tree[x.Name] {
+			continue
+		}
+		ro = ro || x.ReadOnly
+		for _, p := range x.Mounts {
+			if p == "/" || p == "/boot" || p == "/boot/efi" || p == "[SWAP]" {
+				return "system"
+			}
+			mounted = true
+		}
+	}
+	if mounted {
 		return "mounted"
 	}
-	if formatted && !supported {
-		return "unknownfs"
+	if ro {
+		return "readonly"
 	}
-	if formatted {
-		return "filesystem"
-	}
-	if parts {
-		return "partition"
+	for _, x := range devices {
+		if tree[x.Name] && x.Name != d.Name && (x.Type != "part" || x.Parent != d.Name || !diskName.MatchString(x.Name)) {
+			return "busy"
+		}
 	}
 	if !stable.MatchString(d.WWN) || d.Seq == 0 || matches != 1 {
 		return "identity"
 	}
-	if d.Size < 512<<20 {
+	if d.Size == 0 {
 		return "size"
 	}
 	return ""
+}
+
+func firstPart(name string) string {
+	if nvme.MatchString(name) {
+		return name + "p1"
+	}
+	return name + "1"
+}
+func (d Device) layout(devices []Device) []Device {
+	layout := []Device{d}
+	for _, p := range devices {
+		if p.Parent == d.Name && p.Type == "part" {
+			layout = append(layout, p)
+		}
+	}
+	return layout
 }
 
 func selectDevice(devices []Device, v Volume) (Device, error) {
@@ -154,13 +171,8 @@ func emptyTarget(path string) error {
 func run(ctx context.Context, bin string, args ...string) error {
 	return exec.CommandContext(ctx, bin, args...).Run()
 }
-func checkBlank(ctx context.Context, d Device) error {
-	path := "/dev/" + d.Name
-	holders, err := os.ReadDir("/sys/class/block/" + d.Name + "/holders")
-	if err != nil || len(holders) > 0 {
-		return unsafeDisk
-	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_EXCL|syscall.O_NOFOLLOW, 0)
+func exclusive(path string) error {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_EXCL, 0)
 	if err != nil {
 		return unsafeDisk
 	}
@@ -168,10 +180,6 @@ func checkBlank(ctx context.Context, d Device) error {
 	info, err := f.Stat()
 	if err != nil || info.Mode()&os.ModeDevice == 0 {
 		return unsafeDisk
-	}
-	out, err := exec.CommandContext(ctx, "/usr/sbin/wipefs", "--no-act", "--noheadings", "--output", "TYPE", path).Output()
-	if err != nil || strings.TrimSpace(string(out)) != "" {
-		return errors.New("存在磁盘签名或无法确认空白")
 	}
 	return nil
 }
@@ -267,13 +275,10 @@ func operate(ctx context.Context, op Operation) (Result, error) {
 			}
 		}
 		if v.Action == "format" {
-			for _, tool := range []string{"/usr/sbin/sfdisk", "/usr/sbin/mkfs." + v.FS, "/usr/bin/udevadm"} {
+			for _, tool := range []string{"/usr/sbin/wipefs", "/usr/sbin/blkid", "/usr/sbin/sfdisk", "/usr/sbin/mkfs." + v.FS, "/usr/bin/udevadm"} {
 				if _, err := exec.LookPath(tool); err != nil {
 					return Result{}, fmt.Errorf("缺少 %s", filepath.Base(tool))
 				}
-			}
-			if err = checkBlank(ctx, d); err != nil {
-				return Result{}, err
 			}
 		} else if v.Action == "unmount" {
 			if !mounted(v) {
@@ -288,18 +293,29 @@ func operate(ctx context.Context, op Operation) (Result, error) {
 	if v.Action != "format" {
 		return Result{}, changeMount(ctx, string(before), after, v)
 	}
+	layout := d.layout(devices)
+	switch formatUse(layout, string(before)) {
+	case "fstab":
+		return Result{}, errors.New("请先解除 fstab 中的挂载引用")
+	case "busy":
+		return Result{}, unsafeDisk
+	}
+	paths, err := formatPaths(layout)
+	if err != nil {
+		return Result{}, err
+	}
 	spec, err := json.Marshal(v)
 	if err != nil {
 		return Result{}, err
 	}
-	revision := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%#v:%s", spec, d, before))))
+	revision := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%#v:%s", spec, layout, before))))
 	if op.Revision == "" {
-		return Result{Revision: revision}, nil
+		return Result{Revision: revision, Layout: layout}, nil
 	}
 	if op.Revision != revision {
 		return Result{}, errors.New("确认无效或配置已变化，请重新预览")
 	}
-	return Result{}, initialize(ctx, d, v)
+	return Result{}, initialize(ctx, d, paths, v)
 }
 
 func verifyUUID(ctx context.Context, v Volume) error {
@@ -317,70 +333,150 @@ func verifyUUID(ctx context.Context, v Volume) error {
 
 const gptScript = "label: gpt\ntype=linux\n"
 
-func initialize(ctx context.Context, d Device, v Volume) error {
-	devices, err := Devices(ctx)
-	again, check := selectDevice(devices, v)
-	if err != nil || check != nil || again.Seq != d.Seq {
-		return unsafeDisk
+func referenced(table string, layout []Device) bool {
+	decode := strings.NewReplacer(`\040`, " ", `\011`, "\t", `\134`, "\\")
+	for line := range strings.Lines(table) {
+		f := strings.Fields(line)
+		if len(f) < 2 || strings.HasPrefix(f[0], "#") {
+			continue
+		}
+		src := strings.Trim(f[0], "\"'")
+		src = decode.Replace(src)
+		if strings.HasPrefix(src, "/dev/") {
+			if real, e := filepath.EvalSymlinks(src); e == nil {
+				src = real
+			}
+		}
+		key, value, _ := strings.Cut(src, "=")
+		value = strings.Trim(value, "\"'")
+		for _, p := range layout {
+			if src == "/dev/"+p.Name {
+				return true
+			}
+			if value == "" {
+				continue
+			}
+			switch key {
+			case "UUID":
+				if strings.EqualFold(value, p.UUID) {
+					return true
+				}
+			case "PARTUUID":
+				if strings.EqualFold(value, p.PartUUID) {
+					return true
+				}
+			case "LABEL":
+				if value == p.Label {
+					return true
+				}
+			case "PARTLABEL":
+				if value == p.PartLabel {
+					return true
+				}
+			}
+		}
 	}
-	if err = checkBlank(ctx, again); err != nil {
-		return err
+	return false
+}
+func formatUse(layout []Device, table string) string {
+	if referenced(table, layout) {
+		return "fstab"
 	}
+	for _, p := range layout {
+		if holders, err := os.ReadDir("/sys/class/block/" + p.Name + "/holders"); err != nil || len(holders) != 0 {
+			return "busy"
+		}
+	}
+	return ""
+}
+
+// Keep the disk last so wipefs removes child signatures before the partition table.
+func formatPaths(layout []Device) ([]string, error) {
+	d := layout[0]
 	path := fmt.Sprintf("/dev/disk/by-diskseq/%d", d.Seq)
-	if actual, err := filepath.EvalSymlinks(path); err != nil || actual != "/dev/"+d.Name {
+	paths := make([]string, 0, len(layout))
+	for i, p := range layout {
+		link := path
+		if i != 0 {
+			n := strings.TrimPrefix(strings.TrimPrefix(p.Name, d.Name), "p")
+			link += "-part" + n
+		}
+		if real, e := filepath.EvalSymlinks(link); e != nil || real != "/dev/"+p.Name {
+			return nil, unsafeDisk
+		}
+		if i != 0 {
+			paths = append(paths, link)
+		}
+	}
+	paths = append(paths, path)
+	for _, link := range paths {
+		if exclusive(link) != nil {
+			return nil, unsafeDisk
+		}
+	}
+	return paths, nil
+}
+func initialize(ctx context.Context, d Device, paths []string, v Volume) error {
+	path := paths[len(paths)-1]
+	if run(ctx, "/usr/sbin/wipefs", append([]string{"--all", "--lock=nonblock"}, paths...)...) != nil {
+		return errors.New("清除磁盘签名失败，请重新检查磁盘")
+	}
+	// wipefs requests a partition table reread. Let udev release the old partitions first.
+	if run(ctx, "/usr/bin/udevadm", "settle", "--timeout=15") != nil || exclusive(path) != nil {
 		return unsafeDisk
 	}
-	cmd := exec.CommandContext(ctx, "/usr/sbin/sfdisk", "--lock=nonblock", "--wipe=never", "--wipe-partitions=never", path)
+	cmd := exec.CommandContext(ctx, "/usr/sbin/sfdisk", "--lock=yes", "--wipe=never", "--wipe-partitions=never", path)
 	cmd.Stdin = strings.NewReader(gptScript)
 	if cmd.Run() != nil {
 		return errors.New("分区未能确认，请重新检查磁盘")
 	}
-	part := d.Name + "1"
-	if nvme.MatchString(d.Name) {
-		part = d.Name + "p1"
-	}
+	part := firstPart(d.Name)
 	if run(ctx, "/usr/bin/udevadm", "settle", "--timeout=15") != nil {
 		return errors.New("分区完成，设备尚未就绪")
 	}
-	devices, err = Devices(ctx)
+	devices, err := Devices(ctx)
 	if err != nil {
 		return unsafeDisk
 	}
 	var p Device
 	found := false
 	for _, item := range devices {
-		if item.Name == d.Name && item.WWN == d.WWN && item.Seq == d.Seq && item.PartitionTable == "gpt" {
+		if item.Name == d.Name && item.WWN == d.WWN && item.Seq == d.Seq && item.PartitionTable == "gpt" && item.Size == d.Size && item.canFormat(devices) {
 			found = true
 		}
 		if item.Parent == d.Name {
-			if item.Name != part || item.Type != "part" || item.ReadOnly || len(item.Mounts) > 0 || item.FileSystem != "" || item.UUID != "" || item.Size == 0 {
+			if item.Name != part || item.Type != "part" || item.ReadOnly || len(item.Mounts) > 0 || item.Size == 0 {
 				return unsafeDisk
 			}
 			p = item
 		}
 	}
-	if !found || p.Name == "" || checkBlank(ctx, p) != nil {
-		return errors.New("分区完成，无法确认新分区为空，已停止")
-	}
-	partPath := path + "-part1"
-	if actual, err := filepath.EvalSymlinks(partPath); err != nil || actual != "/dev/"+part {
+	if !found || p.Name == "" || formatUse([]Device{d, p}, "") != "" {
 		return unsafeDisk
 	}
-	if run(ctx, "/usr/sbin/mkfs."+v.FS, partPath) != nil {
-		return errors.New("分区完成，格式化未能确认，请重新检查")
+	partPath := path + "-part1"
+	if real, e := filepath.EvalSymlinks(partPath); e != nil || real != "/dev/"+part || exclusive(partPath) != nil {
+		return unsafeDisk
+	}
+	flag := "-F"
+	if v.FS == "xfs" {
+		flag = "-f"
+	}
+	if run(ctx, "/usr/sbin/mkfs."+v.FS, flag, partPath) != nil {
+		return errors.New("格式化未能确认，请重新检查磁盘")
 	}
 	if run(ctx, "/usr/bin/udevadm", "settle", "--timeout=15") != nil {
 		return errors.New("格式化完成，请稍后单独挂载")
 	}
 	for range 10 {
-		devices, err = Devices(ctx)
+		devices, err := Devices(ctx)
 		if err != nil {
 			break
 		}
 		for _, item := range devices {
-			if item.Name == part && item.Parent == d.Name && item.FileSystem == v.FS && item.UUID != "" {
+			if item.Name == part && item.Parent == p.Parent && item.FileSystem == v.FS && item.UUID != "" {
 				v.Name, v.ID, v.Size, v.Action = part, item.UUID, item.Size, "mount"
-				if item.Type == "part" && !item.ReadOnly && len(item.Mounts) == 0 && uuid.MatchString(v.ID) && verifyUUID(ctx, v) == nil {
+				if real, e := filepath.EvalSymlinks(partPath); e == nil && real == "/dev/"+part && item.Type == p.Type && !item.ReadOnly && len(item.Mounts) == 0 && uuid.MatchString(v.ID) && verifyUUID(ctx, v) == nil {
 					return nil
 				}
 			}

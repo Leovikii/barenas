@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 const lifetime = 90 * 24 * time.Hour
@@ -130,8 +131,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		name := strings.TrimSpace(body.Username)
-		if name == "" || len(name) > 64 || strings.IndexFunc(name, unicode.IsControl) >= 0 || len(body.Password) < 8 {
-			fail(w, 400, "请输入有效用户名和至少 8 字节的密码")
+		if name == "" || len(name) > 64 || strings.IndexFunc(name, unicode.IsControl) >= 0 || utf8.RuneCountInString(body.Password) < 4 {
+			fail(w, 400, "请输入有效用户名和至少 4 位的密码")
 			return
 		}
 		next.Name = name
@@ -207,8 +208,8 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request) {
 		send(w, 200, map[string]string{"username": next.Name})
 		return
 	case "PUT":
-		if len(body.Password) < 8 {
-			fail(w, 400, "新密码至少 8 字节")
+		if utf8.RuneCountInString(body.Password) < 4 {
+			fail(w, 400, "新密码至少 4 位")
 			return
 		}
 		if s.auth.limited(time.Now()) {

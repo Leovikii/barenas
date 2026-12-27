@@ -300,6 +300,7 @@ function Devices({
       {idle
         ? s.Disks.map((d) => (
             <Idle
+              disabled={disabled}
               key={d.ID}
               d={d}
               n={Number(values[d.ID] ?? d.Minutes)}
@@ -328,10 +329,12 @@ function Devices({
   );
 }
 function Idle({
+  disabled,
   d,
   n,
   edit,
 }: {
+  disabled: boolean;
   d: Disk;
   n: number;
   edit: (n: number) => void;
@@ -349,6 +352,7 @@ function Idle({
       <Switch
         label={t("自动休眠")}
         aria-label={d.Name + " " + t("自动休眠")}
+        disabled={disabled}
         checked={n > 0}
         onChange={() => {
           if (n) remember(n);
@@ -361,7 +365,7 @@ function Idle({
         min={1}
         clampBehavior="none"
         max={1440}
-        disabled={!n}
+        disabled={disabled || !n}
         suffix={t(" 分钟")}
         value={input ?? (n || last)}
         allowDecimal={false}
@@ -421,6 +425,7 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
         <Group justify="space-between">
           <Switch
             label={t("自动关机")}
+            disabled={disabled}
             checked={enabled}
             onChange={() => edit({ ...draft, enabled: !enabled })}
           />
@@ -435,7 +440,7 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
         {!s.Wake && (
           <Alert color="yellow">{t("RTC 不可用，无法启用自动关机")}</Alert>
         )}
-        <fieldset className="schedule" disabled={!enabled}>
+        <fieldset className="schedule" disabled={disabled || !enabled}>
           <div className="settings-grid">
             <TextInput
               type="time"
@@ -459,7 +464,8 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
               label={t("连续空闲（分钟）")}
               value={plan.Idle || ""}
               onChange={(v) =>
-                Number.isFinite(Number(v)) && adjust({ Idle: Number(v) })
+                Number.isFinite(Number(v)) &&
+                adjust({ Idle: v === "" ? NaN : Number(v) })
               }
             />
             <NumberInput
@@ -476,7 +482,8 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
               label={t("检查间隔（分钟）")}
               value={plan.Interval || ""}
               onChange={(v) =>
-                Number.isFinite(Number(v)) && adjust({ Interval: Number(v) })
+                Number.isFinite(Number(v)) &&
+                adjust({ Interval: v === "" ? NaN : Number(v) })
               }
             />
           </div>
@@ -523,6 +530,11 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
               </div>
             </div>
           </div>
+          {enabled && !plan.Days && (
+            <Text size="sm" c="yellow">
+              {t("请至少选择一天")}
+            </Text>
+          )}
         </fieldset>
         <div className="kv-row">
           <span>RTC</span>
@@ -555,6 +567,8 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
               !changes.length ||
               (enabled &&
                 (!plan.Days ||
+                  !plan.Idle ||
+                  !plan.Interval ||
                   !plan.From ||
                   !plan.Until ||
                   !plan.WakeTime ||
