@@ -10,7 +10,7 @@ def exercise(send, wait, password):
         assert d["size"]==768<<20 and not d["mountpoints"]
         return dict(action="format",name=d["name"],id=d["wwn"],size=d["size"],fs="ext4",target="")
     def preview(v,client=api):
-        return dict(token=client(v,"storage/preview")["token"],confirm=v["id"])
+        return dict(token=client(v,"storage/preview")["token"])
     bad=volume(3)
     for binary,msg in [("sfdisk","分区未能确认"),("mkfs.ext4","格式化未能确认")]:
         guest(f"tool=$(readlink -f /usr/sbin/{binary}); mount --bind /usr/bin/false \"$tool\"")

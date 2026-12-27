@@ -11,7 +11,7 @@ func TestSmart(t *testing.T) {
 	if !slices.Equal(smartArgs(d, c), []string{"-j", "-d", "sat", "-n", "standby,3,5", "-a", "-l", "selftest", "/dev/sda"}) {
 		t.Fatal("missing standby guard")
 	}
-	for _, bad := range []Check{{"sda", "other", "read"}, {"sda", "example", "erase"}, {"../sda", "example", "read"}} {
+	for _, bad := range []Check{{"sda", "other", "read"}, {"sda", "example", "erase"}, {"sda", "example", "short"}, {"sda", "example", "long"}, {"../sda", "example", "read"}} {
 		if smartArgs(d, bad) != nil {
 			t.Fatal(bad)
 		}

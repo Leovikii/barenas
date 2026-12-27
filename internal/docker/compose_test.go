@@ -24,6 +24,18 @@ func TestPresets(t *testing.T) {
 		if e != nil || strings.Contains(y, "docker.sock") != (name == "dockge") {
 			t.Fatal(name, e)
 		}
+		if s, ok := recognize(name, y); !ok || s.Disk != r.Disk || s.Cache != r.Cache || s.Revision == "" {
+			t.Fatal(name, s)
+		}
+		if _, ok := recognize(name, y+"#external"); ok {
+			t.Fatal("unexpected external edit")
+		}
+		if name == "qbittorrent" {
+			s, ok := recognize(name, strings.Replace(y, "8080:8080", "18080:8080", 1))
+			if !ok || s.Revision != "" {
+				t.Fatal("port change must remain read only")
+			}
+		}
 		if name == "qbittorrent" && (!strings.Contains(y, "/srv/data/Downloads") || !strings.Contains(y, "/srv/ssd/qbittorrent/incomplete")) {
 			t.Fatal(y)
 		}
@@ -40,11 +52,14 @@ func TestPresets(t *testing.T) {
 	}
 }
 func TestContainers(t *testing.T) {
-	items, e := parseContainers(`["z","exited","","",""]
-["a","running","80/tcp, 0.0.0.0:5001->5001/tcp","dockge","dockge"]
+	items, e := parseContainers(`["z","exited","","","",""]
+["a","running","80/tcp, 0.0.0.0:5001->5001/tcp","dockge","dockge","/opt/docker/dockge/compose.yml"]
 `)
 	if e != nil || len(items) != 2 || items[0].Name != "a" || items[0].Ports != "0.0.0.0:5001->5001/tcp" || status("dockge", items) != "deployed" || status("z", items) != "conflict" {
 		t.Fatal(items, e)
+	}
+	if containerStatus("dockge", append(items, Item{Name: "dockge"})) != "conflict" || !ownsPort(items[0].Ports, "5001", "tcp") || ownsPort(items[0].Ports, "5001", "udp") {
+		t.Fatal("ambiguous ownership")
 	}
 	if _, e = parseContainers("bad"); e == nil {
 		t.Fatal("invalid list")

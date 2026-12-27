@@ -7,7 +7,7 @@ import {
   Button,
   Group,
   Badge,
-  Switch,
+  Select,
   Text,
   NumberInput,
   Paper,
@@ -39,13 +39,7 @@ const controls = {
   "test.battery.start.quick": "电池短测",
 };
 type Control = keyof typeof controls;
-const actions = {
-  ...controls,
-  setup: "启用 NUT 低电量关机",
-  apply: "断电后任一阈值触发关机，0 表示停用",
-  disable: "停用附加保护",
-};
-type Action = keyof typeof actions;
+type Action = Control | "setup" | "apply" | "disable";
 async function read(): Promise<State> {
   const v = await call("ups");
   if (
@@ -108,13 +102,23 @@ function Settings({
   reload: () => Promise<unknown>;
 }) {
   const { t, msg } = useLocale();
+  type Key = keyof typeof fields;
+  const keys = Object.keys(fields) as Key[];
+  const active = keys.filter((k) => s.Active && s[k] > 0);
+  const combined = active.length > 1;
   const [draft, edit, reset, dirty] = useField("ups", {
-    Delay: s.Delay,
-    Charge: s.Charge,
-    Runtime: s.Runtime,
-    active: s.Active,
+    mode: combined ? "combined" : (active[0] ?? "native"),
+    value: active.length === 1 ? s[active[0]] : 0,
     Revision: s.Revision,
+    Device: s.Device,
   });
+  const key = keys.find((k) => k === draft.mode);
+  const unavailable = (k: Key) =>
+    k !== "Delay" &&
+    !/^\d+(\.\d+)?$/.test(
+      s.Values[k === "Charge" ? "battery.charge" : "battery.runtime"] ?? "",
+    );
+  const summary = active.map((k) => msg(fields[k]) + " " + s[k]).join(t("、"));
   function reading(key: string, value: string) {
     if (!value) return "—";
     if (key === "battery.runtime" && Number.isFinite(Number(value)))
@@ -141,8 +145,15 @@ function Settings({
   const v = s.Values,
     status = v["ups.status"]?.split(" ") ?? [];
   async function open(Action: Action) {
-    const { active, ...values } = draft;
-    const body = { ...values, Action, Device: s.Device };
+    const body =
+      Action === "apply" || Action === "disable"
+        ? {
+            Action,
+            Device: draft.Device,
+            Revision: draft.Revision,
+            ...(key ? { [key]: draft.value } : {}),
+          }
+        : { Action, Device: s.Device, Revision: s.Revision };
     report("");
     try {
       await review.run(
@@ -155,9 +166,20 @@ function Settings({
         async () => {
           await reload();
         },
-        Action === "test.battery.start.quick"
-          ? msg(actions[Action])
-          : undefined,
+        Action === "test.battery.start.quick" ? (
+          msg(controls[Action])
+        ) : combined && (Action === "apply" || Action === "disable") ? (
+          <Stack>
+            <Text>{t("将替换现有组合条件")}</Text>
+            {active
+              .filter((k) => k !== key)
+              .map((k) => (
+                <Text key={k}>
+                  {t("停用")} {msg(fields[k])} {s[k]}
+                </Text>
+              ))}
+          </Stack>
+        ) : undefined,
       );
     } catch (e) {
       report((e as Error).message);
@@ -228,7 +250,7 @@ function Settings({
           </div>
           {!s.Device && (
             <>
-              <Text size="sm">{msg(actions.setup)}</Text>{" "}
+              <Text size="sm">{t("启用 NUT 低电量关机")}</Text>{" "}
               <Button
                 disabled={disabled || s.Monitor}
                 onClick={() => open("setup")}
@@ -240,37 +262,73 @@ function Settings({
 
           {s.Device && (
             <>
-              <Switch
-                label={t("附加保护")}
-                checked={draft.active}
-                onChange={() => edit({ ...draft, active: !draft.active })}
+              {combined && (
+                <Alert color="yellow" title={t("任一满足即关机")}>
+                  {summary}
+                </Alert>
+              )}
+              <Select
+                label={t("附加关机条件")}
+                allowDeselect={false}
+                value={draft.mode}
+                disabled={disabled}
+                data={[
+                  ...(combined
+                    ? [{ value: "combined", label: t("现有组合条件") }]
+                    : []),
+                  { value: "native", label: t("仅使用 NUT 保护") },
+                  ...keys.map((k) => ({
+                    value: k,
+                    label: msg(
+                      {
+                        Delay: "断电持续时间",
+                        Charge: "剩余电量",
+                        Runtime: "剩余续航",
+                      }[k],
+                    ),
+                    disabled: unavailable(k),
+                  })),
+                ]}
+                onChange={(mode) => {
+                  if (!mode) return;
+                  const field = keys.find((k) => k === mode);
+                  edit({ ...draft, mode, value: field ? s[field] : 0 });
+                }}
               />
-              <Text size="sm">{msg(actions.apply)}</Text>
-              <div className="settings-grid">
-                {(Object.keys(fields) as (keyof typeof fields)[]).map((k) => (
-                  <NumberInput
-                    key={k}
-                    label={msg(fields[k])}
-                    min={0}
-                    max={k === "Charge" ? 100 : 86400}
-                    disabled={!draft.active}
-                    allowNegative={false}
-                    allowDecimal={false}
-                    value={draft[k]}
-                    onChange={(n) =>
-                      Number.isFinite(Number(n)) &&
-                      edit({ ...draft, [k]: Number(n) })
-                    }
-                  />
-                ))}
-              </div>
+              {keys.some(unavailable) && (
+                <Text size="sm">{t("缺少读数的条件不可用")}</Text>
+              )}
+              {key && (
+                <NumberInput
+                  key={key}
+                  label={msg(fields[key])}
+                  min={1}
+                  max={key === "Charge" ? 100 : 86400}
+                  step={key === "Charge" ? 10 : 60}
+                  allowNegative={false}
+                  allowDecimal={false}
+                  disabled={disabled || unavailable(key)}
+                  value={draft.value || ""}
+                  onChange={(n) => edit({ ...draft, value: Number(n) })}
+                />
+              )}
             </>
           )}
           {dirty && (
             <ActionBar
               reset={reset}
-              disabled={disabled || !s.Device}
-              apply={() => open(draft.active ? "apply" : "disable")}
+              disabled={
+                disabled ||
+                !s.Device ||
+                draft.mode === "combined" ||
+                (!!key &&
+                  (!draft.value ||
+                    unavailable(key) ||
+                    !s.Monitor ||
+                    !status.includes("OL") ||
+                    status.includes("OB")))
+              }
+              apply={() => open(key ? "apply" : "disable")}
             />
           )}
         </Stack>

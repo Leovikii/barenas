@@ -94,7 +94,10 @@ async function main() {
       });
       assert.equal(r.status(), 409);
       assert.match((await r.json()).error, /共享/);
-      await tab("网络发现");
+      assert.equal(
+        await page.getByRole("tab", { name: "网络发现" }).count(),
+        0,
+      );
       await page.getByRole("switch", { name: "Windows 网络发现" }).click();
 
       await click("确认安装");
@@ -108,7 +111,7 @@ async function main() {
       await page.getByRole("switch", { name: "访客只读" }).click();
       await apply("应用");
     } else if (phase === "delete") {
-      await click("删除");
+      await click("解除共享");
       await apply();
       await tab("用户");
       await page
@@ -117,7 +120,7 @@ async function main() {
         .getByRole("button", { name: "移除" })
         .click();
       await apply();
-      await tab("网络发现");
+      await tab("共享目录");
       const discovery = page.getByRole("switch", { name: "Windows 网络发现" });
       await Promise.all([
         page.waitForResponse(

@@ -18,17 +18,15 @@ async function main() {
     if (create) await page.getByLabel("关闭引导").click();
     if (create && !pool) {
       await click("系统设置");
-      await click("安装组件");
-      for (const name of ["存储管理", "文件共享", "电源管理"])
-        await page.getByRole("checkbox", { name }).uncheck();
-      await click("继续");
+      await page.getByRole("checkbox", { name: "Docker" }).check();
+      await click("应用");
       const dialog = page.getByRole("dialog");
       await dialog.getByText(/docker-ce-cli/).waitFor();
       if ((await dialog.innerText()).includes("samba"))
         throw Error("unselected group");
       await click("确认安装");
       await dialog.waitFor({ state: "hidden", timeout: 235000 });
-      await click("安装组件");
+
       if (!(await page.getByRole("checkbox", { name: "Docker" }).isDisabled()))
         throw Error("installed group unlocked");
     }
@@ -71,7 +69,8 @@ async function main() {
           await Promise.all([
             page.waitForResponse(
               (r) =>
-                r.url().endsWith("/docker") && r.request().method() === "GET",
+                r.url().includes("/docker?presets") &&
+                r.request().method() === "GET",
             ),
             service.press("Space"),
           ]);
@@ -86,7 +85,7 @@ async function main() {
       console.log("PASS native container discovery");
       return;
     }
-    await page.getByRole("tab", { name: "预设" }).click();
+    await page.getByText("内置应用").waitFor();
     const deploy = (name) =>
       page
         .locator(".preset")
@@ -135,7 +134,7 @@ async function main() {
       await page
         .locator(".preset")
         .filter({ hasText: name })
-        .getByText("已部署")
+        .getByRole("link", { name: "打开" })
         .waitFor();
       console.log("PASS deployed", name);
     }

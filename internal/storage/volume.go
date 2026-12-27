@@ -10,7 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -28,11 +28,11 @@ type Volume struct {
 type Operation struct {
 	Volume   Volume
 	Revision string
-	Confirm  string
 }
 type Result struct {
-	Revision string `json:"revision,omitempty"`
-	Error    string `json:"error,omitempty"`
+	Blocks   []Block `json:"blocks,omitempty"`
+	Revision string  `json:"revision,omitempty"`
+	Error    string  `json:"error,omitempty"`
 }
 
 var mountPoint = regexp.MustCompile(`^/srv/[a-zA-Z0-9][a-zA-Z0-9_]{0,47}$`)
@@ -42,21 +42,57 @@ var stable = regexp.MustCompile(`^(0x|eui\.|uuid\.)[a-fA-F0-9-]{16,36}$`)
 var unsafeDisk = errors.New("设备已变化、正在使用或无法确认安全")
 
 func (d Device) canFormat(devices []Device) bool {
-	if d.Type != "disk" || d.ReadOnly || !diskName.MatchString(d.Name) || !stable.MatchString(d.WWN) ||
-		d.Seq == 0 || d.Parent != "" || d.PartitionTable != "" || len(d.Mounts) != 0 ||
-		d.FileSystem != "" || d.UUID != "" || d.Size < 512<<20 {
-		return false
+	return d.formatBlock(devices) == ""
+}
+func (d Device) formatBlock(devices []Device) string {
+	if d.Type != "disk" || d.Parent != "" || !diskName.MatchString(d.Name) {
+		return "unsupported"
+	}
+	if d.ReadOnly {
+		return "readonly"
 	}
 	matches := 0
+	parts := d.PartitionTable != ""
+	formatted := d.FileSystem != "" || d.UUID != ""
+	supported := d.FileSystem == "xfs" || d.FileSystem == "ext4"
+	mounted := false
 	for _, other := range devices {
-		if other.Parent == d.Name {
-			return false
-		}
 		if other.Type == "disk" && other.WWN == d.WWN {
 			matches++
 		}
+		if other.Parent == d.Name {
+			parts = true
+			formatted = formatted || other.FileSystem != ""
+			supported = supported || other.FileSystem == "xfs" || other.FileSystem == "ext4"
+		}
+		if other.Name == d.Name || other.Parent == d.Name {
+			for _, p := range other.Mounts {
+				if p == "/" || p == "/boot" || p == "/boot/efi" || p == "[SWAP]" {
+					return "system"
+				}
+				mounted = true
+			}
+		}
 	}
-	return matches == 1
+	if len(d.Mounts) > 0 || mounted {
+		return "mounted"
+	}
+	if formatted && !supported {
+		return "unknownfs"
+	}
+	if formatted {
+		return "filesystem"
+	}
+	if parts {
+		return "partition"
+	}
+	if !stable.MatchString(d.WWN) || d.Seq == 0 || matches != 1 {
+		return "identity"
+	}
+	if d.Size < 512<<20 {
+		return "size"
+	}
+	return ""
 }
 
 func selectDevice(devices []Device, v Volume) (Device, error) {
@@ -186,14 +222,38 @@ func operate(ctx context.Context, op Operation) (Result, error) {
 	}
 	var after string
 	if v.Action != "format" {
+		if v.Action == "unmount" {
+			var refs []Block
+			for _, p := range parsePools(string(before)) {
+				if slices.Contains(p.Members, v.Target) {
+					refs = append(refs, Block{"pool", p.Target, v.Target})
+				}
+			}
+			if len(refs) > 0 {
+				return Result{Error: "挂载点或设备已被其他配置引用", Blocks: append(refs, consumers(ctx, v.Target)...)}, nil
+			}
+		}
 		after, err = editTable(string(before), v)
 		if err != nil {
 			return Result{}, err
 		}
 	}
 	if v.Action == "unmount" || v.Action == "delete" || v.Action == "update" {
-		if err = checkConsumers(ctx, v.Target); err != nil {
-			return Result{}, err
+		if blocks := consumers(ctx, v.Target); len(blocks) > 0 {
+			message := "挂载点正在使用"
+			switch blocks[0].Code {
+			case "share":
+				message = "请先解除文件共享"
+			case "container":
+				message = "请先移除相关容器部署"
+			case "engine":
+				message = "无法核对容器挂载，请先启动 Docker"
+			case "docker":
+				message = "无法核对容器挂载"
+			case "samba":
+				message = "无法核对 Samba 共享，已停止"
+			}
+			return Result{Error: message, Blocks: blocks}, nil
 		}
 	}
 	if v.Pool != nil {
@@ -236,7 +296,7 @@ func operate(ctx context.Context, op Operation) (Result, error) {
 	if op.Revision == "" {
 		return Result{Revision: revision}, nil
 	}
-	if op.Revision != revision || op.Confirm != v.ID {
+	if op.Revision != revision {
 		return Result{}, errors.New("确认无效或配置已变化，请重新预览")
 	}
 	return Result{}, initialize(ctx, d, v)

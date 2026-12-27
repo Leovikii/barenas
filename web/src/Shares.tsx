@@ -2,7 +2,7 @@ import { LoadingState, EmptyState } from "./feedback";
 import { useAction } from "./Components";
 import { useLocations, useServices, type Target } from "./spaces";
 import { useLocale } from "./locale";
-import { useDraft, useLeavePrompt, PageActions, ServiceHeader } from "./draft";
+import { useDraft, useLeavePrompt, PageActions } from "./draft";
 import { useState } from "react";
 import {
   Alert,
@@ -12,6 +12,7 @@ import {
   PasswordInput,
   Select,
   Stack,
+  SimpleGrid,
   Switch,
   Tabs,
   TextInput,
@@ -41,7 +42,7 @@ const titles = {
   discovery: "Windows 网络发现",
   create: "新建共享",
   edit: "编辑共享",
-  delete: "删除共享",
+  delete: "解除共享",
   "add-user": "新建用户",
   password: "修改共享密码",
   "remove-user": "移除用户",
@@ -163,10 +164,11 @@ export default function Shares({ online }: { online: boolean }) {
     if (!draft) return;
     report("");
     try {
-      const features =
-        !s?.installed || (a === "discovery" && !s.discoveryInstalled)
-          ? [a === "discovery" ? "discovery" : "samba"]
-          : [];
+      const features = (
+        a === "discovery" ? !s?.discoveryInstalled : !s?.installed
+      )
+        ? [a === "discovery" ? "discovery" : "samba"]
+        : [];
       await review.run(
         features,
         () => apply(draft),
@@ -186,7 +188,12 @@ export default function Shares({ online }: { online: boolean }) {
           : a === "delete" || a === "remove-user"
             ? msg(titles[draft.action]) +
               " — " +
-              (draft.user || draft.share.path + "/" + draft.share.name)
+              (draft.user ||
+                draft.share.path +
+                  "/" +
+                  draft.share.name +
+                  " — " +
+                  t("保留目录和文件"))
             : undefined,
       );
     } catch (e) {
@@ -335,16 +342,30 @@ export default function Shares({ online }: { online: boolean }) {
       )}
       {!draft && message && <Alert color="red">{msg(message)}</Alert>}
       {error && <Alert color="red">{msg(error.message)}</Alert>}
-      <ServiceHeader
-        failed={s.failed}
-        name={t("Samba 服务")}
-        installed={s.installed}
-        running={s.running}
-        disabled={disabled}
-        toggle={() => open("service", empty, "", !s.running)}
-      />
       <Tabs.Panel value="shares">
         <Stack>
+          <Paper>
+            <SimpleGrid cols={{ base: 1, sm: 2 }}>
+              <Switch
+                label={t("Samba 服务")}
+                description={
+                  !s.installed ? t("未安装") : s.failed ? t("异常") : undefined
+                }
+                checked={s.running}
+                disabled={disabled}
+                onChange={() => open("service", empty, "", !s.running)}
+              />
+              <Switch
+                label={t("Windows 网络发现")}
+                description={t(
+                  "让 Windows 在网络中发现此设备，通过 IP 访问无需开启",
+                )}
+                checked={s.discovery}
+                disabled={disabled}
+                onChange={() => open("discovery", empty, "", !s.discovery)}
+              />
+            </SimpleGrid>
+          </Paper>
           <PageActions>
             <Button
               disabled={disabled || !s.targets.length}
@@ -386,7 +407,7 @@ export default function Shares({ online }: { online: boolean }) {
                   disabled={disabled}
                   onClick={() => open("delete", sh)}
                 >
-                  {t("删除")}
+                  {t("解除共享")}
                 </Button>
               </Group>
             </Paper>
@@ -425,16 +446,6 @@ export default function Shares({ online }: { online: boolean }) {
             </Paper>
           ))}
         </Stack>
-      </Tabs.Panel>
-      <Tabs.Panel value="discovery">
-        <Paper>
-          <Switch
-            label={t("Windows 网络发现")}
-            checked={s.discovery}
-            disabled={disabled || (s.installed && !s.running)}
-            onChange={() => open("discovery", empty, "", !s.discovery)}
-          />
-        </Paper>
       </Tabs.Panel>
     </Stack>
   );

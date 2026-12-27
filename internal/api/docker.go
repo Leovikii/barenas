@@ -20,7 +20,7 @@ func (s *Server) docker(w http.ResponseWriter, r *http.Request) {
 			fail(w, 400, "请求格式错误")
 			return
 		}
-		if req.Action != "deploy" && req.Action != "enable" && req.Action != "disable" {
+		if req.Action != "deploy" && req.Action != "redeploy" && req.Action != "enable" && req.Action != "disable" {
 			fail(w, 400, "请求格式错误")
 			return
 		}

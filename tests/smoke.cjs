@@ -82,6 +82,8 @@ async function main() {
       "ups",
       "power",
       "docker",
+      "docker?presets",
+      "interfaces",
       "shares",
     ])
       assert.equal((await fetch(url + "/api/v1/" + path)).status, 401);
@@ -171,11 +173,7 @@ async function main() {
     await page.getByLabel("用户名").fill("test");
     const probes = [];
     page.on("request", (r) => {
-      if (
-        /\/api\/v1\/(shares|docker|power|ups|health|storage)(\?|$)/.test(
-          r.url(),
-        )
-      )
+      if (/\/api\/v1\/(shares|power|ups|health|storage)(\?|$)/.test(r.url()))
         probes.push(r.url());
     });
     await page.locator("input[type=password]").first().fill(password);
@@ -198,12 +196,24 @@ async function main() {
     assert.deepEqual(probes, []);
     await page.getByLabel("关闭引导").click();
     await page.getByRole("button", { name: "系统设置", exact: true }).click();
-    await page.getByRole("button", { name: "安装组件", exact: true }).click();
     const choices = page.getByRole("checkbox");
     await choices.first().waitFor();
     assert.equal(await choices.count(), 5);
     assert(await choices.first().isDisabled());
-    for (let i = 0; i < 5; i++) assert(await choices.nth(i).isChecked());
+    for (let i = 0; i < 5; i++)
+      assert.equal(
+        await choices.nth(i).isChecked(),
+        await choices.nth(i).isDisabled(),
+      );
+    const detail = page
+      .locator("button[aria-expanded][aria-controls]")
+      .filter({ hasText: /查看软件包|收起/ })
+      .nth(1);
+    await detail.locator("svg").click();
+    assert.equal(await detail.getAttribute("aria-expanded"), "true");
+    assert(!(await choices.nth(1).isChecked()));
+    await detail.press("Space");
+    await choices.nth(1).check();
     await page.screenshot({ path: "build/components22.png" });
     await page.getByRole("button", { name: "查看软件包" }).first().click();
     await page.getByText("init-system-helpers", { exact: true }).waitFor();
@@ -234,16 +244,17 @@ async function main() {
     }
     assert(
       await page
-        .getByRole("button", { name: "继续", exact: true })
+        .getByRole("button", { name: "应用", exact: true })
         .isDisabled(),
     );
     await page.getByRole("button", { name: "刷新", exact: true }).click();
     await choices.first().waitFor();
-    await page.getByRole("button", { name: "取消", exact: true }).click();
-    await page.getByRole("button", { name: "安装组件", exact: true }).click();
-    await page.getByRole("button", { name: "继续", exact: true }).click();
+    await page.getByRole("button", { name: "复位", exact: true }).click();
+    await choices.nth(1).check();
+    await page.getByRole("button", { name: "应用", exact: true }).click();
     await page.getByRole("dialog", { name: "安装组件" }).waitFor();
     await page.getByRole("button", { name: "返回", exact: true }).click();
+    await page.getByRole("button", { name: "复位", exact: true }).click();
     await page.getByRole("button", { name: "总览", exact: true }).click();
     console.log(
       "PASS first admin component selection, cancel, re-entry and package list",
@@ -274,9 +285,9 @@ async function main() {
     await en.getByRole("tab", { name: "General" }).waitFor();
     await page.getByText("CPU 温度").waitFor();
     await en.setViewportSize({ width: 375, height: 760 });
-    await en.getByRole("button", { name: "Install components" }).click();
+    await en.getByRole("checkbox", { name: "Docker" }).check();
     await en.getByRole("checkbox", { name: "Core components" }).waitFor();
-    await en.getByRole("button", { name: "Continue", exact: true }).click();
+    await en.getByRole("button", { name: "Apply", exact: true }).click();
     await en.getByRole("dialog", { name: "Install components" }).waitFor();
     await en.waitForTimeout(250);
     await en.screenshot({ path: "build/components-mobile22.png" });
@@ -288,7 +299,7 @@ async function main() {
     );
     await en.keyboard.press("Escape");
     await en.getByRole("dialog").waitFor({ state: "hidden" });
-    await en.getByRole("button", { name: "Cancel", exact: true }).click();
+    await en.getByRole("button", { name: "Reset", exact: true }).click();
     for (const title of [
       "Disks",
       "Storage spaces",
@@ -530,13 +541,11 @@ async function main() {
     console.log(
       "PASS Celsius, zero, missing value, standby cache and explicit refresh",
     );
-    await button("长测").click();
-    await page.getByRole("button", { name: "取消" }).click();
+    assert.equal(
+      await page.getByRole("button", { name: /短测|长测|开始自检/ }).count(),
+      0,
+    );
     assert.equal(selftests, 0);
-    await button("短测").click();
-    await page.getByRole("button", { name: "开始自检" }).click();
-    await page.getByText("自检已启动").waitFor();
-    assert.equal(selftests, 1);
     await tab("物理磁盘").click();
     await page.locator('[data-device="sda"]').waitFor();
     assert(await button("格式化").first().isDisabled());
@@ -603,6 +612,40 @@ async function main() {
           if (width === 375) await t.click();
           else await t.press("Enter");
           assert.equal(await t.getAttribute("aria-selected"), "true");
+        }
+        if (sections.length && name === "文件共享") {
+          const active = sections.at(-1);
+          await active.hover();
+          await page.waitForTimeout(260);
+          const list = page.locator(".sections");
+          const png = await list.screenshot({
+            path: "build/hover29-" + width + ".png",
+          });
+          assert(
+            await list.evaluate(async (el, data) => {
+              const im = new Image();
+              im.src = "data:image/png;base64," + data;
+              await im.decode();
+              const canvas = document.createElement("canvas");
+              canvas.width = im.width;
+              canvas.height = im.height;
+              const ctx = canvas.getContext("2d");
+              ctx.drawImage(im, 0, 0);
+              const row = ctx.getImageData(0, im.height - 2, im.width, 1).data;
+              ctx.fillStyle = getComputedStyle(el, "::after").backgroundColor;
+              ctx.fillRect(0, 0, 1, 1);
+              const color = ctx.getImageData(0, 0, 1, 1).data;
+              const width =
+                im.width / el.querySelectorAll('[role="tab"]').length;
+              for (
+                let x = Math.ceil(im.width - width) + 1;
+                x < im.width - 1;
+                x++
+              )
+                if (!color.every((v, i) => row[x * 4 + i] === v)) return false;
+              return true;
+            }, png.toString("base64")),
+          );
         }
         if (width === 1280) await button(name).press("Tab");
         assert(
@@ -899,7 +942,7 @@ async function main() {
       assert(await focused(button("返回")));
       await page.keyboard.press("Enter");
       await page.getByRole("dialog").waitFor({ state: "hidden" });
-      await tab("预设").click();
+      assert.equal(await page.getByRole("tab").count(), 0);
       await button("部署").nth(1).click();
       await page.getByText("/srv/media/Downloads", { exact: true }).waitFor();
       await page
@@ -945,11 +988,154 @@ async function main() {
         width,
       );
     }
+    {
+      let writes = 0;
+      await page.route("**/api/v1/ups", (route) => {
+        if (route.request().method() === "POST") writes++;
+        return route.fulfill({
+          json: {
+            Device: "dummy",
+            Revision: "a",
+            Installed: true,
+            Monitor: true,
+            Commands: null,
+            Active: true,
+            Delay: 90,
+            Charge: 15,
+            Runtime: 0,
+            Values: { "ups.status": "OL", "battery.charge": "50" },
+          },
+        });
+      });
+      await visit("UPS");
+      await page.getByText("任一满足即关机").waitFor();
+      const condition = page.getByRole("combobox", { name: "附加关机条件" });
+      for (const [mode, label, start, next] of [
+        ["断电持续时间", "断电延时（秒）", 90, 150],
+        ["剩余电量", "剩余电量（%）", 15, 25],
+      ]) {
+        await condition.click();
+        await page.getByRole("option", { name: mode }).click();
+        const input = page.getByLabel(label);
+        assert.equal(await input.inputValue(), String(start));
+        await input.press("ArrowUp");
+        assert.equal(await input.inputValue(), String(next));
+        await input.fill("");
+        assert(await button("应用").isDisabled());
+        await input.fill(String(start + 1));
+        await button("应用").click();
+        await page.getByText("将替换现有组合条件").waitFor();
+        await button("返回").click();
+        await button("复位").click();
+      }
+      assert.equal(writes, 0);
+      console.log("PASS combined UPS policy, step, cancel and reset");
+      await page.unroute("**/api/v1/ups");
+    }
+    const saved = structuredClone(fixture);
+    for (const [App, State, Ports] of [
+      ["dockge", "running", "127.0.0.1:5001->5001/tcp"],
+      [
+        "qbittorrent",
+        "running",
+        "0.0.0.0:6881->6881/tcp, 0.0.0.0:18080->8080/tcp, [::]:18080->8080/tcp",
+      ],
+      ["openlist", "exited", "0.0.0.0:5244->5244/tcp"],
+      ["peerbanhelper", "running", "0.0.0.0:9898->9898/udp"],
+    ]) {
+      fixture.Containers.push({ Name: App + "-1", App, State, Ports });
+      fixture.Presets[App] = "deployed";
+    }
+    fixture.Settings = {
+      qbittorrent: { Disk: "/srv/a", Cache: "/srv/b", Revision: "first" },
+    };
+    await page.route("**/api/v1/interfaces", (route) =>
+      route.fulfill({
+        json: [
+          {
+            Name: "bond0",
+            Connected: true,
+            Addresses: [
+              "192.0.2.19/24",
+              "2001:db8:abcd:abcd:abcd:abcd:abcd:abcd/64",
+            ],
+            Speed: 2500,
+          },
+          { Name: "eth3", Connected: false, Addresses: [], Speed: 0 },
+        ],
+      }),
+    );
+    await visit("Docker");
+    const open = page.getByRole("link", { name: "打开" });
+    await open.waitFor();
+    const expected = "http://" + new URL(page.url()).hostname + ":18080/";
+    assert.equal(await open.getAttribute("href"), expected);
+    assert.equal(await page.locator("table a").count(), 0);
+    await button("编辑").click();
+    await page.getByText("/srv/a/Downloads", { exact: true }).waitFor();
+    assert(await button("重新部署").isDisabled());
+    await page.getByLabel("下载目录").filter({ visible: true }).first().click();
+    await page.getByRole("option", { name: /^\/srv\/b / }).click();
+    const posted = page.waitForRequest(
+      (r) => r.method() === "POST" && r.url().endsWith("/docker"),
+    );
+    await button("重新部署").click();
+    assert.deepEqual((await posted).postDataJSON(), {
+      Action: "redeploy",
+      Template: "qbittorrent",
+      Disk: "/srv/b",
+      Cache: "/srv/b",
+      Revision: "first",
+    });
+    await button("取消").click();
+    await visit("总览");
+    const app = page.locator("a.app-link");
+    await app.waitFor();
+    assert.equal(await app.getAttribute("href"), expected);
+    assert.equal(await app.getAttribute("target"), "_blank");
+    assert.equal(await app.getAttribute("rel"), "noopener noreferrer");
+    await page
+      .context()
+      .grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.evaluate(() =>
+      document.addEventListener(
+        "copy",
+        () => {
+          window.copied = document.activeElement.value;
+        },
+        { once: true },
+      ),
+    );
+    await button("复制 IP 地址 192.0.2.19/24").press("Enter");
+    assert.equal(
+      await page.evaluate(
+        () => navigator.clipboard?.readText() ?? window.copied,
+      ),
+      "192.0.2.19",
+    );
+    await page.getByText(/2.5 Gbps/).waitFor();
+    for (const width of [375, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.waitForTimeout(250);
+      assert(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
+      await page.screenshot({
+        path: "build/apps29-" + width + ".png",
+        fullPage: true,
+      });
+    }
+    console.log(
+      "PASS app ownership, ports, redeploy, network copy and responsive layout",
+    );
+    delete fixture.Settings;
+    Object.assign(fixture, saved);
     await visit("系统设置");
     await page.locator("#language").selectOption("en");
     await visit("Docker");
-    await tab("Apps").waitFor();
-    await tab("Presets").click();
+    await page.getByText("Built-in apps").waitFor();
     await page.getByRole("switch", { name: "Docker service" }).waitFor();
     await button("Deploy").last().click();
     await page

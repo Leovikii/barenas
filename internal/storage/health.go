@@ -35,30 +35,20 @@ var sata = regexp.MustCompile(`^sd[a-z]+$`)
 var nvme = regexp.MustCompile(`^nvme[0-9]+n[0-9]+$`)
 
 func smartArgs(d Device, c Check) []string {
-	if d.Type != "disk" || d.Name != c.Name || d.WWN == "" || d.WWN != c.WWN {
+	if c.Action != "read" || d.Type != "disk" || d.Name != c.Name || d.WWN == "" || d.WWN != c.WWN {
 		return nil
 	}
 	args := []string{"-j"}
 	switch {
 	case d.Transport == "sata" && sata.MatchString(d.Name):
 		args = append(args, "-d", "sat")
-		if c.Action == "read" {
-			args = append(args, "-n", "standby,3,5")
-		}
+		args = append(args, "-n", "standby,3,5")
 	case d.Transport == "nvme" && nvme.MatchString(d.Name):
 		args = append(args, "-d", "nvme")
 	default:
 		return nil
 	}
-	switch c.Action {
-	case "read":
-		args = append(args, "-a", "-l", "selftest")
-	case "short", "long":
-		args = append(args, "-t", c.Action)
-	default:
-		return nil
-	}
-	return append(args, "/dev/"+d.Name)
+	return append(args, "-a", "-l", "selftest", "/dev/"+d.Name)
 }
 
 func Inspect(ctx context.Context, c Check) Health {
@@ -74,12 +64,6 @@ func Inspect(ctx context.Context, c Check) Health {
 		out, err := exec.CommandContext(ctx, "/usr/sbin/smartctl", args...).Output()
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
 			return Health{State: "未安装 smartmontools"}
-		}
-		if c.Action != "read" {
-			if err != nil {
-				return Health{State: "未能启动自检"}
-			}
-			return Health{State: "自检已启动"}
 		}
 		return parseHealth(out)
 	}

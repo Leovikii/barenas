@@ -252,12 +252,7 @@ function Checklist({
               update({ visible: true, checked: next });
             }}
           />
-          <Button
-            variant="subtle"
-            onClick={() =>
-              navigate(key, key === "docker" ? "presets" : undefined)
-            }
-          >
+          <Button variant="subtle" onClick={() => navigate(key)}>
             {label}
           </Button>
           {key === "spaces" && (
@@ -380,6 +375,8 @@ function Overview({ navigate }: { navigate: Navigate }) {
           )}
         </Paper>
       </div>
+      <Apps manage={() => navigate("docker")} />
+      <Interfaces />
       {services && (
         <>
           {volumes.length > 0 && (
@@ -451,7 +448,8 @@ const Logs = lazy(() => import("./Logs"));
 const Maintenance = lazy(() => import("./Maintenance"));
 const Power = lazy(() => import("./Power"));
 const UPS = lazy(() => import("./UPS"));
-const Docker = lazy(() => import("./Docker"));
+import Docker, { Apps } from "./Docker";
+import Interfaces from "./Interfaces";
 const Shares = lazy(() => import("./Shares"));
 const Storage = lazy(() => import("./Storage"));
 const pages = {
@@ -467,9 +465,8 @@ const pages = {
 } as const;
 type Page = keyof typeof pages;
 const sections: Partial<Record<Page, Record<string, string>>> = {
-  docker: { apps: "应用列表", presets: "预设" },
   storage: { disks: "物理磁盘", smart: "SMART" },
-  shares: { shares: "共享目录", users: "用户", discovery: "网络发现" },
+  shares: { shares: "共享目录", users: "用户" },
   power: { idle: "硬盘休眠", auto: "定时开关机", wol: "网络唤醒" },
   settings: { general: "常规设置", maintenance: "系统维护" },
 };
@@ -488,7 +485,7 @@ function currentRoute() {
   };
 }
 function Dashboard({ user }: { user: string }) {
-  const { t, msg, locale } = useLocale();
+  const { t, msg } = useLocale();
   const [logRevision, refreshLogs] = useState(0);
   const [online, connect] = useState(false);
   const [drawer, setDrawer] = useState(false);
@@ -774,7 +771,10 @@ function Dashboard({ user }: { user: string }) {
                       return;
                     }
                     if (page === "overview") {
-                      await refreshStorage();
+                      await Promise.all([
+                        refreshStorage(),
+                        queries.invalidateQueries({ queryKey: ["interfaces"] }),
+                      ]);
                       if (checklist.visible)
                         await queries.invalidateQueries({
                           queryKey: ["components"],
@@ -822,9 +822,7 @@ function Dashboard({ user }: { user: string }) {
                       key={key}
                       value={key}
                     >
-                      {key === "apps" && locale === "zh-CN"
-                        ? "应用"
-                        : msg(label)}
+                      {msg(label)}
                     </Tabs.Tab>
                   ))}
                 </Tabs.List>
@@ -852,11 +850,7 @@ function Dashboard({ user }: { user: string }) {
                 </Suspense>
               ) : page === "docker" ? (
                 <Suspense fallback={<LoadingState />}>
-                  <Docker
-                    presets={tab === "presets"}
-                    online={online}
-                    stage={dockerStage}
-                  />
+                  <Docker online={online} stage={dockerStage} />
                 </Suspense>
               ) : page === "shares" ? (
                 <Suspense fallback={<LoadingState />}>
@@ -864,7 +858,7 @@ function Dashboard({ user }: { user: string }) {
                 </Suspense>
               ) : page === "storage" || page === "spaces" ? (
                 <Suspense fallback={<LoadingState />}>
-                  <Storage page={page} online={online} />
+                  <Storage navigate={navigate} page={page} online={online} />
                 </Suspense>
               ) : page === "settings" ? (
                 <>

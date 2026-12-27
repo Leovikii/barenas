@@ -10,7 +10,7 @@
 | 存储 Storage | 磁盘管理 | Disks | 物理磁盘 Physical disks / SMART |
 | | 存储空间 | Storage spaces | — |
 | 服务 Services | 文件共享 | File sharing | 共享目录 Shares / 用户 Users |
-| | Docker | Docker | 应用 Apps / 预设 Presets |
+| | Docker | Docker | — |
 | 电源 Power | 电源策略 | Power policy | 硬盘休眠 Disk standby / 定时开关机 Auto power / 网络唤醒 Wake-on-LAN |
 | | UPS | UPS | — |
 | 系统 System | 系统设置 | Settings | 常规设置 General / 系统维护 Maintenance |
@@ -50,7 +50,11 @@
 | 禁止 / 只读 / 读写 | No access / Read only / Read/write | 文件共享权限 |
 | Compose 项目 / 镜像 / 容器 | Compose projects / Image / Container | 按项目部署，拉取镜像，运行容器 |
 | 下载缓存 / 下载目录 | Download cache / Download folder | 未完成文件与完成文件分开 |
-| 应用 / 预设 | Apps / Presets | Docker 页签，提交变更的「应用」仍为 Apply |
+| 应用 / 内置应用 / 其他容器 | Apps / Built-in apps / Other containers | 总览与 Docker 分区，提交变更的「应用」仍为 Apply |
+| 打开 / 重新部署 | Open / Redeploy | 打开内置应用 WebUI，或按修改后的存储参数重新部署 |
+| 发布端口 | Published ports | 区分宿主端口、容器端口及协议 |
+| 网络接口 / 连接状态 / 协商速率 | Network interfaces / Link status / Link speed | 区别于实时收发速率 |
+| 复制 IP 地址 | Copy IP address | 复制单个地址 |
 | 部署 / 已部署 | Deploy / Deployed | 新建标准 Compose 项目 |
 | 网络唤醒 / 断电保护 | Wake-on-LAN / Outage protection | 区分 WOL、RTC 计划与 UPS 保护 |
 | 市电供电 / 电池供电 | On mains / On battery | UPS 电源来源 |

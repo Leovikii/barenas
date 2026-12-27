@@ -101,6 +101,9 @@ func controlPassword() string {
 	return ""
 }
 
+func (r Request) singleCondition() bool {
+	return (r.Delay > 0 && r.Charge == 0 && r.Runtime == 0) || (r.Charge > 0 && r.Delay == 0 && r.Runtime == 0) || (r.Runtime > 0 && r.Delay == 0 && r.Charge == 0)
+}
 func (r Request) config() (string, error) {
 	if !validName.MatchString(r.Device) || r.Delay < 0 || r.Delay > 86400 || r.Charge < 0 || r.Charge > 100 || r.Runtime < 0 || r.Runtime > 86400 || r.Delay+r.Charge+r.Runtime == 0 {
 		return "", errors.New("请设置至少一个有效阈值")
@@ -187,6 +190,9 @@ func apply(ctx context.Context, s State, r Request) error {
 	}
 	if r.Action != "apply" || !s.Monitor || !online(s.Values["ups.status"]) {
 		return errors.New("请先确认市电供电与 NUT 监控状态")
+	}
+	if !r.singleCondition() {
+		return errors.New("请选择一个附加关机条件")
 	}
 	data, e := r.config()
 	if e != nil {

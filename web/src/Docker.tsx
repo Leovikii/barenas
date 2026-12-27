@@ -9,12 +9,13 @@ import {
   Select,
   Stack,
   Table,
-  Tabs,
+  SimpleGrid,
   Text,
 } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
+import { IconExternalLink } from "@tabler/icons-react";
 import { useState } from "react";
-import { call } from "./api";
+import { call, queries } from "./api";
 import { useAction } from "./Components";
 import { ServiceHeader, useUnloadWarning } from "./draft";
 import { useLocale } from "./locale";
@@ -41,13 +42,15 @@ const states: Record<string, string> = {
   removing: "移除中",
   dead: "已失效",
 };
-type Container = { Name: string; State: string; Ports: string };
+type Config = { Disk: string; Cache: string; Revision: string };
+type Container = { App?: string; Name: string; State: string; Ports: string };
 type State = {
   Installed: boolean;
   Running: boolean;
   Failed: boolean;
   ListError: boolean;
   Containers: Container[];
+  Settings: Record<string, Config> | null;
   Presets: Record<string, string>;
   Targets: Target[];
   Space: Record<string, number>;
@@ -59,9 +62,16 @@ async function read(presets: boolean): Promise<State> {
       (k) => typeof v?.[k] === "boolean",
     ) ||
     !Array.isArray(v.Containers) ||
-    !v.Containers.every((c: Container) =>
-      [c?.Name, c?.State, c?.Ports].every((x) => typeof x === "string"),
+    !v.Containers.every(
+      (c: Container) =>
+        (c?.App === undefined ||
+          (typeof c.App === "string" && Object.hasOwn(apps, c.App))) &&
+        [c?.Name, c?.State, c?.Ports].every((x) => typeof x === "string"),
     ) ||
+    (v.Settings != null &&
+      !Object.values(v.Settings).every((x: any) =>
+        [x?.Disk, x?.Cache, x?.Revision].every((s) => typeof s === "string"),
+      )) ||
     (presets &&
       (!v.Space ||
         !Object.values(v.Space).every(Number.isFinite) ||
@@ -75,17 +85,106 @@ async function read(presets: boolean): Promise<State> {
         )))
   )
     throw Error("Docker 状态格式错误");
+  if (presets) queries.setQueryData(["storage", "docker", false], v);
   return v;
 }
 
+const uiPorts: Record<string, number> = {
+  dockge: 5001,
+  qbittorrent: 8080,
+  openlist: 5244,
+  peerbanhelper: 9898,
+};
+function link(c: Container) {
+  if (!c.App || c.State !== "running") return;
+  const host = location.hostname;
+  const ports = new Set<number>();
+  for (const port of c.Ports.split(", ")) {
+    const match = port.match(/^(.+):(\d+)->(\d+)\/tcp$/);
+    if (!match || Number(match[3]) !== uiPorts[c.App]) continue;
+    const ip = match[1];
+    if (ip.startsWith("127.") || ip === "[::1]" || ip === "::1") continue;
+    if (
+      ip !== host &&
+      !(ip === "0.0.0.0" && !host.includes(":")) &&
+      !((ip === "[::]" || ip === "::") && !/^\d+\./.test(host))
+    )
+      continue;
+    const n = Number(match[2]);
+    if (n > 0 && n <= 65535) ports.add(n);
+  }
+  if (ports.size === 1) return "http://" + host + ":" + [...ports][0] + "/";
+}
+function Status({ c }: { c: Container }) {
+  const { t, msg } = useLocale();
+  return (
+    <Badge
+      color={
+        c.State === "running" ? "green" : c.State === "dead" ? "red" : "gray"
+      }
+    >
+      {msg(states[c.State] ?? c.State)}
+      {c.State === "running" && !link(c) && " / " + t("无可用端口")}
+    </Badge>
+  );
+}
+export function Apps({ manage }: { manage: () => void }) {
+  const { t } = useLocale();
+  const { data, error } = useQuery({
+    queryKey: ["storage", "docker", false],
+    queryFn: () => read(false),
+    staleTime: 5000,
+    refetchInterval: (q) => (q.state.data?.Running ? 30000 : false),
+  });
+  if (error || data?.ListError)
+    return <Alert color="yellow">{t("无法读取容器列表")}</Alert>;
+  const rows = data?.Containers.filter((c) => c.App) ?? [];
+  if (!rows.length) return null;
+  return (
+    <Stack gap="xs" mb="md">
+      <Group justify="space-between">
+        <b>{t("应用列表")}</b>
+        <Button variant="subtle" size="compact-sm" onClick={manage}>
+          Docker
+        </Button>
+      </Group>
+      <SimpleGrid cols={{ base: 1, xs: 2, md: 3, lg: 4 }}>
+        {rows.map((c) => {
+          const url = link(c),
+            name = apps[c.App as keyof typeof apps];
+          const content = (
+            <Group justify="space-between">
+              <b>
+                {name} {url && <IconExternalLink size={16} aria-hidden />}
+              </b>
+              <Status c={c} />
+            </Group>
+          );
+          return url ? (
+            <Paper
+              component="a"
+              className="app-link"
+              key={c.Name}
+              href={url}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {content}
+            </Paper>
+          ) : (
+            <Paper key={c.Name}>{content}</Paper>
+          );
+        })}
+      </SimpleGrid>
+    </Stack>
+  );
+}
 export default function Docker({
   online,
   stage,
-  presets,
 }: {
   online: boolean;
   stage: string;
-  presets: boolean;
 }) {
   const { t, msg } = useLocale();
   const {
@@ -93,8 +192,8 @@ export default function Docker({
     error,
     refetch,
   } = useQuery({
-    queryKey: ["storage", "docker", presets],
-    queryFn: () => read(presets),
+    queryKey: ["storage", "docker", true],
+    queryFn: () => read(true),
     staleTime: 0,
   });
   const review = useAction(online);
@@ -112,12 +211,24 @@ export default function Docker({
     ) : (
       <LoadingState />
     );
+  const others = s.Containers.filter((c) => !c.App);
   const disabled = !online || review.busy || !!stage || !!error;
-  async function submit(Template?: string, Disk = "", Cache = "") {
+  async function submit(
+    Template?: string,
+    Disk = "",
+    Cache = "",
+    Revision = "",
+  ) {
     if (!s) return;
     report("");
     const body = Template
-      ? { Action: "deploy", Template, Disk, Cache }
+      ? {
+          Action: Revision ? "redeploy" : "deploy",
+          Template,
+          Disk,
+          Cache,
+          Revision,
+        }
       : { Action: s.Running ? "disable" : "enable" };
     try {
       await review.run(
@@ -155,67 +266,42 @@ export default function Docker({
         <Alert color="red">{msg(error?.message || message)}</Alert>
       )}
       {s.ListError && <Alert color="red">{t("无法读取容器列表")}</Alert>}
-      <Tabs.Panel value="apps">
-        {s.ListError ? null : !s.Running ? (
-          <EmptyState>{t("请在页顶开启 Docker")}</EmptyState>
-        ) : !s.Containers.length ? (
-          <EmptyState>{t("暂无容器")}</EmptyState>
-        ) : (
-          <Paper>
-            <Table style={{ tableLayout: "fixed", overflowWrap: "anywhere" }}>
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>{t("容器")}</Table.Th>
-                  <Table.Th w="26%">{t("状态")}</Table.Th>
-                  <Table.Th>{t("发布端口")}</Table.Th>
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {s.Containers.map((c) => (
-                  <Table.Tr key={c.Name}>
-                    <Table.Td>{c.Name}</Table.Td>
-                    <Table.Td>
-                      <Badge
-                        color={
-                          c.State === "running"
-                            ? "green"
-                            : c.State === "dead"
-                              ? "red"
-                              : "gray"
-                        }
-                      >
-                        {Object.hasOwn(states, c.State)
-                          ? msg(states[c.State])
-                          : c.State}
-                      </Badge>
-                    </Table.Td>
-                    <Table.Td>{c.Ports || "—"}</Table.Td>
-                  </Table.Tr>
-                ))}
-              </Table.Tbody>
-            </Table>
-          </Paper>
-        )}
-      </Tabs.Panel>
-      <Tabs.Panel value="presets">
-        {presets && (
-          <Paper>
-            {Object.entries(apps).map(([key, name]) => {
-              const state = s.Presets[key];
-              return (
-                <div className="setting-line preset" key={key}>
+
+      <b>{t("内置应用")}</b>
+      <SimpleGrid cols={{ base: 1, sm: 2 }}>
+        {Object.entries(apps).map(([key, name]) => {
+          const state = s.Presets[key],
+            c = s.Containers.find((x) => x.App === key),
+            url = c && link(c);
+          const edit = !!s.Settings?.[key] && !!c;
+          return (
+            <Paper className="preset" key={key}>
+              <Stack gap="sm">
+                <Group justify="space-between">
                   <b>{name}</b>
-                  <div>
-                    {msg(info[key][0])}
-                    <Text size="xs" c="dimmed">
-                      {t("默认端口")} {info[key][1]}
-                    </Text>
-                  </div>
-                  {state ? (
-                    <Badge color={state === "deployed" ? "green" : "red"}>
-                      {state === "deployed" ? t("已部署") : t("名称冲突")}
-                    </Badge>
+                  {c ? (
+                    <Status c={c} />
                   ) : (
+                    s.Running &&
+                    !s.ListError && (
+                      <Badge color={state ? "red" : "gray"}>
+                        {state ? t("名称冲突") : t("未部署")}
+                      </Badge>
+                    )
+                  )}
+                </Group>
+                <Text size="sm">{msg(info[key][0])}</Text>
+                <Text size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>
+                  {c ? t("发布端口") : t("默认端口")}{" "}
+                  {c ? c.Ports || "—" : info[key][1]}
+                </Text>
+                <Group justify="end">
+                  {c &&
+                    !edit &&
+                    (key === "qbittorrent" || key === "openlist") && (
+                      <Text size="sm">{t("请通过原生 Compose 维护")}</Text>
+                    )}
+                  {(edit || !state) && (
                     <Button
                       variant="light"
                       disabled={
@@ -226,15 +312,69 @@ export default function Docker({
                         choose(key as keyof typeof apps);
                       }}
                     >
-                      {t("部署")}
+                      {edit ? t("编辑") : t("部署")}
                     </Button>
                   )}
-                </div>
-              );
-            })}
-          </Paper>
-        )}
-      </Tabs.Panel>
+                  {url && (
+                    <Button
+                      component="a"
+                      href={url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      rightSection={<IconExternalLink size={16} />}
+                    >
+                      {t("打开")}
+                    </Button>
+                  )}
+                </Group>
+              </Stack>
+            </Paper>
+          );
+        })}
+      </SimpleGrid>
+      <b>{t("其他容器")}</b>
+
+      {s.ListError ? null : !s.Running ? (
+        <EmptyState>{t("请在页顶开启 Docker")}</EmptyState>
+      ) : !others.length ? (
+        <EmptyState>{t("暂无容器")}</EmptyState>
+      ) : (
+        <Paper>
+          <Table style={{ tableLayout: "fixed", overflowWrap: "anywhere" }}>
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>{t("容器")}</Table.Th>
+                <Table.Th w="26%">{t("状态")}</Table.Th>
+                <Table.Th>{t("发布端口")}</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {others.map((c) => (
+                <Table.Tr key={c.Name}>
+                  <Table.Td>{c.Name}</Table.Td>
+                  <Table.Td>
+                    <Badge
+                      color={
+                        c.State === "running"
+                          ? "green"
+                          : c.State === "dead"
+                            ? "red"
+                            : "gray"
+                      }
+                    >
+                      {Object.hasOwn(states, c.State)
+                        ? msg(states[c.State])
+                        : c.State}
+                    </Badge>
+                  </Table.Td>
+                  <Table.Td>{c.Ports || "—"}</Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        </Paper>
+      )}
+
       {!template && !review.panel && progress}
       {review.modal(
         template
@@ -252,7 +392,7 @@ export default function Docker({
                     disabled ||
                     s.ListError ||
                     (s.Installed && !s.Running) ||
-                    !!s.Presets[template]
+                    (!!s.Presets[template] && !s.Settings?.[template])
                   }
                   message={message}
                   cancel={() => {
@@ -282,13 +422,19 @@ function Paths({
   disabled: boolean;
   message: string;
   cancel: () => void;
-  submit: (key: string, disk: string, cache: string) => void;
+  submit: (key: string, disk: string, cache: string, revision?: string) => void;
 }) {
-  const [download, setDownload] = useState<string>();
-  const [cache, setCache] = useState("");
-  const [local, setLocal] = useState("");
+  const [initial] = useState(s.Settings?.[template]);
+  const [download, setDownload] = useState<string | undefined>(initial?.Disk);
+  const [cache, setCache] = useState(initial?.Cache ?? "");
+  const [local, setLocal] = useState(initial?.Disk ?? "");
   const { t, msg } = useLocale();
-  useUnloadWarning(!!download || !!cache || !!local);
+  const changed = initial
+    ? template === "qbittorrent"
+      ? download !== initial.Disk || cache !== initial.Cache
+      : local !== initial.Disk
+    : !!download || !!cache || !!local;
+  useUnloadWarning(changed);
   const { paths, only, available } = useLocations(s.Targets, s.Space);
   const disk = download ?? only?.path ?? "";
   const valid = (path: string) => s.Targets.some((t) => t.path === path);
@@ -345,20 +491,41 @@ function Paths({
         )}
       {o &&
         mount(t("本地存储"), local, setLocal, "/openlist/storage", t("不挂载"))}
+      {initial && changed && (
+        <Alert color="yellow">
+          {t("重新部署会中断服务，原文件不会自动迁移")}
+          <div>
+            {initial.Disk || t("不挂载")} → {q ? disk : local || t("不挂载")}
+          </div>
+          {q && cache !== initial.Cache && (
+            <div>
+              {initial.Cache || t("系统盘")} → {cache || t("系统盘")}
+            </div>
+          )}
+        </Alert>
+      )}
       {message && <Alert color="red">{msg(message)}</Alert>}
       <Group justify="end">
-        <Button variant="default" disabled={disabled} onClick={cancel}>
+        <Button data-autofocus variant="default" onClick={cancel}>
           {t("取消")}
         </Button>
         <Button
           disabled={
             disabled ||
+            (!!initial && !changed) ||
             (q && (!valid(disk) || (!!cache && !valid(cache)))) ||
             (o && !!local && !valid(local))
           }
-          onClick={() => submit(template, q ? disk : local, q ? cache : "")}
+          onClick={() =>
+            submit(
+              template,
+              q ? disk : local,
+              q ? cache : "",
+              initial?.Revision,
+            )
+          }
         >
-          {t("确认部署")}
+          {initial ? t("重新部署") : t("确认部署")}
         </Button>
       </Group>
     </Stack>

@@ -1,4 +1,73 @@
 export const en = {
+  请返回核对剩余组件后重试:
+    "Go back and review the remaining components before retrying.",
+  移出后无法从合并路径访问该成员上的文件:
+    "Files on removed members will no longer be accessible through the merged path.",
+  "卸载成员前，请先编辑移出成员或解除合并":
+    "To unmount a member, edit the space to remove it or unmerge the space.",
+  "已有其他文件系统，无法挂载或重新格式化":
+    "This file system cannot be mounted or reformatted here",
+  "请通过原生 Compose 维护": "Manage this project with native Compose",
+  无可用端口: "No usable port",
+  内置应用: "Built-in apps",
+  其他容器: "Other containers",
+  打开: "Open",
+  未部署: "Not deployed",
+  重新部署: "Redeploy",
+  "重新部署会中断服务，原文件不会自动迁移":
+    "Redeploying interrupts service. Existing files will not be moved.",
+  "重新部署失败，请检查项目和备份":
+    "Redeployment failed. Check the project and backup.",
+  "配置已恢复，请检查容器状态":
+    "Configuration restored. Check container status.",
+  "重新部署失败，已恢复原配置":
+    "Redeployment failed. Original configuration restored.",
+  "容器已创建，VueTorrent 未就绪，请检查 GHCR 连接和容器日志":
+    "Container created. VueTorrent is not ready. Check GHCR connectivity and container logs.",
+  网络接口: "Network interfaces",
+  协商速率: "Link speed",
+  已连接: "Connected",
+  "复制 IP 地址": "Copy IP address",
+  无法读取网络接口: "Cannot read network interfaces.",
+  请修复基础组件: "Repair core components",
+  检查间隔不能超过连续空闲时间: "Check interval cannot exceed idle time.",
+  将替换现有组合条件: "Replace the existing combined conditions",
+  任一满足即关机: "Shut down when any condition is met",
+  附加关机条件: "Additional shutdown condition",
+  现有组合条件: "Existing combination",
+  "仅使用 NUT 保护": "NUT protection only",
+  断电持续时间: "Time on battery",
+  剩余电量: "Battery charge",
+  剩余续航: "Remaining runtime",
+  缺少读数的条件不可用: "Conditions without readings are unavailable.",
+  请选择一个附加关机条件: "Choose one additional shutdown condition.",
+  系统盘或交换设备无法格式化: "System and swap devices cannot be formatted",
+  "已挂载，仅支持格式化空白盘": "Mounted. Only blank disks can be formatted.",
+  "已有文件系统，请在存储空间管理":
+    "Existing file system. Manage it in Storage spaces.",
+  "已有分区，不支持重新格式化":
+    "Already partitioned. Reformatting is unavailable.",
+  "无法核实唯一磁盘标识，请重新检测":
+    "Cannot verify a unique disk ID. Refresh and check again.",
+  "磁盘容量不足 512 MiB": "Disk is smaller than 512 MiB",
+  仅支持空白物理盘: "Only blank physical disks are supported",
+  "无法确认安全，请重新检测":
+    "Cannot verify disk safety. Refresh and check again.",
+  请先移出成员或解除合并: "Remove this member or unmerge first",
+  "请通过 Docker 修改或移除以下容器挂载，停用容器仍会保留引用":
+    "Change or remove these mounts in Docker. Stopped containers retain their mounts.",
+  "请恢复 Docker 连接后重试": "Restore the Docker connection and retry.",
+  "请检查 Samba 配置后重试": "Check the Samba configuration and retry.",
+  请先恢复成员挂载和合并空间:
+    "Restore member mounts and the merged space first.",
+  卸载成员前请先移出成员或解除合并:
+    "Remove members or unmerge before unmounting.",
+  解除合并: "Unmerge",
+  解除共享: "Stop sharing",
+  保留独立挂载: "Keep mounted",
+  保留目录和文件: "Keep folders and files",
+  "让 Windows 在网络中发现此设备，通过 IP 访问无需开启":
+    "Show this device in Windows Network. Optional for access by IP.",
   操作: "Actions",
   重试: "Retry",
   加载中: "Loading",
@@ -60,7 +129,6 @@ export const en = {
   读取健康信息: "Read disk health",
   检测网络唤醒: "Check Wake-on-LAN",
   保存: "Save",
-  继续: "Continue",
   确认部署: "Confirm deployment",
   请求失败: "Request failed",
   "组件状态已变化，请刷新": "Components changed. Refresh.",
@@ -105,7 +173,6 @@ export const en = {
   新建存储空间: "New storage space",
   暂无存储空间: "No storage spaces",
   编辑合并空间: "Edit merged space",
-  删除合并空间: "Delete merged space",
   复用: "Reuse",
   成员挂载点: "Member mount point",
   磁盘: "Disk",
@@ -224,7 +291,6 @@ export const en = {
   "Windows 网络发现": "Windows network discovery",
   新建共享: "New share",
   编辑共享: "Edit share",
-  删除共享: "Delete share",
   新建用户: "New user",
   修改共享密码: "Change share password",
   移除用户: "Remove user",
@@ -254,7 +320,6 @@ export const en = {
   状态: "Status",
   空闲时间: "Idle time",
   查看软件包: "View packages",
-  此磁盘受保护: "Protected disk",
   请先卸载: "Unmount first",
   请选择文件系统: "Select a file system",
   卸载: "Unmount",
@@ -268,10 +333,6 @@ export const en = {
   "已用寿命 / 介质错误": "Life used / Media errors",
   自检记录: "Self-test history",
   "未安装 smartmontools": "smartmontools not installed",
-  短测: "Short test",
-  长测: "Extended test",
-  "自检可能唤醒 /dev/{name}。": "A self-test may wake /dev/{name}.",
-  开始自检: "Start self-test",
   存储池配置无效: "Invalid pool configuration",
   已挂载: "Mounted",
   最少保留: "Reserve",
@@ -288,7 +349,6 @@ export const en = {
   挂载目录: "Mount folder",
   "格式化将清除盘上数据，无法撤销":
     "Formatting permanently erases all data on this disk.",
-  "输入完整 WWN 确认": "Enter the full WWN to confirm",
   卸载会中断共享及容器访问: "Unmounting interrupts share and container access.",
   "确认{action}": "Confirm {action}",
   预览: "Preview",
@@ -299,7 +359,6 @@ export const en = {
   关闭蜂鸣器: "Disable beeper",
   电池短测: "Quick battery test",
   "连接 USB UPS": "Connect USB UPS",
-  停用附加保护: "Disable extra protection",
   "UPS 状态格式错误": "Invalid UPS status",
   市电供电: "On mains",
   未连接: "Disconnected",
@@ -312,8 +371,6 @@ export const en = {
   断电保护: "Outage protection",
   监控中: "Monitoring",
   "NUT 未监控": "NUT inactive",
-  "断电后任一阈值触发关机，0 表示停用":
-    "On battery, any nonzero threshold triggers shutdown.",
   "启用 NUT 低电量关机": "Enable NUT low-battery shutdown",
   休眠与关机: "Standby and shutdown",
   磁盘维护: "Disk maintenance",
@@ -355,8 +412,8 @@ export const en = {
   挂载配置校验失败: "Invalid mount configuration.",
   "fstab 已变化，请刷新": "fstab changed. Refresh.",
   "备份 fstab 失败": "fstab backup failed.",
-  "卸载失败，请检查占用和依赖":
-    "Unmount failed. Check for active users and dependencies.",
+  "卸载失败，请关闭占用文件的程序后重试":
+    "Unmount failed. Close programs using these files and try again.",
   无法创建挂载目录: "Cannot create mount folder.",
   "已卸载，配置更新失败，重新挂载失败":
     "Unmounted. Configuration update and remount failed.",
@@ -366,8 +423,6 @@ export const en = {
   "配置已回滚，重新挂载失败": "Configuration restored. Remount failed.",
   "操作失败，挂载配置已回滚": "Action failed. Mount configuration restored.",
   设备不可用: "Device unavailable",
-  未能启动自检: "Cannot start self-test.",
-  自检已启动: "Self-test started",
   设备不支持或已变化: "Device unsupported or changed",
   无法读取: "Unreadable",
   休眠: "Standby",
@@ -456,7 +511,6 @@ export const en = {
   当前密码错误: "Incorrect current password.",
   保存失败: "Save failed.",
   "多余的 JSON 内容": "Unexpected JSON content",
-  无效自检类型: "Invalid self-test type",
   缺少设备标识: "Missing device ID",
   共享名称或挂载来源无效: "Invalid share name or mount source.",
   请选择共享用户: "Select a share user.",

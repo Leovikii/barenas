@@ -227,19 +227,23 @@ func TestHealthCache(t *testing.T) {
 		t.Fatal("stale standby or unknown disk cached")
 	}
 	check("0")
-	if request(http.HandlerFunc(s.health), "POST", "/health", `{"action":"erase"}`, nil).Code != 400 {
-		t.Fatal("unrecognized test")
-	}
+
 }
 func TestPreviewConsumed(t *testing.T) {
 	c := &http.Cookie{Name: "barenas", Value: "test"}
 	owner := digest(c.Value)
 	s := Server{plans: map[string]preview{owner: {token: "preview", expiry: time.Now().Add(time.Minute), operation: storage.Operation{Volume: storage.Volume{ID: "correct"}}}}}
 	s.auth.Sessions = map[string]time.Time{owner: time.Now().Add(time.Hour)}
-	for _, confirm := range []string{"wrong", "correct"} {
-		w := request(s.handler(), "POST", "/storage/apply", `{"token":"preview","confirm":"`+confirm+`"}`, c)
+	if w := request(s.handler(), "POST", "/health", `{"action":"short"}`, c); w.Code != 405 {
+		t.Fatal(w.Code)
+	}
+	p := s.plans[owner]
+	p.expiry = time.Now().Add(-time.Second)
+	s.plans[owner] = p
+	for range 2 {
+		w := request(s.handler(), "POST", "/storage/apply", `{"token":"preview"}`, c)
 		if w.Code != 409 || len(s.plans) != 0 {
-			t.Fatal("invalid or reused plan", w.Code)
+			t.Fatal("expired or reused plan", w.Code)
 		}
 	}
 }

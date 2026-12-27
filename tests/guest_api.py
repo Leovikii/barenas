@@ -27,6 +27,9 @@ def connect(send, wait, password, default):
             with client.open(req, timeout=220) as res:
                 result = None if res.status == 204 else json.load(res)
         except HTTPError as e:
+            if isinstance(expected,int):
+                assert e.code==expected, e.code
+                return
             text = json.load(e)["error"]
             if expected is None and e.code==409:
                 return text

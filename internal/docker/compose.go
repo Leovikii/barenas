@@ -59,7 +59,10 @@ type project struct{ name, yaml string }
 
 func (p project) run(ctx context.Context, args ...string) ([]byte, error) {
 	file := "-"
-	if args[0] == "up" {
+	if args[0] == "up" || args[0] == "exec" {
+		if actual, _, ok := current(p.name); !ok || actual != p {
+			return nil, conflict
+		}
 		file = root + p.name + "/compose.yml"
 	}
 	opts := []string{"compose", "--project-directory", root + p.name, "-p", p.name, "-f", file}
@@ -71,7 +74,7 @@ func (p project) run(ctx context.Context, args ...string) ([]byte, error) {
 	return cmd.Output()
 }
 
-func (p project) validate(ctx context.Context, targets []storage.Target) ([]string, error) {
+func (p project) validate(ctx context.Context, targets []storage.Target, own *Item) ([]string, error) {
 	var model struct {
 		Services map[string]struct {
 			Image   string
@@ -88,7 +91,7 @@ func (p project) validate(ctx context.Context, targets []storage.Target) ([]stri
 		return nil, invalid
 	}
 	for _, port := range service.Ports {
-		if portBusy(port.Published, port.Protocol) {
+		if portBusy(port.Published, port.Protocol) && (own == nil || own.State != "running" || !ownsPort(own.Ports, port.Published, port.Protocol)) {
 			return nil, errors.New("预设端口已占用")
 		}
 	}

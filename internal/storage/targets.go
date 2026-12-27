@@ -3,7 +3,7 @@ package storage
 import (
 	"barenas/internal/native"
 	"context"
-	"errors"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"strings"
@@ -59,43 +59,69 @@ func Targets(ctx context.Context) ([]Target, error) {
 	return targets, nil
 }
 
-func checkConsumers(ctx context.Context, target string) error {
+type Block struct {
+	Code string `json:"code"`
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+func consumers(ctx context.Context, target string) []Block {
+	var blocks []Block
 	_, engine := os.Stat("/usr/bin/dockerd")
 	_, socket := os.Stat("/run/docker.sock")
 	if !os.IsNotExist(engine) || !os.IsNotExist(socket) {
 		if socket != nil || !native.Systemctl(ctx, "is-active", "--quiet", "docker.service") {
-			return errors.New("无法核对容器挂载，请先启动 Docker")
-		}
-		ids, err := exec.CommandContext(ctx, "/usr/bin/docker", "ps", "-aq").Output()
-		if err != nil {
-			return errors.New("无法核对容器挂载")
-		}
-		if list := strings.Fields(string(ids)); len(list) > 0 {
-			args := append([]string{"inspect", "--format", "{{range .Mounts}}{{println .Source}}{{end}}"}, list...)
-			data, err := exec.CommandContext(ctx, "/usr/bin/docker", args...).Output()
-			if err != nil {
-				return errors.New("无法核对容器挂载")
-			}
-			for _, path := range strings.Split(string(data), "\n") {
-				if path == target || strings.HasPrefix(path, target+"/") {
-					return errors.New("请先移除相关容器部署")
+			blocks = append(blocks, Block{Code: "engine"})
+		} else {
+			ids, err := exec.CommandContext(ctx, "/usr/bin/docker", "ps", "-aq").Output()
+			if list := strings.Fields(string(ids)); err == nil && len(list) > 0 {
+				args := append([]string{"inspect", "--type", "container", "--format", `{{range .Mounts}}[{{json $.Name}},{{json .Source}}]{{println}}{{end}}`}, list...)
+				var data []byte
+				data, err = exec.CommandContext(ctx, "/usr/bin/docker", args...).Output()
+				if err == nil {
+					for _, row := range strings.Split(string(data), "\n") {
+						if row == "" {
+							continue
+						}
+						var pair [2]string
+						if err = json.Unmarshal([]byte(row), &pair); err != nil {
+							break
+						}
+						if under(pair[1], target) {
+							blocks = append(blocks, Block{"container", strings.TrimPrefix(pair[0], "/"), pair[1]})
+						}
+					}
 				}
 			}
+			if err != nil {
+				blocks = append(blocks, Block{Code: "docker"})
+			}
 		}
 	}
-	if _, err := os.Stat("/etc/samba/smb.conf"); os.IsNotExist(err) {
-		return nil
+	if _, err := os.Stat("/etc/samba/smb.conf"); !os.IsNotExist(err) {
+		out, err := exec.CommandContext(ctx, "/usr/bin/testparm", "-s").Output()
+		if err != nil {
+			return append(blocks, Block{Code: "samba"})
+		}
+		blocks = append(blocks, shareBlocks(string(out), target)...)
 	}
-	out, err := exec.CommandContext(ctx, "/usr/bin/testparm", "-s").Output()
-	if err != nil {
-		return errors.New("无法核对 Samba 共享，已停止")
-	}
-	for _, row := range strings.Split(string(out), "\n") {
+	return blocks
+}
+func under(path, target string) bool { return path == target || strings.HasPrefix(path, target+"/") }
+func shareBlocks(config, target string) []Block {
+	var blocks []Block
+	var share string
+	for _, row := range strings.Split(config, "\n") {
+		row = strings.TrimSpace(row)
+		if strings.HasPrefix(row, "[") && strings.HasSuffix(row, "]") {
+			share = row[1 : len(row)-1]
+			continue
+		}
 		key, path, _ := strings.Cut(row, "=")
 		path = strings.TrimSpace(path)
-		if strings.TrimSpace(key) == "path" && (path == target || strings.HasPrefix(path, target+"/")) {
-			return errors.New("请先解除文件共享")
+		if strings.TrimSpace(key) == "path" && under(path, target) {
+			blocks = append(blocks, Block{"share", share, path})
 		}
 	}
-	return nil
+	return blocks
 }

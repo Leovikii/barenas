@@ -2,7 +2,7 @@
 
 用 WebUI 初始化和管理 Debian 13 家用 NAS。BareNAS 调用原生工具，配置保留在系统中。停止或卸载控制器后，仍可用 SSH 和原生命令维护服务。
 
-[dev.29 开发计划](docs/0.1.0/dev.29.md) · **当前测试包 [0.1.0-dev.28](docs/0.1.0/dev.28.md)** · [安装与升级](docs/0.1.0/release.md) · [开发台账](docs/0.1.0/ledger.md)
+**当前测试包 [0.1.0-dev.29](docs/0.1.0/dev.29.md)** · [安装与升级](docs/0.1.0/release.md) · [开发台账](docs/0.1.0/ledger.md)
 
 首个 Alpha 尚未发布。当前版本仅供隔离测试，真实磁盘、断电保护和定时唤醒仍需[实机验收](docs/0.1.0/hardware.md)。
 
@@ -10,8 +10,9 @@
 
 | 分组 | 可用操作 |
 | --- | --- |
+| 总览 | 查看设备状态、网口地址与协商速率，打开已部署的内置应用 |
 | 存储 | 识别磁盘、查看 SMART、初始化空白盘，将 XFS 或 ext4 独立挂载或用 mergerfs 合并 |
-| 服务 | 配置 Samba 共享，查看容器，按需部署 Dockge、qBittorrent、PeerBanHelper、OpenList |
+| 服务 | 配置 Samba 共享和可选的 Windows 网络发现，查看外部容器与发布端口，按需部署 Dockge、qBittorrent、PeerBanHelper、OpenList |
 | 电源 | 管理硬盘休眠、自动关机、RTC 唤醒、网络唤醒和 NUT 断电保护 |
 | 系统 | 切换简中和英文，查看维护计划、结果与日志 |
 

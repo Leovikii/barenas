@@ -39,3 +39,34 @@ def missing_volume(send, wait, password):
     guest("systemctl is-enabled docker.service; systemctl is-enabled docker.socket; test ! -e /srv/data1/Downloads; docker rm -f bindtest; systemctl start srv-data1.mount; grep -qx test /srv/data1/Downloads/keep")
     assert any("/srv/data1" in d["mountpoints"] for d in api(path="storage"))
     print("PASS missing volume and Docker restart, no fallback",flush=True)
+
+def redeploy(send,wait,password):
+    api,guest=connect(send,wait,password,"docker")
+    for name in ("openlist","qbittorrent"):
+        def settings():
+            return api(path="docker?presets")["Settings"][name]
+        before=settings()
+        assert before["Disk"]=="/srv/data1"
+        old=dict(before,Template=name,Action="redeploy")
+        guest(f"cd /opt/docker/{name}; echo keep >data-marker; cp compose.yml /tmp/original.yml; echo '# external' >>compose.yml")
+        api(dict(old,Disk="/srv/data2"),expected="项目已变化")
+        guest("cmp -s compose.yml /tmp/original.yml && exit 1; cp /tmp/original.yml compose.yml")
+        if name=="openlist":
+            # Fail the next up only, so the original project can be restored.
+            guest("""sed -i '2i case "$*" in *" up -d --wait") if test -f /opt/docker/fail-up; then mv /opt/docker/fail-up /opt/docker/failed-up; exit 1; fi;; esac' /usr/local/lib/docker/cli-plugins/docker-compose; touch /opt/docker/fail-up""")
+            api(dict(old,Disk="/srv/data2"),expected="已恢复原配置")
+            guest("test -f /opt/docker/failed-up; cmp compose.yml /tmp/original.yml")
+            assert settings()==before
+            print("PASS failed redeployment rollback",flush=True)
+        api(dict(old,Disk="/srv/data2"))
+        assert settings()["Disk"]=="/srv/data2"
+        api(old,expected="项目已变化")
+        api(dict(old,Revision=settings()["Revision"]))
+        guest("grep -qx keep data-marker; test -s compose.yml.bak")
+        assert settings()==before
+    guest("cd /opt/docker/qbittorrent; docker compose exec -T qbittorrent cat /vuetorrent/version.txt")
+    print("PASS redeploy and stale revision, offline VueTorrent",flush=True)
+    guest("docker image inspect --format '{{.Id}}' lscr.io/linuxserver/qbittorrent:latest")
+    guest("docker run --pull never -d --name uncached --network none -e DOCKER_MODS=ghcr.io/vuetorrent/vuetorrent-lsio-mod:latest lscr.io/linuxserver/qbittorrent:latest")
+    guest("""for i in $(seq 1 45); do docker logs uncached 2>&1 | grep -q 'not found in modcache' && break; sleep 2; done; docker logs uncached 2>&1 | grep 'not found in modcache'; if docker exec uncached test -r /vuetorrent/public/index.html; then exit 1; fi; docker rm -f uncached""")
+    print("PASS offline first start without Mod cache",flush=True)

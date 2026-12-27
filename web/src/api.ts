@@ -35,6 +35,7 @@ export class Failure extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly blocks: { code: string; name: string; path: string }[] = [],
   ) {
     super(message);
   }
@@ -70,6 +71,11 @@ export async function call(
     throw new Failure(
       res.status,
       typeof data?.error === "string" && data.error ? data.error : "请求失败",
+      Array.isArray(data?.blocks)
+        ? data.blocks.filter((b: Record<string, unknown>) =>
+            [b?.code, b?.name, b?.path].every((x) => typeof x === "string"),
+          )
+        : [],
     );
   return data;
 }

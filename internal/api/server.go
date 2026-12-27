@@ -207,6 +207,14 @@ func (s *Server) handler() http.Handler {
 		s.mu.Unlock()
 		send(w, 200, x)
 	})
+	mux.HandleFunc("GET /interfaces", func(w http.ResponseWriter, r *http.Request) {
+		links, e := monitor.Interfaces()
+		if e != nil {
+			fail(w, 503, "无法读取网络接口")
+			return
+		}
+		send(w, 200, links)
+	})
 	mux.HandleFunc("GET /overview", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		v := s.sample
@@ -237,7 +245,6 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /storage/preview", s.volume)
 	mux.HandleFunc("POST /storage/apply", s.volume)
 	mux.HandleFunc("GET /health", s.health)
-	mux.HandleFunc("POST /health", s.health)
 	mux.HandleFunc("GET /storage/pools", func(w http.ResponseWriter, r *http.Request) {
 		pools, err := storage.Pools()
 		if err != nil {

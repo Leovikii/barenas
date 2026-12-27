@@ -13,7 +13,9 @@ import {
   Text,
 } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { IconChevronDown } from "@tabler/icons-react";
+import { useField, ActionBar } from "./draft";
+import { useId, useEffect, useState } from "react";
 import { call, queries, refreshStorage } from "./api";
 import { useLocale } from "./locale";
 
@@ -60,12 +62,15 @@ function selection(s: Status, Features: string[]) {
 }
 type Plan = ReturnType<typeof selection>;
 export function More({
+  context,
   label,
   children,
 }: {
+  context: string;
   label: string;
   children: ReactNode;
 }) {
+  const id = useId();
   const [open, setOpen] = useState(false);
   const { t } = useLocale();
   return (
@@ -75,11 +80,22 @@ export function More({
         variant="subtle"
         px={0}
         aria-expanded={open}
+        aria-controls={id}
+        aria-label={(open ? t("收起") : label) + " " + context}
+        rightSection={
+          <IconChevronDown
+            aria-hidden
+            size={16}
+            style={{ transform: open ? "rotate(180deg)" : undefined }}
+          />
+        }
         onClick={() => setOpen(!open)}
       >
         {open ? t("收起") : label}
       </Button>
-      <Collapse expanded={open}>{children}</Collapse>
+      <Collapse id={id} expanded={open}>
+        {children}
+      </Collapse>
     </div>
   );
 }
@@ -174,7 +190,11 @@ export function useAction(online: boolean) {
       {step.summary}
       {step.plan && <Packages plan={step.plan} />}
 
-      {error && <Alert color="red">{msg(error)}</Alert>}
+      {error && (
+        <Alert color="red">
+          {msg(error)} {step.plan && t("请返回核对剩余组件后重试")}
+        </Alert>
+      )}
       <Group justify="end">
         <Button
           data-autofocus
@@ -185,7 +205,11 @@ export function useAction(online: boolean) {
         >
           {t("返回")}
         </Button>
-        <Button disabled={!online} loading={busy} onClick={confirm}>
+        <Button
+          disabled={!online || !!(step.plan && error)}
+          loading={busy}
+          onClick={confirm}
+        >
           {step.plan ? t("确认安装") : t("确认应用")}
         </Button>
       </Group>
@@ -230,7 +254,10 @@ export function Components({ online }: { online: boolean }) {
     refetch,
     isFetching,
   } = useQuery({ queryKey: ["components"], queryFn: status, staleTime: 0 });
-  const [selected, choose] = useState<string[] | null>(null);
+  const [selected, choose, reset] = useField<string[]>(
+    "settings/general/components",
+    [],
+  );
   const [failure, report] = useState("");
   const { run, modal, busy } = useAction(online);
   const features =
@@ -238,6 +265,24 @@ export function Components({ online }: { online: boolean }) {
       (g) =>
         selected?.includes(g.ID) && g.Packages.some((p) => !s.Installed[p]),
     ).map((g) => g.ID) ?? [];
+  useEffect(() => {
+    if (s && !error && selected.length !== features.length) choose(features);
+  }, [s, error, selected, features, choose]);
+  async function install() {
+    report("");
+    try {
+      await run(
+        features,
+        async () => {
+          await refetch();
+          reset();
+        },
+        reset,
+      );
+    } catch (e) {
+      report((e as Error).message);
+    }
+  }
   return (
     <Paper mt="md">
       <Stack>
@@ -253,31 +298,31 @@ export function Components({ online }: { online: boolean }) {
               locked = g.ID === "base" || full;
             return (
               <Group wrap="nowrap" key={g.ID}>
-                {selected && (
-                  <Checkbox
-                    aria-label={msg(labels[g.ID])}
-                    checked={locked || selected.includes(g.ID)}
-                    disabled={locked || busy}
-                    onChange={(e) =>
-                      choose(
-                        e.currentTarget.checked
-                          ? [...selected, g.ID]
-                          : selected.filter((v) => v !== g.ID),
-                      )
-                    }
-                  />
-                )}
+                <Checkbox
+                  id={"pkg-" + g.ID}
+                  aria-label={msg(labels[g.ID])}
+                  checked={full || selected.includes(g.ID)}
+                  disabled={locked || busy}
+                  onChange={(e) =>
+                    choose(
+                      e.currentTarget.checked
+                        ? [...selected, g.ID]
+                        : selected.filter((v) => v !== g.ID),
+                    )
+                  }
+                />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div className="package-row">
-                    <span>
+                    <label htmlFor={"pkg-" + g.ID}>
                       {msg(labels[g.ID])}
                       {g.ID === "base" && " (" + t("必需") + ")"}
-                    </span>
+                    </label>
                     <Text size="sm" c="dimmed">
+                      {!full && locked && t("请修复基础组件")}
                       {full ? t("已安装") : count + " / " + g.Packages.length}
                     </Text>
                   </div>
-                  <More label={t("查看软件包")}>
+                  <More context={msg(labels[g.ID])} label={t("查看软件包")}>
                     {g.Packages.map((p) => (
                       <div className="kv-row" key={p}>
                         <span>{p}</span>
@@ -293,51 +338,16 @@ export function Components({ online }: { online: boolean }) {
           })
         )}
         {failure && <Alert color="red">{msg(failure)}</Alert>}
-        <Group justify="end">
-          {selected && (
-            <Button
-              variant="default"
-              disabled={busy}
-              onClick={() => {
-                choose(null);
-                report("");
-              }}
-            >
-              {t("取消")}
-            </Button>
-          )}
-          <Button
-            disabled={
-              !!error ||
-              !s ||
-              isFetching ||
-              !online ||
-              busy ||
-              (selected !== null && !features.length)
-            }
-            onClick={async () => {
-              if (!selected) {
-                choose(Object.keys(labels).filter((id) => id !== "base"));
-                return;
-              }
+        {features.length > 0 && (
+          <ActionBar
+            reset={() => {
+              reset();
               report("");
-              try {
-                await run(
-                  features,
-                  async () => {
-                    await refetch();
-                    choose(null);
-                  },
-                  () => choose(null),
-                );
-              } catch (e) {
-                report((e as Error).message);
-              }
             }}
-          >
-            {selected ? t("继续") : t("安装组件")}
-          </Button>
-        </Group>
+            disabled={!online || busy || isFetching || !!error}
+            apply={install}
+          />
+        )}
         {modal()}
       </Stack>
     </Paper>

@@ -9,7 +9,7 @@ root = Path(__file__).resolve().parents[1] / "templates/docker"
 cli = [os.environ["COMPOSE_CLI"]] if "COMPOSE_CLI" in os.environ else ["docker", "compose"]
 expected = {
     "dockge": {"/app/data":"data", "/opt/docker":"/opt/docker", "/var/run/docker.sock":"/var/run/docker.sock"},
-    "qbittorrent": {"/config": "config", "/downloads_temp": "incomplete", "/storage": "/srv/volume/Downloads"},
+    "qbittorrent": {"/modcache":"modcache","/config": "config", "/downloads_temp": "incomplete", "/storage": "/srv/volume/Downloads"},
     "peerbanhelper": {"/app/data": "data"},
     "openlist": {"/opt/openlist/data": "data"},
 }
@@ -27,6 +27,8 @@ for name, paths in expected.items():
     assert {v["target"]: Path(v["source"]) for v in service["volumes"]} == {
         dest: directory / source for dest, source in paths.items()
     }
+    if name=="qbittorrent":
+        assert service["environment"]["DOCKER_MODS"]=="ghcr.io/vuetorrent/vuetorrent-lsio-mod:latest"
     if name == "dockge":
         assert service["environment"]["DOCKGE_STACKS_DIR"] == "/opt/docker"
     for volume in service["volumes"]:
@@ -36,7 +38,8 @@ qbit = root / "qbittorrent"
 config = configparser.ConfigParser()
 config.optionxform = str
 config.read(qbit / "qBittorrent.conf")
-assert list(config.sections()) == ["BitTorrent"]
+assert list(config.sections()) == ["BitTorrent","Preferences"]
+assert dict(config["Preferences"])=={r"WebUI\AlternativeUIEnabled":"true",r"WebUI\RootFolder":"/vuetorrent"}
 assert dict(config["BitTorrent"]) == {
     r"Session\DefaultSavePath": "/storage",
     r"Session\DisableAutoTMMByDefault": "false",

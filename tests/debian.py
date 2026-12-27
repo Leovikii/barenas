@@ -77,6 +77,12 @@ if presets:
     extra=tempfile.NamedTemporaryFile()
     extra.truncate(6 << 30)
     args += ["-drive",f"file={extra.name},format=raw,if=virtio"]
+    layer=Path(presets)/"vuetorrent.tar.gz"
+    mod=tempfile.NamedTemporaryFile()
+    mod.write(layer.read_bytes())
+    mod.truncate((layer.stat().st_size+511)//512*512)
+    mod.flush()
+    args += ["-drive",f"file={mod.name},format=raw,if=virtio,readonly=on"]
 with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm:
     def wait(marker, silent=False):
         deadline = time.monotonic() + (720 if presets and marker in (b"qbittorrent-ok", b"openlist-ok", b"peerbanhelper-ok", b"apps-ok") else 150)
@@ -199,8 +205,10 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                 for dev in ("vdd","vde","vdf","vdg"):
                     send(f"docker load -q -i /dev/{dev}; echo loaded-ok")
                     wait(b"loaded-ok")
+                send(f"head -c {layer.stat().st_size} /dev/vdi >/opt/vue.tar.gz; tar tzf /opt/vue.tar.gz | grep -qx vuetorrent/public/index.html; echo mod-ok")
+                wait(b"mod-ok")
                 # Only the isolated guest forces local images. Delegate to its real Compose plugin.
-                send("""mkdir -p /usr/local/lib/docker/cli-plugins; plugin=/usr/local/lib/docker/cli-plugins/docker-compose; printf '%s\\n' '#!/bin/sh' 'case "$*" in *" up -d --wait") set -- "$@" --pull never;; esac' 'exec /usr/libexec/docker/cli-plugins/docker-compose "$@"' >"$plugin"; chmod +x "$plugin"; echo plugin-ok""")
+                send("""mkdir -p /usr/local/lib/docker/cli-plugins; plugin=/usr/local/lib/docker/cli-plugins/docker-compose; printf '%s\\n' '#!/bin/sh' 'case "$*" in *"/opt/docker/qbittorrent/compose.yml up -d --wait") test -f /opt/docker/qbittorrent/modcache/vuetorrent.vuetorrent-lsio-mod.latest.tar.xz || cp /opt/vue.tar.gz /opt/docker/qbittorrent/modcache/vuetorrent.vuetorrent-lsio-mod.latest.tar.xz;; esac' 'case "$*" in *" up -d --wait") set -- "$@" --pull never;; esac' 'exec /usr/libexec/docker/cli-plugins/docker-compose "$@"' >"$plugin"; chmod +x "$plugin"; echo plugin-ok""")
                 wait(b"plugin-ok")
                 ui("deploy")
         if ups_only:
@@ -280,6 +288,9 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             paths="mountpoint /srv/pool; test -d /srv/pool/Downloads; test -d incomplete" if pool else "test -d /srv/data1/Downloads; test -d /srv/data2/qbittorrent/incomplete; test -d /srv/data1/openlist/storage; test ! -d incomplete"
             send(f"cd /opt/docker/qbittorrent; test -f config/qBittorrent/categories.json; test $(stat -c %u /opt/docker/openlist/data) = 1001; {paths}; echo paths-ok")
             wait(b"paths-ok")
+            if not pool:
+                from docker_errors import redeploy
+                redeploy(send,wait,passwd)
             send("systemctl stop barenas; echo independent-ok")
             wait(b"independent-ok")
             qbit_failed=False
@@ -295,6 +306,8 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                         simulate(secret.group(1).decode(),send,wait,pool=pool)
                     except Exception as error:
                         qbit_failed=True
+                        import traceback
+                        traceback.print_tb(error.__traceback__)
                         print("qBittorrent fixture failed",type(error).__name__,flush=True)
             send("""for port in 8080 5244 9898 5001; do for i in $(seq 1 120); do (echo >/dev/tcp/127.0.0.1/$port) 2>/dev/null && break; sleep 2; done; (echo >/dev/tcp/127.0.0.1/$port); echo listening-$port; done""")
             send("""docker compose exec -T dockge test -f /opt/docker/qbittorrent/compose.yml; for p in qbittorrent openlist peerbanhelper dockge; do cd /opt/docker/$p; docker compose ls | grep -F /opt/docker/$p/compose.yml; docker compose ps; test "$(docker inspect --format '{{.RestartCount}}' $(docker compose ps --status running -q))" = 0; done; echo apps-ok""")
@@ -379,12 +392,7 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                 print("PASS: SATA power-only query and recovery",flush=True)
                 assert api(path=path)["state"]=="正常" and api(path="services")["Standby"]==0
                 print("PASS: simulated standby, cached sample and live SMART recovery",flush=True)
-                for count,action in enumerate(("short","long"),1):
-                    result=api(dict(name=disk["name"],wwn=disk["wwn"],action=action),"health")
-                    assert result["state"]=="自检已启动", result
-                    records=api(path=path)["tests"]
-                    assert records==["Completed without error"]*count, records
-                    print("PASS: SATA self-test",action,records,flush=True)
+                api(dict(name=disk["name"],wwn=disk["wwn"],action="short"),"health",expected=405)
             if faults:
                 from storage_errors import exercise
                 exercise(send,wait,passwd)

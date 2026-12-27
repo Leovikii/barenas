@@ -9,6 +9,7 @@ import (
 )
 
 type Device struct {
+	Blocked        string   `json:"blocked,omitempty"`
 	CanFormat      bool     `json:"canFormat"`
 	Name           string   `json:"name"`
 	Type           string   `json:"type"`
@@ -52,7 +53,8 @@ func parseDevices(out []byte) ([]Device, error) {
 		devices = append(devices, d)
 	}
 	for i, d := range devices {
-		devices[i].CanFormat = d.canFormat(devices)
+		devices[i].Blocked = d.formatBlock(devices)
+		devices[i].CanFormat = devices[i].Blocked == ""
 	}
 	return devices, nil
 }

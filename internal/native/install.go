@@ -62,7 +62,7 @@ func Components(ctx context.Context) (Status, error) {
 func catalog(data string) Status {
 	s := Status{Groups: groups, Installed: map[string]bool{}, Features: map[string][]string{
 		"xfs": {"fdisk", "xfsprogs"}, "ext4": {"fdisk", "e2fsprogs"}, "pool": {"mergerfs"}, "health": {"smartmontools"},
-		"nut": {"nut-server", "nut-client"}, "samba": {"samba"}, "discovery": {"samba", "wsdd2"}, "idle": {"hd-idle"}, "wol": {"ethtool"}, "ping": {"iputils-ping"},
+		"nut": {"nut-server", "nut-client"}, "samba": {"samba"}, "discovery": {"wsdd2"}, "idle": {"hd-idle"}, "wol": {"ethtool"}, "ping": {"iputils-ping"},
 	}}
 	for _, g := range groups {
 		if g.ID != "base" {

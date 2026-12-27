@@ -150,19 +150,21 @@ async function main() {
       await install(i === 1 ? "xfs" : "ext4");
       await submit("预览");
       assert.equal(await dialog.getByText(/fstab/).count(), 0);
-      await page.getByLabel("输入完整 WWN 确认").fill("wrong");
-      assert(
-        await dialog.getByRole("button", { name: "确认格式化" }).isDisabled(),
-      );
-      await page.getByLabel("输入完整 WWN 确认").fill(disk.wwn);
-      await require("./draft.cjs")(page, page.getByLabel("输入完整 WWN 确认"));
+      assert.equal(await dialog.getByRole("textbox").count(), 0);
+      await dialog.getByText(disk.wwn, { exact: false }).waitFor();
+      await page.waitForSelector("button[data-autofocus]:focus");
+      await page.keyboard.press("Enter");
+      await submit("预览");
       await submit("确认格式化");
       await dialog.waitFor({ state: "hidden" });
       const after = await rows();
       assert.equal(after.find((d) => d.name === disk.name).canFormat, false);
       const part = after.find((d) => d.pkname === disk.name);
       assert.deepEqual(part.mountpoints, []);
-      await click("存储空间");
+      await page
+        .locator('[data-device="' + disk.name + '"]')
+        .getByRole("button", { name: "存储空间" })
+        .click();
       await mount(part, target);
       assert.equal(part?.fstype, i === 1 ? "xfs" : "ext4");
       assert.equal(part.pkname, disk.name);
@@ -293,9 +295,9 @@ async function main() {
     await dialog.waitFor({ state: "hidden" });
     await page.getByText("/srv/data2", { exact: true }).waitFor();
     console.log("PASS: pool updated");
-    await click("删除");
+    await click("解除合并");
 
-    await submit("确认删除合并空间");
+    await submit("确认解除合并");
     await dialog.waitFor({ state: "hidden" });
     assert.deepEqual(
       await (await page.request.get(url + "/api/v1/storage/pools")).json(),

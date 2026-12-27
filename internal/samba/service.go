@@ -44,13 +44,15 @@ func active(ctx context.Context, unit string) bool {
 func installed(path string) bool { _, err := os.Stat(path); return err == nil }
 func status(ctx context.Context) (State, string, string, error) {
 	s := State{Installed: installed("/usr/sbin/smbd"), DiscoveryInstalled: installed("/usr/sbin/wsdd2"), Users: []string{}, Shares: []Share{}, Targets: []storage.Target{}}
+	s.Discovery = s.DiscoveryInstalled && active(ctx, "wsdd2.service")
 	if !s.Installed {
+		s.Revision = fmt.Sprintf("%t:%t", s.DiscoveryInstalled, s.Discovery)
 		var err error
 		s.Targets, err = storage.Targets(ctx)
 		return s, "", "", err
 	}
 	s.Running, s.Failed = native.ServiceState(ctx, "smbd.service")
-	s.Discovery = s.DiscoveryInstalled && active(ctx, "wsdd2.service")
+
 	data, err := os.ReadFile(config)
 	if err != nil {
 		return s, "", "", errors.New("无法读取 smb.conf")
@@ -76,7 +78,7 @@ func status(ctx context.Context) (State, string, string, error) {
 	if err != nil {
 		return s, "", "", errors.New("无法核对挂载来源")
 	}
-	s.Revision = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%v:%t:%t", data, s.Users, s.Running, s.Discovery))))
+	s.Revision = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%v:%t:%t:%t", data, s.Users, s.Running, s.DiscoveryInstalled, s.Discovery))))
 	return s, string(data), base, nil
 }
 
@@ -114,7 +116,7 @@ func toggle(ctx context.Context, unit string, on bool) error {
 	return nil
 }
 func apply(ctx context.Context, s State, r Request, before, base string) error {
-	if !s.Installed {
+	if !s.Installed && r.Action != "discovery" {
 		return errors.New("未安装 Samba")
 	}
 	switch r.Action {

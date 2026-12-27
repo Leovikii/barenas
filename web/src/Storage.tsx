@@ -10,6 +10,7 @@ import {
   Button,
   Checkbox,
   NumberInput,
+  Text,
   TextInput,
   Select,
   Modal,
@@ -22,10 +23,30 @@ import {
   SegmentedControl,
 } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
-import { call, queries, refreshStorage } from "./api";
+import { Failure, call, queries, refreshStorage } from "./api";
 import { size } from "./size";
 
+const disabledReasons: Record<string, string> = {
+  system: "系统盘或交换设备无法格式化",
+  readonly: "只读",
+  mounted: "已挂载，仅支持格式化空白盘",
+  unknownfs: "已有其他文件系统，无法挂载或重新格式化",
+  filesystem: "已有文件系统，请在存储空间管理",
+  partition: "已有分区，不支持重新格式化",
+  identity: "无法核实唯一磁盘标识，请重新检测",
+  size: "磁盘容量不足 512 MiB",
+  unsupported: "仅支持空白物理盘",
+};
+const restrictions: Record<string, string> = {
+  pool: "请先移出成员或解除合并",
+  share: "请先解除文件共享",
+  container: "请通过 Docker 修改或移除以下容器挂载，停用容器仍会保留引用",
+  engine: "无法核对容器挂载，请先启动 Docker",
+  docker: "请恢复 Docker 连接后重试",
+  samba: "请检查 Samba 配置后重试",
+};
 type Device = {
+  blocked?: string;
   tran: string;
   canFormat: boolean;
   name: string;
@@ -57,6 +78,7 @@ async function devices(): Promise<Device[]> {
           "uuid",
           "fstype",
         ].every((k) => typeof d[k] === "string") &&
+        (d.blocked === undefined || typeof d.blocked === "string") &&
         typeof d.canFormat === "boolean" &&
         typeof d.ro === "boolean" &&
         Number.isFinite(d.size) &&
@@ -68,7 +90,11 @@ async function devices(): Promise<Device[]> {
   return rows;
 }
 
-type Props = { page: "storage" | "spaces"; online: boolean };
+type Props = {
+  navigate: (page: "spaces" | "shares" | "docker") => void;
+  page: "storage" | "spaces";
+  online: boolean;
+};
 type PlanPool = Pool & { mounts?: Volume[] };
 type Volume = {
   pool?: PlanPool;
@@ -123,7 +149,7 @@ function asVolume(d: Device): Volume {
     target: path ?? "/srv/disk_" + d.uuid.slice(0, 8),
   };
 }
-export default function Storage({ page, online }: Props) {
+export default function Storage({ page, online, navigate }: Props) {
   const { t, msg } = useLocale();
   const [selected, select] = useMemory<Volume | undefined>(
     page + "/selection",
@@ -152,6 +178,8 @@ export default function Storage({ page, online }: Props) {
     .map(asVolume);
   const editor = selected && (
     <VolumeEditor
+      navigate={navigate}
+      model={disks.find((d) => d.name === selected.name)?.model}
       options={options}
       volume={selected}
       close={() => select(undefined)}
@@ -240,11 +268,20 @@ export default function Storage({ page, online }: Props) {
                           !d.canFormat ||
                           !d.wwn) && (
                           <small>
-                            {d.ro
-                              ? t("只读")
-                              : paths.length
-                                ? t("请先卸载")
-                                : t("此磁盘受保护")}
+                            {msg(
+                              disabledReasons[d.blocked ?? ""] ??
+                                "无法确认安全，请重新检测",
+                            )}
+                            {(d.blocked === "filesystem" ||
+                              d.blocked === "mounted") && (
+                              <Button
+                                variant="subtle"
+                                size="compact-xs"
+                                onClick={() => navigate("spaces")}
+                              >
+                                {t("存储空间")}
+                              </Button>
+                            )}
                           </small>
                         )}
                       </div>
@@ -268,7 +305,7 @@ export default function Storage({ page, online }: Props) {
             <Stack>
               <HealthTools online={online} />
               {disks.length ? (
-                disks.map((d) => <Disk key={d.name} disk={d} online={online} />)
+                disks.map((d) => <Disk key={d.name} disk={d} />)
               ) : (
                 <EmptyState>{t("未发现物理磁盘")}</EmptyState>
               )}
@@ -279,18 +316,11 @@ export default function Storage({ page, online }: Props) {
     </>
   );
 }
-function Disk({ disk, online }: { disk: Device; online: boolean }) {
+function Disk({ disk }: { disk: Device }) {
   const { t, msg, locale } = useLocale();
   const { name, wwn, tran } = disk;
-  const [action, setAction] = useState("");
-  const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
   const supported = !!wwn && ["sata", "nvme"].includes(tran);
-  const {
-    data: h,
-    error,
-    isFetching,
-  } = useQuery({
+  const { data: h, error } = useQuery({
     queryKey: ["storage", "health", name, wwn],
     enabled: supported,
     staleTime: 60000,
@@ -327,17 +357,6 @@ function Disk({ disk, online }: { disk: Device; online: boolean }) {
       ? error.message
       : (h?.state ?? "读取中");
   const temp = h?.temp == null ? "—" : h.temp + " °C";
-  async function start() {
-    setBusy(true);
-    try {
-      setMessage((await call("health", "POST", { name, wwn, action })).state);
-    } catch (e) {
-      setMessage((e as Error).message);
-    } finally {
-      setAction("");
-      setBusy(false);
-    }
-  }
   return (
     <Paper>
       <div className="card-head">
@@ -406,7 +425,7 @@ function Disk({ disk, online }: { disk: Device; online: boolean }) {
               </div>
             )}
             {h.tests?.length > 0 && (
-              <More label={t("自检记录")}>
+              <More context={name} label={t("自检记录")}>
                 {h.tests.map((v: string, i: number) => (
                   <small key={i}>{v}</small>
                 ))}
@@ -420,42 +439,6 @@ function Disk({ disk, online }: { disk: Device; online: boolean }) {
           </div>
         </>
       )}
-      {supported && h && h.state !== "未安装 smartmontools" && (
-        <Group mt="md">
-          {["short", "long"].map((a) => (
-            <Button
-              key={a}
-              variant="default"
-              disabled={busy || !online || isFetching}
-              onClick={() => setAction(a)}
-            >
-              {a === "short" ? t("短测") : t("长测")}
-            </Button>
-          ))}
-        </Group>
-      )}
-      {message && <small role="status">{msg(message)}</small>}
-      <Modal
-        closeButtonProps={{ "aria-label": t("关闭窗口") }}
-        opened={!!action}
-        onClose={() => !busy && setAction("")}
-        title={action === "short" ? t("短测") : t("长测")}
-      >
-        {t("自检可能唤醒 /dev/{name}。").replace("{name}", () => name)}
-        <Group justify="flex-end" mt="md">
-          <Button
-            data-autofocus
-            variant="default"
-            disabled={busy}
-            onClick={() => setAction("")}
-          >
-            {t("取消")}
-          </Button>
-          <Button loading={busy} disabled={!online} onClick={start}>
-            {t("开始自检")}
-          </Button>
-        </Group>
-      </Modal>
     </Paper>
   );
 }
@@ -528,7 +511,12 @@ function Spaces({
               </Badge>
             </Group>
           </div>
-          {p.mounted && capacity(p.target)}
+          {p.mounted ? (
+            capacity(p.target)
+          ) : (
+            <small>{t("请先恢复成员挂载和合并空间")}</small>
+          )}
+          <small>{t("卸载成员前请先移出成员或解除合并")}</small>
           <Group mt="sm" gap="lg">
             <b>
               {t("成员")} ({p.members.length})
@@ -538,6 +526,9 @@ function Spaces({
               {t("最少保留")} {p.minimum} GiB
             </span>
           </Group>
+          <Text size="sm" c="dimmed">
+            {t("卸载成员前，请先编辑移出成员或解除合并")}
+          </Text>
           {p.members.map((path) => {
             const disk = mounted.find((m) => m.target === path);
             return (
@@ -556,7 +547,7 @@ function Spaces({
                 disabled={!online || !p.mounted}
                 onClick={() => select(merged(a, p))}
               >
-                {a === "update" ? t("编辑") : t("删除")}
+                {a === "update" ? t("编辑") : t("解除合并")}
               </Button>
             ))}
           </Group>
@@ -592,6 +583,8 @@ function Spaces({
   );
 }
 function VolumeEditor({
+  navigate,
+  model,
   options,
   volume,
   close,
@@ -599,6 +592,8 @@ function VolumeEditor({
 }: {
   options: Volume[];
   volume: Volume;
+  navigate: Props["navigate"];
+  model?: string;
   close: () => void;
   online: boolean;
 }) {
@@ -608,7 +603,7 @@ function VolumeEditor({
     volume,
   );
   const [token, setToken] = useState("");
-  const [confirm, setConfirm] = useState("");
+  const [blocks, setBlocks] = useState<Failure["blocks"]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const review = useAction(online);
@@ -645,7 +640,7 @@ function VolumeEditor({
     : plan.action === "update"
       ? t("编辑合并空间")
       : plan.action === "delete"
-        ? t("删除合并空间")
+        ? t("解除合并")
         : format
           ? t("格式化")
           : unmount
@@ -654,6 +649,7 @@ function VolumeEditor({
   async function submit() {
     setBusy(true);
     setError("");
+    setBlocks([]);
     try {
       const finish = async () => {
         await refreshStorage();
@@ -661,7 +657,7 @@ function VolumeEditor({
         close();
       };
       if (token) {
-        await call("storage/apply", "POST", { token, confirm }, true);
+        await call("storage/apply", "POST", { token }, true);
         await finish();
         notify();
       } else if (format) {
@@ -685,8 +681,8 @@ function VolumeEditor({
       }
     } catch (e) {
       setError((e as Error).message);
+      if (e instanceof Failure) setBlocks(e.blocks);
       setToken("");
-      setConfirm("");
     } finally {
       setBusy(false);
     }
@@ -710,7 +706,6 @@ function VolumeEditor({
     if (review.panel) review.back();
     else if (token) {
       setToken("");
-      setConfirm("");
     } else cancel();
   }
   const form = (
@@ -858,26 +853,30 @@ function VolumeEditor({
               />
               <NumberInput
                 label={t("最小剩余空间")}
+                step={10}
+                max={1048576}
                 suffix=" GiB"
                 allowNegative={false}
                 allowDecimal={false}
                 min={0}
                 disabled={busy}
-                value={pool.minimum}
-                onChange={(v) => change({ minimum: Number(v) })}
+                value={Number.isFinite(pool.minimum) ? pool.minimum : ""}
+                onChange={(v) =>
+                  change({ minimum: v === "" ? NaN : Number(v) })
+                }
               />
             </>
           ) : (
             <>
               <b>{pool.target}</b>
-              {existing.map((path) => (
-                <div key={path}>
-                  {t("复用")} — {path}
-                </div>
-              ))}
-              <div>
-                {msg(policyName(pool.policy))} — {pool.minimum} GiB
-              </div>
+              {existing.map((path) => {
+                const disk = options.find((v) => v.target === path);
+                return (
+                  <div key={path}>
+                    {t("保留独立挂载")} {path} {disk ? size(disk.size) : "—"}
+                  </div>
+                );
+              })}
               <Alert color="yellow">
                 {t("将中断合并空间访问，原盘文件保留")}
               </Alert>
@@ -889,10 +888,15 @@ function VolumeEditor({
           {plan.name && (
             <>
               <div className="kv-row">
-                <b>/dev/{plan.name}</b>
+                <b>
+                  {model} /dev/{plan.name}
+                </b>
                 {size(plan.size)}
               </div>
-              <code>{plan.id}</code>
+              <code>
+                {format ? "WWN " : ""}
+                {plan.id}
+              </code>
               {format && !token ? (
                 <Select
                   label={t("文件系统")}
@@ -936,12 +940,6 @@ function VolumeEditor({
           {token && (
             <>
               <Alert color="red">{t("格式化将清除盘上数据，无法撤销")}</Alert>
-              <TextInput
-                label={t("输入完整 WWN 确认")}
-                disabled={busy}
-                value={confirm}
-                onChange={(e) => setConfirm(e.currentTarget.value)}
-              />
             </>
           )}
           {unmount && (
@@ -950,10 +948,50 @@ function VolumeEditor({
         </>
       )}
 
+      {plan.action === "update" &&
+        volume.pool?.members.some((m) => !existing.includes(m)) && (
+          <Alert color="yellow">
+            {t("移出后无法从合并路径访问该成员上的文件")}
+          </Alert>
+        )}
       {plan.action === "update" && (
         <Alert color="yellow">{t("将中断合并空间访问，原盘文件保留")}</Alert>
       )}
-      {error && <Alert color="red">{msg(error)}</Alert>}
+      {blocks.length ? (
+        <Alert color="red">
+          {blocks.map(({ code, name, path }, i) => (
+            <div key={i}>
+              {msg(restrictions[code] ?? error)} {name} {path}
+            </div>
+          ))}
+          {blocks.some((b) => b.code === "share") && (
+            <Button
+              variant="subtle"
+              onClick={() => {
+                cancel();
+                navigate("shares");
+              }}
+            >
+              {t("文件共享")}
+            </Button>
+          )}
+          {blocks.some((b) =>
+            ["engine", "docker", "container"].includes(b.code),
+          ) && (
+            <Button
+              variant="subtle"
+              onClick={() => {
+                cancel();
+                navigate("docker");
+              }}
+            >
+              Docker
+            </Button>
+          )}
+        </Alert>
+      ) : (
+        error && <Alert color="red">{msg(error)}</Alert>
+      )}
       {invalidPool && dirty && pool?.members.length !== 0 && (
         <Alert color="yellow">{t("请核对成员数量和挂载点")}</Alert>
       )}
@@ -976,9 +1014,7 @@ function VolumeEditor({
               (!dirty ||
                 (format
                   ? !plan.fs
-                  : !valid(plan.target) ||
-                    (pool ? invalidPool : !plan.name)))) ||
-            (!!token && confirm !== plan.id)
+                  : !valid(plan.target) || (pool ? invalidPool : !plan.name))))
           }
           onClick={submit}
         >

@@ -134,7 +134,7 @@ func changeMount(ctx context.Context, before, after string, v Volume) error {
 		stopped := v
 		stopped.Action = "unmount"
 		if !native.Systemctl(ctx, "stop", unit) || !mountMatches(stopped) {
-			return errors.New("卸载失败，请检查占用和依赖")
+			return errors.New("卸载失败，请关闭占用文件的程序后重试")
 		}
 	} else {
 		if err = prepareMount(ctx, v); err != nil {

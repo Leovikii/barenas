@@ -26,3 +26,15 @@ func TestMount(t *testing.T) {
 		t.Fatal("unexpected mount selection")
 	}
 }
+func TestInternalLinks(t *testing.T) {
+	for _, name := range []string{"lo", "docker0", "br-0123456789ab", "veth12"} {
+		if !internalLink(name) {
+			t.Fatal(name)
+		}
+	}
+	for _, name := range []string{"enp1s0", "br-home", "bond0", "vlan10"} {
+		if internalLink(name) {
+			t.Fatal(name)
+		}
+	}
+}

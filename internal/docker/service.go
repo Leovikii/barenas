@@ -17,17 +17,19 @@ import (
 )
 
 type Request struct {
-	Action, Template, Disk, Cache string
+	Action, Template, Disk, Cache, Revision string
 }
 type Item struct {
-	Name, State, Ports string
-	project, service   string
+	Name, State, Ports     string
+	project, service, file string
+	App                    string `json:",omitempty"`
 }
 type State struct {
 	Stage                                 string `json:",omitempty"`
 	Installed, Running, Failed, ListError bool
 	Containers                            []Item
 	Presets                               map[string]string
+	Settings                              map[string]Settings
 	Targets                               []storage.Target
 	Space                                 map[string]uint64
 	Error                                 string
@@ -126,12 +128,38 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 				s.Containers = []Item{}
 			}
 		}
-		if r.Action == "list" {
-			return nil
-		}
 		s.Presets = map[string]string{}
 		for _, name := range names {
-			s.Presets[name] = status(name, s.Containers)
+			if r.Action == "list" {
+				if containerStatus(name, s.Containers) != "deployed" {
+					continue
+				}
+				s.Presets[name] = "deployed"
+			} else {
+				s.Presets[name] = status(name, s.Containers)
+			}
+			if s.Presets[name] != "deployed" {
+				continue
+			}
+			old, settings, ok := current(name)
+			if !ok {
+				s.Presets[name] = "conflict"
+				continue
+			}
+			for i, c := range s.Containers {
+				if c.project == name && c.service == name {
+					s.Containers[i].App = name
+				}
+			}
+			if r.Action == "presets" && settings.Revision != "" && (name == "qbittorrent" || name == "openlist") && old.matchesMounts(ctx, s.Containers) {
+				if s.Settings == nil {
+					s.Settings = map[string]Settings{}
+				}
+				s.Settings[name] = settings
+			}
+		}
+		if r.Action == "list" {
+			return nil
 		}
 		s.Targets, err = storage.Targets(ctx)
 		s.Space = map[string]uint64{}
@@ -159,7 +187,7 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 			}
 		}
 		return nil
-	case "deploy":
+	case "deploy", "redeploy":
 	default:
 		return invalid
 	}
@@ -179,10 +207,13 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 	if err != nil {
 		return err
 	}
+	if r.Action == "redeploy" {
+		return p.redeploy(ctx, r, targets, items, progress)
+	}
 	if status(p.name, items) != "" {
 		return conflict
 	}
-	paths, e := p.validate(ctx, targets)
+	paths, e := p.validate(ctx, targets, nil)
 	if e != nil {
 		return e
 	}
@@ -200,18 +231,20 @@ func status(name string, items []Item) string {
 	return ""
 }
 func containerStatus(name string, items []Item) string {
+	state := ""
 	for _, item := range items {
 		if item.project == name || item.Name == name || item.Name == name+"-"+name+"-1" {
-			if item.project == name && item.service == name {
-				return "deployed"
+			if state == "" && item.project == name && item.service == name && item.file == root+name+"/compose.yml" {
+				state = "deployed"
+				continue
 			}
 			return "conflict"
 		}
 	}
-	return ""
+	return state
 }
 func containers(ctx context.Context) ([]Item, error) {
-	out, err := exec.CommandContext(ctx, "/usr/bin/docker", "ps", "-a", "--format", `[{{json .Names}},{{json .State}},{{json .Ports}},{{json (.Label "com.docker.compose.project")}},{{json (.Label "com.docker.compose.service")}}]`).Output()
+	out, err := exec.CommandContext(ctx, "/usr/bin/docker", "ps", "-a", "--format", `[{{json .Names}},{{json .State}},{{json .Ports}},{{json (.Label "com.docker.compose.project")}},{{json (.Label "com.docker.compose.service")}},{{json (.Label "com.docker.compose.project.config_files")}}]`).Output()
 	if err != nil {
 		return nil, errors.New("无法读取容器列表")
 	}
@@ -221,7 +254,7 @@ func parseContainers(out string) ([]Item, error) {
 	items := []Item{}
 	for line := range strings.Lines(out) {
 		var row []string
-		if json.Unmarshal([]byte(line), &row) != nil || len(row) != 5 || row[0] == "" {
+		if json.Unmarshal([]byte(line), &row) != nil || len(row) != 6 || row[0] == "" {
 			return nil, errors.New("无法读取容器列表")
 		}
 		var ports []string
@@ -230,7 +263,7 @@ func parseContainers(out string) ([]Item, error) {
 				ports = append(ports, port)
 			}
 		}
-		items = append(items, Item{row[0], row[1], strings.Join(ports, ", "), row[3], row[4]})
+		items = append(items, Item{row[0], row[1], strings.Join(ports, ", "), row[3], row[4], row[5], ""})
 	}
 	slices.SortFunc(items, func(a, b Item) int { return strings.Compare(a.Name, b.Name) })
 	return items, nil

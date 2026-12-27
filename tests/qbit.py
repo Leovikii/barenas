@@ -68,6 +68,20 @@ def simulate(password,send,wait,base="",restart=None,full=False,pool=False):
     if base:
         from pathlib import Path
     prefs=json.loads(api("app/preferences"))
+    if not base:
+        conn=HTTPConnection("127.0.0.1",8080,timeout=30)
+        conn.request("GET","/",headers=headers)
+        html=conn.getresponse().read()
+        assert b"vuetorrent" in html.lower(),html[:100]
+        assert prefs["alternative_webui_enabled"] and prefs["alternative_webui_path"]=="/vuetorrent"
+        asset=re.search(rb'src="\.(/assets/[^"]+\.js)"',html)
+        assert asset
+        conn=HTTPConnection("127.0.0.1",8080,timeout=30)
+        conn.request("GET",asset.group(1).decode(),headers=headers)
+        response=conn.getresponse()
+        assert response.status==200 and "javascript" in response.getheader("Content-Type") and len(response.read())>100
+        conn.close()
+        print("PASS VueTorrent WebUI, static asset and authenticated API",flush=True)
     categories=json.loads(api("torrents/categories"))
     print("qbit",api("app/version"),{k:prefs.get(k) for k in ("save_path","temp_path","temp_path_enabled","auto_tmm_enabled")},list(categories),flush=True)
     assert prefs["temp_path_enabled"] and prefs["temp_path"].rstrip("/")==base+"/downloads_temp"

@@ -149,13 +149,16 @@ async function main() {
     } else {
       await page.getByText("市电供电").waitFor();
       await page.getByText("98%").waitFor();
-      const protection = page.getByRole("switch", { name: "附加保护" });
-      if (!(await protection.isChecked())) await protection.click();
+      const select = page.getByRole("combobox", { name: "附加关机条件" });
+      await select.click();
+      await page.getByRole("option", { name: "断电持续时间" }).click();
       await page.getByLabel("断电延时（秒）").fill("900");
       await require("./draft.cjs")(page, page.getByLabel("断电延时（秒）"));
+      await select.click();
+      await page.getByRole("option", { name: "剩余电量" }).click();
       await page.getByLabel("剩余电量（%）").fill("10");
       await apply();
-      if (!(await protection.isChecked())) throw Error("protection disabled");
+      await page.getByLabel("剩余电量（%）").waitFor();
       await click("系统设置");
       await page.getByRole("tab", { name: "系统维护" }).click();
       await page.getByText("SSD TRIM", { exact: true }).waitFor();

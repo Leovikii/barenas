@@ -57,3 +57,13 @@ func TestOnline(t *testing.T) {
 		}
 	}
 }
+func TestSingleCondition(t *testing.T) {
+	r := Request{Device: "ups", Charge: 10, Delay: 900}
+	if _, err := r.config(); err != nil || r.singleCondition() {
+		t.Fatal("existing combination should be readable only")
+	}
+	r.Delay = 0
+	if !r.singleCondition() {
+		t.Fatal("charge")
+	}
+}

@@ -38,7 +38,11 @@ func (p project) deploy(ctx context.Context, paths []string, targets []storage.T
 		if rel, ok := strings.CutPrefix(path, dir+"/"); ok {
 			path = stage + "/" + rel
 		}
-		if err := checkDirectory(ctx, path, uid, true, stage, targets); err != nil {
+		owner := uid
+		if p.name == "qbittorrent" && path == stage+"/modcache" {
+			owner = 0
+		}
+		if err := checkDirectory(ctx, path, owner, true, stage, targets); err != nil {
 			return err
 		}
 	}
@@ -69,7 +73,7 @@ func (p project) deploy(ctx context.Context, paths []string, targets []storage.T
 	up, cancel := context.WithTimeout(ctx, 185*time.Second)
 	defer cancel()
 	if _, err = p.run(up, "up", "-d", "--wait"); err == nil {
-		return nil
+		return p.checkUI(up)
 	}
 	rollback, stop := native.Rollback()
 	defer stop()

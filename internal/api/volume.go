@@ -45,7 +45,7 @@ func (s *Server) volume(w http.ResponseWriter, r *http.Request) {
 	owner := key(r)
 	previewing := r.URL.Path == "/storage/preview"
 	if r.URL.Path == "/storage/apply" {
-		var body struct{ Token, Confirm string }
+		var body struct{ Token string }
 		if !input(w, r, &body) {
 			return
 		}
@@ -58,12 +58,11 @@ func (s *Server) volume(w http.ResponseWriter, r *http.Request) {
 		}
 		valid := s.auth.Sessions[owner].After(time.Now())
 		s.mu.Unlock()
-		if !valid || !ok || !p.expiry.After(time.Now()) || body.Confirm != p.operation.Volume.ID {
+		if !valid || !ok || !p.expiry.After(time.Now()) {
 			fail(w, 409, "操作已过期或确认不匹配，请重新预览")
 			return
 		}
 		op = p.operation
-		op.Confirm = body.Confirm
 	} else if !input(w, r, &op.Volume) {
 		return
 	}
@@ -83,7 +82,7 @@ func (s *Server) volume(w http.ResponseWriter, r *http.Request) {
 		log.Printf("存储操作 %s 成功=%t", op.Volume.Action, result.Error == "")
 	}
 	if result.Error != "" {
-		fail(w, 409, result.Error)
+		send(w, 409, result)
 		return
 	}
 	if !previewing {

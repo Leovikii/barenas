@@ -356,6 +356,7 @@ function Idle({
         }}
       />
       <NumberInput
+        step={10}
         aria-label={d.Name + " " + t("空闲时间（分钟）")}
         min={1}
         clampBehavior="none"
@@ -450,23 +451,30 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
             />
 
             <NumberInput
+              step={10}
               min={5}
               max={1440}
               allowNegative={false}
               allowDecimal={false}
               label={t("连续空闲（分钟）")}
-              value={plan.Idle}
+              value={plan.Idle || ""}
               onChange={(v) =>
                 Number.isFinite(Number(v)) && adjust({ Idle: Number(v) })
               }
             />
             <NumberInput
+              step={10}
               min={1}
               max={60}
+              error={
+                plan.Interval > plan.Idle
+                  ? t("检查间隔不能超过连续空闲时间")
+                  : undefined
+              }
               allowNegative={false}
               allowDecimal={false}
               label={t("检查间隔（分钟）")}
-              value={plan.Interval}
+              value={plan.Interval || ""}
               onChange={(v) =>
                 Number.isFinite(Number(v)) && adjust({ Interval: Number(v) })
               }
@@ -551,6 +559,7 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
                   !plan.Until ||
                   !plan.WakeTime ||
                   plan.Idle < 5 ||
+                  plan.Interval > plan.Idle ||
                   plan.Interval < 1)) ||
               (enabled &&
                 !s.Wake &&
