@@ -15,7 +15,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { call } from "./api";
-import { useReview } from "./Components";
+import { useAction } from "./Components";
 import { ServiceHeader, useUnloadWarning } from "./draft";
 import { useLocale } from "./locale";
 import { useLocations, type Target } from "./spaces";
@@ -97,7 +97,7 @@ export default function Docker({
     queryFn: () => read(presets),
     staleTime: 0,
   });
-  const review = useReview(online);
+  const review = useAction(online);
   const [template, choose] = useState<keyof typeof apps>();
   const progress = stage && online && (
     <Group role="status">
@@ -120,10 +120,8 @@ export default function Docker({
       ? { Action: "deploy", Template, Disk, Cache }
       : { Action: s.Running ? "disable" : "enable" };
     try {
-      await review.review(
+      await review.run(
         Template || !s.Installed ? ["docker"] : [],
-        Template ? "docker" : "",
-        body,
         async () => {
           try {
             await call("docker", "POST", body, true);
@@ -135,17 +133,9 @@ export default function Docker({
         async () => {
           await refetch({ cancelRefetch: false });
         },
-        Template === "dockge" ? (
-          <Alert color="yellow">
-            {t(
-              "Dockge 通过 Docker socket 获得宿主机 root 权限。部署后立即创建管理员。",
-            )}
-          </Alert>
-        ) : Template ? undefined : s.Running ? (
-          t("停止 Docker 会影响运行中的容器")
-        ) : (
-          t("启动 Docker")
-        ),
+        !Template && s.Running
+          ? t("停止 Docker 会影响运行中的容器")
+          : undefined,
       );
     } catch (e) {
       report((e as Error).message);
@@ -233,9 +223,7 @@ export default function Docker({
                       }
                       onClick={() => {
                         report("");
-                        if (key === "qbittorrent" || key === "openlist")
-                          choose(key);
-                        else void submit(key);
+                        choose(key as keyof typeof apps);
                       }}
                     >
                       {t("部署")}
@@ -247,7 +235,7 @@ export default function Docker({
           </Paper>
         )}
       </Tabs.Panel>
-      {!review.panel && progress}
+      {!template && !review.panel && progress}
       {review.modal(
         template
           ? {
@@ -329,9 +317,22 @@ function Paths({
     );
   }
   const q = template === "qbittorrent",
-    o = !q;
+    o = template === "openlist";
   return (
     <Stack>
+      <code style={{ overflowWrap: "anywhere" }}>
+        /opt/docker/{template}/compose.yml
+      </code>
+      <Text size="sm">
+        {t("默认端口")} {info[template][1]}
+      </Text>
+      {template === "dockge" && (
+        <Alert color="yellow">
+          {t(
+            "Dockge 通过 Docker socket 获得宿主机 root 权限。部署后立即创建管理员。",
+          )}
+        </Alert>
+      )}
       {q && mount(t("下载目录"), disk, setDownload, "/Downloads")}
       {q &&
         mount(
@@ -346,7 +347,7 @@ function Paths({
         mount(t("本地存储"), local, setLocal, "/openlist/storage", t("不挂载"))}
       {message && <Alert color="red">{msg(message)}</Alert>}
       <Group justify="end">
-        <Button variant="default" onClick={cancel}>
+        <Button variant="default" disabled={disabled} onClick={cancel}>
           {t("取消")}
         </Button>
         <Button
@@ -357,7 +358,7 @@ function Paths({
           }
           onClick={() => submit(template, q ? disk : local, q ? cache : "")}
         >
-          {t("预览")}
+          {t("确认部署")}
         </Button>
       </Group>
     </Stack>

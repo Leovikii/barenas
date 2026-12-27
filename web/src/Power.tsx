@@ -1,5 +1,5 @@
 import { LoadingState, EmptyState } from "./feedback";
-import { useReview } from "./Components";
+import { useAction } from "./Components";
 import { useLocale } from "./locale";
 import { useField, ActionBar } from "./draft";
 import {
@@ -33,7 +33,6 @@ const defaults = {
   Idle: 30,
   Interval: 5,
   Hosts: "",
-  KeepSeeding: false,
   WakeTime: "08:00",
   Days: "1234567",
 };
@@ -109,7 +108,7 @@ export default function Power({
     refetch,
   } = useQuery({ queryKey: ["storage", "power"], queryFn: read, staleTime: 0 });
 
-  const review = useReview(online);
+  const review = useAction(online);
   const [message, report] = useState("");
   if (!s)
     return error ? (
@@ -120,18 +119,13 @@ export default function Power({
   const disabled = !online || review.busy;
   const save: Submit = async (changes, reset) => {
     report("");
-    const previews = changes
-      .map((c) => c.body)
-      .filter((b) => ["idle", "auto", "wol"].includes(b.Action));
     try {
       const done: string[] = [];
-      await review.review(
+      await review.run(
         [...new Set(changes.flatMap((c) => (c.feature ? [c.feature] : [])))],
-        previews.length ? "power" : "",
-        previews,
         async () => {
           try {
-            for (const { body, summary } of changes.slice(done.length)) {
+            for (const { body, summary } of changes) {
               if (body.Action === "hold" && changes.length > 1) {
                 const current = await read();
                 const requested = changes[0].body.Schedule;
@@ -156,8 +150,14 @@ export default function Power({
             reset();
           } catch (e) {
             if (done.length) {
-              report(t("已应用") + " " + done.join(", "));
               reset();
+              throw new Error(
+                t("已应用") +
+                  " " +
+                  done.join(", ") +
+                  " — " +
+                  msg((e as Error).message),
+              );
             }
             throw e;
           } finally {
@@ -167,7 +167,6 @@ export default function Power({
         async () => {
           await refetch();
         },
-        changes.map(({ summary }, i) => <Text key={i}>{summary}</Text>),
       );
     } catch (e) {
       report((e as Error).message);
@@ -453,18 +452,24 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
             <NumberInput
               min={5}
               max={1440}
+              allowNegative={false}
               allowDecimal={false}
               label={t("连续空闲（分钟）")}
               value={plan.Idle}
-              onChange={(v) => adjust({ Idle: Number(v) })}
+              onChange={(v) =>
+                Number.isFinite(Number(v)) && adjust({ Idle: Number(v) })
+              }
             />
             <NumberInput
               min={1}
               max={60}
+              allowNegative={false}
               allowDecimal={false}
               label={t("检查间隔（分钟）")}
               value={plan.Interval}
-              onChange={(v) => adjust({ Interval: Number(v) })}
+              onChange={(v) =>
+                Number.isFinite(Number(v)) && adjust({ Interval: Number(v) })
+              }
             />
           </div>
 
@@ -476,11 +481,6 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
               onChange={(e) => adjust({ Hosts: e.currentTarget.value })}
             />
           </div>
-          <Switch
-            label={t("做种时保持开机")}
-            checked={plan.KeepSeeding}
-            onChange={() => adjust({ KeepSeeding: !plan.KeepSeeding })}
-          />
           <div className="settings-grid">
             <TextInput
               type="time"

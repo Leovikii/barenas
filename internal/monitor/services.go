@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"barenas/internal/native"
 	"context"
 	"os"
 	"os/exec"
@@ -22,7 +23,7 @@ type Services struct {
 
 func Capacity(path string) *Root {
 	var fs syscall.Statfs_t
-	if syscall.Statfs(path, &fs) != nil {
+	if syscall.Statfs(path, &fs) != nil || fs.Bsize <= 0 || fs.Bfree > fs.Blocks {
 		return nil
 	}
 	return &Root{(fs.Blocks - fs.Bfree) * uint64(fs.Bsize), fs.Bavail * uint64(fs.Bsize)}
@@ -55,6 +56,9 @@ func Summary(ctx context.Context) Services {
 		if e == nil {
 			for _, line := range strings.Split(string(b), "\n") {
 				if f := strings.Fields(line); len(f) > 0 && strings.HasSuffix(f[0], ".service") {
+					if f[0] == "hd-idle.service" && native.IdleDisabled(read("/etc/default/hd-idle")) {
+						continue
+					}
 					s.Failed = append(s.Failed, strings.TrimSuffix(f[0], ".service"))
 				}
 			}

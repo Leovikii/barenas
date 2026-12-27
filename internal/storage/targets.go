@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"barenas/internal/native"
 	"context"
 	"errors"
 	"os"
@@ -62,7 +63,7 @@ func checkConsumers(ctx context.Context, target string) error {
 	_, engine := os.Stat("/usr/bin/dockerd")
 	_, socket := os.Stat("/run/docker.sock")
 	if !os.IsNotExist(engine) || !os.IsNotExist(socket) {
-		if socket != nil || exec.CommandContext(ctx, "/usr/bin/systemctl", "is-active", "--quiet", "docker.service").Run() != nil {
+		if socket != nil || !native.Systemctl(ctx, "is-active", "--quiet", "docker.service") {
 			return errors.New("无法核对容器挂载，请先启动 Docker")
 		}
 		ids, err := exec.CommandContext(ctx, "/usr/bin/docker", "ps", "-aq").Output()

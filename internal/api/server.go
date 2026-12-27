@@ -2,13 +2,9 @@ package api
 
 import (
 	"barenas/internal/config"
-	"barenas/internal/docker"
 	"barenas/internal/monitor"
 	"barenas/internal/native"
-	"barenas/internal/power"
-	"barenas/internal/samba"
 	"barenas/internal/storage"
-	"barenas/internal/ups"
 	"context"
 	"encoding/json"
 	"errors"
@@ -31,6 +27,9 @@ type Server struct {
 	dir             string
 	files           fs.FS
 	mu              sync.Mutex
+	passwordMu      sync.Mutex
+	followers       chan struct{}
+	shuttingDown    <-chan struct{}
 	sample          monitor.Snapshot
 	changed         chan struct{}
 	auth            auth
@@ -46,7 +45,7 @@ func New(dir string, files fs.FS) (*Server, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	s := &Server{dir: dir, files: files, changed: make(chan struct{})}
+	s := &Server{followers: make(chan struct{}, 2), dir: dir, files: files, changed: make(chan struct{})}
 	path := s.path("account")
 	err := config.Read(path, &s.auth.account)
 	if errors.Is(err, os.ErrNotExist) {
@@ -90,6 +89,7 @@ func (s *Server) Run(ctx context.Context, socket string) error {
 		return fmt.Errorf("WebUI 监听 %s 失败: %w", Address, err)
 	}
 	defer tcp.Close()
+	s.shuttingDown = ctx.Done()
 	local := server(s.localHandler())
 	web := server(s.handler())
 	defer local.Close()
@@ -108,7 +108,9 @@ func (s *Server) Run(ctx context.Context, socket string) error {
 	for {
 		select {
 		case <-ctx.Done():
-			return nil
+			stop, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			return errors.Join(local.Shutdown(stop), web.Shutdown(stop))
 		case err := <-done:
 			return err
 		case <-ticker.C:
@@ -219,23 +221,6 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /docker", s.docker)
 	mux.HandleFunc("GET /shares", s.shares)
 	mux.HandleFunc("POST /shares", s.shares)
-	mux.HandleFunc("POST /preview/{module}", func(w http.ResponseWriter, r *http.Request) {
-		name := r.PathValue("module")
-		req := map[string]any{"docker": &docker.Request{}, "samba": &samba.Request{}, "power": &power.Request{}, "ups": &ups.Request{}}[name]
-		if req == nil || config.Decode(http.MaxBytesReader(w, r.Body, 131072), req) != nil {
-			fail(w, 400, "请求格式错误")
-			return
-		}
-		var changes native.Changes
-		if !helper(w, r, map[string]any{"Preview": true, name: req}, &changes, 30*time.Second) {
-			return
-		}
-		if changes.Error != "" {
-			fail(w, 409, changes.Error)
-			return
-		}
-		send(w, 200, changes)
-	})
 	mux.HandleFunc("GET /components", func(w http.ResponseWriter, r *http.Request) {
 		status, err := native.Components(r.Context())
 		if err != nil {
@@ -246,8 +231,9 @@ func (s *Server) handler() http.Handler {
 	})
 	mux.HandleFunc("POST /components", func(w http.ResponseWriter, r *http.Request) {
 		var result storage.Result
-		s.manage(w, r, "components", &native.Selection{}, &result, &result.Error)
+		s.manage(w, r, "components", &native.Selection{}, nil, &result, &result.Error)
 	})
+	mux.HandleFunc("POST /storage", s.volume)
 	mux.HandleFunc("POST /storage/preview", s.volume)
 	mux.HandleFunc("POST /storage/apply", s.volume)
 	mux.HandleFunc("GET /health", s.health)
@@ -342,6 +328,8 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		}
 		select {
 		case <-r.Context().Done():
+			return
+		case <-s.shuttingDown:
 			return
 		case <-signal:
 		}

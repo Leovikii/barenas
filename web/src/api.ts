@@ -53,20 +53,24 @@ export async function call(
     },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(
-      path === "components" ||
-        path.startsWith("preview/") ||
-        path.startsWith("storage/") ||
-        path === "shares" ||
-        path === "power" ||
-        path === "ups" ||
-        path === "docker"
-        ? 240000
-        : 15000,
+      path === "components" && method === "POST"
+        ? 635000
+        : path.startsWith("storage") ||
+            path === "shares" ||
+            path === "power" ||
+            path === "ups" ||
+            path.startsWith("docker")
+          ? 240000
+          : 15000,
     ),
   });
   if (res.status === 204) return;
-  const data = await res.json();
-  if (!res.ok) throw new Failure(res.status, data?.error ?? "设置已更新");
+  const data = await res.json().catch(() => null);
+  if (!res.ok || data === null)
+    throw new Failure(
+      res.status,
+      typeof data?.error === "string" && data.error ? data.error : "请求失败",
+    );
   return data;
 }
 export function snapshot(x: Snapshot): Snapshot {

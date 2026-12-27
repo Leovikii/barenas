@@ -67,7 +67,7 @@ func initial(files map[string]string, driver, password string) (map[string]strin
 		"upsmon.conf": files["upsmon.conf"] + "\nMONITOR nas@localhost 1 localmonitor " + password + " primary\n",
 	}, nil
 }
-func setup(ctx context.Context, c *native.Changes) error {
+func setup(ctx context.Context) error {
 	before := map[string]string{}
 	names := []string{"upsd.users", "upsmon.conf", "ups.conf", "nut.conf"}
 	for _, name := range append(names, "upsd.conf") {
@@ -91,25 +91,13 @@ func setup(ctx context.Context, c *native.Changes) error {
 	if e != nil {
 		return e
 	}
-	if c != nil {
-		for _, name := range names {
-			path := "/etc/nut/" + name
-			if name == "upsd.users" || name == "upsmon.conf" {
-				c.Masked(path, "修改")
-			} else {
-				c.Diff(path, before[name], next[name])
-			}
-		}
-		c.Actions = []string{"nut-driver, nut-server, nut-monitor"}
-		return nil
-	}
-	ctl := func(args ...string) bool { return command(ctx, "systemctl", args...) }
+	ctl := func(args ...string) bool { return native.Systemctl(ctx, args...) }
 	const watch = "nut-driver-enumerator.path"
 	if ctl("is-active", "--quiet", watch) {
 		if !ctl("stop", watch) {
 			return notBlank
 		}
-		defer ctl("start", watch)
+		defer func() { stop, cancel := native.Rollback(); defer cancel(); native.Systemctl(stop, "start", watch) }()
 	}
 	const dir = "/etc/nut/"
 	done := []string{}
@@ -118,6 +106,9 @@ func setup(ctx context.Context, c *native.Changes) error {
 		if success {
 			return
 		}
+		rollback, cancel := native.Rollback()
+		defer cancel()
+		ctx = rollback
 		for _, name := range done {
 			os.Rename(dir+name+".barenas.bak", dir+name)
 		}
@@ -134,19 +125,11 @@ func setup(ctx context.Context, c *native.Changes) error {
 		if e != nil {
 			return notBlank
 		}
-		f, e := os.CreateTemp(dir, ".nut-")
-		if e != nil {
-			return e
-		}
-		defer os.Remove(f.Name())
-		_, e = f.WriteString(next[name])
-		if f.Close() != nil || e != nil || os.Chown(f.Name(), 0, int(info.Sys().(*syscall.Stat_t).Gid)) != nil || os.Chmod(f.Name(), 0640) != nil {
-			return notBlank
-		}
 		if os.Link(path, path+".barenas.bak") != nil {
 			return notBlank
 		}
-		if os.Rename(f.Name(), path) != nil {
+		if native.WriteFile(path, []byte(next[name]), 0640, func(tmp string) error { return os.Chown(tmp, 0, int(info.Sys().(*syscall.Stat_t).Gid)) }) != nil {
+			os.Remove(path + ".barenas.bak")
 			return notBlank
 		}
 		done = append(done, name)

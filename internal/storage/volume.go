@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"barenas/internal/native"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -32,7 +31,6 @@ type Operation struct {
 	Confirm  string
 }
 type Result struct {
-	Changes  native.Changes
 	Revision string `json:"revision,omitempty"`
 	Error    string `json:"error,omitempty"`
 }
@@ -168,6 +166,9 @@ func Execute(ctx context.Context, op Operation) Result {
 }
 func operate(ctx context.Context, op Operation) (Result, error) {
 	v := op.Volume
+	if v.Action == "format" && v.Pool != nil {
+		return Result{}, unsafeDisk
+	}
 	devices, err := Devices(ctx)
 	if err != nil {
 		return Result{}, unsafeDisk
@@ -183,7 +184,7 @@ func operate(ctx context.Context, op Operation) (Result, error) {
 	if err != nil {
 		return Result{}, errors.New("无法读取 fstab")
 	}
-	after := string(before)
+	var after string
 	if v.Action != "format" {
 		after, err = editTable(string(before), v)
 		if err != nil {
@@ -216,7 +217,7 @@ func operate(ctx context.Context, op Operation) (Result, error) {
 			}
 		} else if v.Action == "unmount" {
 			if !mounted(v) {
-				return Result{}, errors.New("当前挂载来源与预览不符")
+				return Result{}, errors.New("当前挂载来源不符")
 			}
 		} else {
 			if err = verifyUUID(ctx, v); err != nil {
@@ -224,23 +225,21 @@ func operate(ctx context.Context, op Operation) (Result, error) {
 			}
 		}
 	}
+	if v.Action != "format" {
+		return Result{}, changeMount(ctx, string(before), after, v)
+	}
 	spec, err := json.Marshal(v)
 	if err != nil {
 		return Result{}, err
 	}
 	revision := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%#v:%s", spec, d, before))))
 	if op.Revision == "" {
-		result := Result{Revision: revision}
-		result.Changes.Diff("/etc/fstab", string(before), after)
-		return result, nil
+		return Result{Revision: revision}, nil
 	}
 	if op.Revision != revision || op.Confirm != v.ID {
 		return Result{}, errors.New("确认无效或配置已变化，请重新预览")
 	}
-	if v.Action == "format" {
-		return Result{}, initialize(ctx, d, v)
-	}
-	return Result{}, changeMount(ctx, string(before), v)
+	return Result{}, initialize(ctx, d, v)
 }
 
 func verifyUUID(ctx context.Context, v Volume) error {

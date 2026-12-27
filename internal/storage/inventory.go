@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os/exec"
+	"slices"
 	"time"
 )
 
@@ -32,8 +33,11 @@ func Devices(ctx context.Context) ([]Device, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseDevices(out)
+}
+func parseDevices(out []byte) ([]Device, error) {
 	var report struct{ Blockdevices []Device }
-	if err = json.Unmarshal(out, &report); err != nil {
+	if err := json.Unmarshal(out, &report); err != nil {
 		return nil, err
 	}
 	devices := []Device{}
@@ -41,6 +45,7 @@ func Devices(ctx context.Context) ([]Device, error) {
 		if d.Type == "loop" || d.Type == "rom" {
 			continue
 		}
+		d.Mounts = slices.DeleteFunc(d.Mounts, func(m string) bool { return m == "" })
 		if d.Mounts == nil {
 			d.Mounts = []string{}
 		}

@@ -9,7 +9,7 @@
 | — | 总览 | Overview | — |
 | 存储 Storage | 磁盘管理 | Disks | 物理磁盘 Physical disks / SMART |
 | | 存储空间 | Storage spaces | — |
-| 服务 Services | 文件共享 | File sharing | 共享目录 Shares / 用户 Users / 网络发现 Discovery |
+| 服务 Services | 文件共享 | File sharing | 共享目录 Shares / 用户 Users |
 | | Docker | Docker | 应用 Apps / 预设 Presets |
 | 电源 Power | 电源策略 | Power policy | 硬盘休眠 Disk standby / 定时开关机 Auto power / 网络唤醒 Wake-on-LAN |
 | | UPS | UPS | — |
@@ -39,8 +39,14 @@
 | 重映射扇区 / 待处理扇区 / 不可校正扇区 | Reallocated sectors / Pending sectors / Uncorrectable sectors | SATA SMART 05、C5、C6 |
 | 挂载点 / 挂载 / 卸载 | Mount point / Mount / Unmount | 卸载卷不删除文件 |
 | 已挂载 / 未挂载 | Mounted / Unmounted | 按实际挂载显示 |
-| 格式化 | Format | 必须另行提示格式化不可撤销，完整输入 WWN |
-| 休眠 / 短测 / 长测 | Standby / Short test / Extended test | 机械盘状态与 SMART 自检 |
+| Windows 网络发现 | Windows network discovery | 文件共享中的可选开关 |
+| 解除共享 | Stop sharing | 仅移除共享定义，保留目录和文件 |
+| 解除合并 | Unmerge | 保留各成员挂载和原有文件 |
+| 仅使用 NUT 保护 | NUT protection only | 停用附加条件 |
+| 断电持续时间 / 剩余电量 / 剩余续航 | Time on battery / Battery charge / Remaining runtime | 单选附加条件 |
+| 附加关机条件 | Additional shutdown condition | 独立于 NUT 原生低电量保护 |
+| 格式化 | Format | 提示不可撤销，展示 WWN，无需手输 |
+| 休眠 / 短测 / 长测 | Standby / Short test / Extended test | 机械盘状态与原生 SMART 历史记录 |
 | 禁止 / 只读 / 读写 | No access / Read only / Read/write | 文件共享权限 |
 | Compose 项目 / 镜像 / 容器 | Compose projects / Image / Container | 按项目部署，拉取镜像，运行容器 |
 | 下载缓存 / 下载目录 | Download cache / Download folder | 未完成文件与完成文件分开 |
@@ -73,4 +79,5 @@
 | 确认应用 | Confirm changes |
 | 安装组件 | Install components |
 | 有未应用的修改 | Unapplied changes |
-| 变更预览 | Review changes |
+| 保存 / 继续 | Save / Continue |
+| 确认部署 | Confirm deployment |

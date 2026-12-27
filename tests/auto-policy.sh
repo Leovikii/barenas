@@ -6,7 +6,7 @@ trap 'rm -rf "$work"' EXIT
 sed -e "s|^dir=.*|dir=$work|" -e "s|^rtc=.*|rtc=$work/rtc|" \
     -e "s|/run/barenas-storage.lock|$work/lock|" -e "s|/sys/block|$work/block|g" \
     -e "s|/usr/bin/|$work/|g" -e "s|/etc/killpower|$work/kill|" \
-    -e 's/systemctl poweroff/record_action/' -e '/^main$/d' internal/power/auto.sh > "$work/script"
+    -e 's/systemctl poweroff/record_action/' -e 's/systemctl is-active/nut_active/' -e '/^main$/d' internal/power/auto.sh > "$work/script"
 ! grep -q 'systemctl\|/sys/\|/run/' "$work/script" || exit 1
 . ./internal/power/wake.sh
 . "$work/script"
@@ -24,6 +24,7 @@ date(){
         *) command date "$@" ;;
     esac
 }
+nut_active(){ [ "${NUT:-0}" = 1 ]; }
 ps(){ echo "${PROC:-sleep}"; }
 ss(){ echo ""; }
 record_action(){ echo ok >"$work/record"; }
@@ -73,12 +74,13 @@ ready
 (record_action(){ return 1; }; main)
 grep -q 关机失败 "$work/reason"
 test "$(cat "$rtc")" = 0
+NUT=1
 touch "$work/upsc"
 chmod +x "$work/upsc"
 upsc(){
     if [ "$1" = -l ]; then echo fixture
     elif [ -s "$rtc" ]; then echo OB
-    else echo OL; fi
+    else echo OL CHRG; fi
 }
 ready
 (main)
@@ -90,6 +92,7 @@ ready
 grep -q RTC校验失败 "$work/reason"
 test "$(cat "$rtc")" = 42
 test ! -e "$work/record"
+NUT=0
 rm "$work/upsc"
 mkdir -p "$work/block/sda"
 lsblk(){ echo "$TRAN"; }
@@ -97,7 +100,11 @@ smartctl(){
     echo "$*" >>"$work/probes"
     return 90
 }
-for TRAN in usb sas ""; do
+ready
+(TRAN=usb; main)
+test -s "$work/record" && test ! -e "$work/probes" || exit 1
+rm "$work/record"
+for TRAN in sas ""; do
     ready
     (main)
     grep -q 硬盘接口 "$work/reason"
@@ -115,6 +122,10 @@ for status in 91 127; do
     grep -q 硬盘状态未知 "$work/reason"
     test ! -e "$work/record"
 done
+ready
+(smartctl(){ echo "Self-test execution status: completed"; return 8; }; main)
+test -s "$work/record"
+rm "$work/record"
 rmdir "$work/block/sda"
 mkdir "$work/block/nvme0n2"
 ready
@@ -123,33 +134,10 @@ grep -Fxq -- "-d nvme -l selftest /dev/nvme0n2" "$work/probes"
 grep -q NVMe自检状态未知 "$work/reason"
 rmdir "$work/block/nvme0n2"
 echo "PASS explicit SMART transport, standby, unsupported devices and missing tools"
-touch "$work/docker"
-chmod +x "$work/docker"
-docker(){
-    case "$1" in
-        ps) echo "abc lscr.io/linuxserver/qbittorrent:latest fixture" ;;
-        top) echo "qbittorrent-nox 123" ;;
-        exec) cat >/dev/null; echo "$RESULT" ;;
-    esac
-}
-PROC="qbittorrent-nox 123"
 ready
-(KEEP_SEEDING=0; RESULT=pending-move; main)
-grep -q 未移至保存目录 "$work/reason"
-test ! -e "$work/record"
-for RESULT in moving checking downloading unknown no-key seeding; do
-    ready
-    (KEEP_SEEDING=1; main)
-    test ! -e "$work/record"
-    test ! -e "$work/since"
-done
+(HOSTS=192.168.0.2; ping(){ return 0; }; main)
+grep -q 指定设备在线 "$work/reason"
 ready
-(KEEP_SEEDING=0; main)
+(PROC=qbittorrent-nox; main)
 test -s "$work/record"
-rm "$work/record"
-ready
-(PROC="qbittorrent-nox 987"; RESULT=idle; main)
-test ! -e "$work/record"
-grep -q 下载进程 "$work/reason"
-echo "PASS download, move, check, optional seeding, unknown state, unmanaged instance"
 echo "PASS midnight, maintenance, hold, RTC conflict, rollback, late UPS outage and simulated shutdown"

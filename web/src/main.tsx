@@ -279,10 +279,15 @@ function Checklist({
     </Paper>
   );
 }
-function Overview({ navigate, x }: { navigate: Navigate; x: Snapshot }) {
+function Overview({ navigate }: { navigate: Navigate }) {
+  const { data: x } = useQuery<Snapshot>({
+    queryKey: ["overview"],
+    enabled: false,
+  });
   const { t, msg, locale } = useLocale();
   const { data: services } = useServices(true);
   const { data: pools = [] } = usePools();
+  if (!x) return <LoadingState />;
   const members = memberPaths(pools.filter((p) => p.mounted));
   const volumes = services?.Volumes.filter((d) => !members.has(d.Path)) ?? [];
   const { cpuPercent: cpu, cpuTempC: temp, memory: m, network: n, root: d } = x;
@@ -493,12 +498,13 @@ function Dashboard({ user }: { user: string }) {
     [err, error] = useState(""),
     [dialog, open] = useState("");
   const pass = useForm({ initialValues: { current: "", password: "" } });
-  const { data: x } = useQuery<Snapshot>({
+  const { data: version } = useQuery<Snapshot, Error, string>({
+    select: (s) => s.version,
     queryKey: ["overview"],
     enabled: false,
   });
   const { memory, marked } = useWorkspace();
-  const [preview, review] = useState(false);
+
   const prompt = useLeavePrompt(pass.isDirty() && !busy, close);
   const [logsLoading, setLogsLoading] = useState(false);
 
@@ -547,7 +553,7 @@ function Dashboard({ user }: { user: string }) {
     const routeURL = location.href;
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
-  }, [index, page, tab, idleLogs, t]);
+  }, [index, page, tab, idleLogs]);
   useEffect(() => {
     let closed = false;
     const events = new EventSource("/api/v1/events");
@@ -599,9 +605,9 @@ function Dashboard({ user }: { user: string }) {
     };
   }, []);
   function expire(u: object = {}) {
-    queries.removeQueries({ queryKey: ["storage"] });
-    queries.removeQueries({ queryKey: ["overview"] });
+    // Notify the mounted session observer before clearing its cache entry.
     queries.setQueryData(["session"], u);
+    queries.clear();
   }
   async function perform(action: () => Promise<void>) {
     saving(true);
@@ -617,7 +623,13 @@ function Dashboard({ user }: { user: string }) {
   }
   function navigate(to: Page, section?: string) {
     setDrawer(false);
-    if (page === to && (!section || section === tab)) return;
+    if (
+      page === to &&
+      (to === "logs"
+        ? idleLogs === (section === "idle")
+        : !section || section === tab)
+    )
+      return;
     error("");
     history.pushState(
       { index: index + 1 },
@@ -628,7 +640,7 @@ function Dashboard({ user }: { user: string }) {
   }
   function close() {
     open("");
-    review(false);
+
     pass.reset();
     error("");
   }
@@ -670,7 +682,7 @@ function Dashboard({ user }: { user: string }) {
           );
         })}
       </div>
-      <small>{x?.version}</small>
+      <small>{version}</small>
     </nav>
   );
   return (
@@ -783,7 +795,7 @@ function Dashboard({ user }: { user: string }) {
               </ActionIcon>
             </Group>
             {err && !dialog && <Alert color="red">{msg(err)}</Alert>}
-            {!online && x && (
+            {!online && version && (
               <Alert color="yellow">{t("连接中，显示上次采样")}</Alert>
             )}
             <Tabs
@@ -817,7 +829,7 @@ function Dashboard({ user }: { user: string }) {
                   ))}
                 </Tabs.List>
               )}
-              {!x ? (
+              {!version ? (
                 <LoadingState />
               ) : page === "logs" ? (
                 <Suspense fallback={<LoadingState />}>
@@ -848,7 +860,7 @@ function Dashboard({ user }: { user: string }) {
                 </Suspense>
               ) : page === "shares" ? (
                 <Suspense fallback={<LoadingState />}>
-                  <Shares key={tab} online={online} tab={tab!} />
+                  <Shares online={online} />
                 </Suspense>
               ) : page === "storage" || page === "spaces" ? (
                 <Suspense fallback={<LoadingState />}>
@@ -861,7 +873,7 @@ function Dashboard({ user }: { user: string }) {
                       <LanguagePicker />
                       <div className="kv-row">
                         <span>{t("版本")}</span>
-                        {x.version}
+                        {version}
                       </div>
                     </Paper>
                     <Paper mt="md">
@@ -887,7 +899,7 @@ function Dashboard({ user }: { user: string }) {
                   </Tabs.Panel>
                 </>
               ) : (
-                <Overview navigate={navigate} x={x} />
+                <Overview navigate={navigate} />
               )}
             </Tabs>
             <div id="policy-actions" />
@@ -897,17 +909,21 @@ function Dashboard({ user }: { user: string }) {
           closeButtonProps={{ "aria-label": t("关闭窗口") }}
           opened={!!dialog}
           onClose={() => {
-            if (!busy) preview ? review(false) : close();
+            if (!busy) close();
           }}
-          title={preview ? t("变更预览") : msg(dialog)}
-          centered
+          title={msg(dialog)}
         >
           {prompt}
-          {dialog === "修改密码" && !preview ? (
+          {dialog === "修改密码" ? (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                review(true);
+                if (!busy && online)
+                  void perform(async () => {
+                    await call("password", "PUT", pass.getValues());
+                    expire();
+                    close();
+                  });
               }}
             >
               <Stack>
@@ -929,26 +945,28 @@ function Dashboard({ user }: { user: string }) {
                     {...pass.getInputProps(k)}
                   />
                 ))}
+                {t("所有浏览器都将退出登录。")}
+                {err && <Alert color="red">{msg(err)}</Alert>}
                 <Group justify="end">
-                  <Button variant="default" onClick={close}>
+                  <Button variant="default" disabled={busy} onClick={close}>
                     {t("取消")}
                   </Button>
                   <Button
                     type="submit"
+                    loading={busy}
                     disabled={
                       !online ||
                       !pass.values.current ||
                       new TextEncoder().encode(pass.values.password).length < 8
                     }
                   >
-                    {t("预览")}
+                    {t("保存")}
                   </Button>
                 </Group>
               </Stack>
             </form>
           ) : (
             <Stack>
-              {preview && <b>{t("修改密码")}</b>}
               {t("所有浏览器都将退出登录。")}
               {err && <Alert color="red">{msg(err)}</Alert>}
               <Group justify="flex-end">
@@ -957,18 +975,16 @@ function Dashboard({ user }: { user: string }) {
                   data-autofocus
                   autoFocus
                   disabled={busy}
-                  onClick={() => (preview ? review(false) : close())}
+                  onClick={() => close()}
                 >
-                  {preview ? t("返回") : t("取消")}
+                  {t("取消")}
                 </Button>
                 <Button
                   disabled={!online}
                   loading={busy}
                   onClick={() =>
                     perform(async () => {
-                      if (dialog === "修改密码")
-                        await call("password", "PUT", pass.getValues());
-                      else await call("sessions", "DELETE");
+                      await call("sessions", "DELETE");
                       expire();
                       close();
                     })

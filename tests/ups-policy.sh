@@ -11,10 +11,10 @@ export PATH="$dir:/usr/bin:/bin" DEVICE=fixture DELAY=60 CHARGE=20 RUNTIME=120
 printf 'ups.status: OB\n' >sample
 sh protect
 test -s start && test ! -e actions
-printf 'ups.status: OL\n' >sample
+printf 'ups.status: OL CHRG\n' >sample
 sh protect
 test ! -e start
-for value in 'battery.charge: 20' 'battery.runtime: 119' 'battery.charge: 0'; do
+for value in 'battery.charge: 20.9' 'battery.runtime: 119.0' 'battery.charge: 0'; do
     printf 'ups.status: OB\n%s\n' "$value" >sample
     sh protect
 done

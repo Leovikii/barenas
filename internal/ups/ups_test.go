@@ -44,3 +44,16 @@ func TestUSB(t *testing.T) {
 		t.Fatal("overwritten")
 	}
 }
+
+func TestOnline(t *testing.T) {
+	for _, s := range []string{"OL", "OL CHRG", "BOOST OL", "OL TRIM"} {
+		if !online(s) {
+			t.Error(s)
+		}
+	}
+	for _, s := range []string{"OB", "OL OB", "OFF", "OLX"} {
+		if online(s) {
+			t.Error(s)
+		}
+	}
+}

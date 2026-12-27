@@ -18,13 +18,12 @@ import (
 const config = "/etc/samba/smb.conf"
 
 type Request struct {
-	Preview  *native.Changes `json:"-"`
-	Action   string          `json:"action"`
-	Revision string          `json:"revision"`
-	Share    Share           `json:"share"`
-	User     string          `json:"user"`
-	Password string          `json:"password"`
-	Enabled  bool            `json:"enabled"`
+	Action   string `json:"action"`
+	Revision string `json:"revision"`
+	Share    Share  `json:"share"`
+	User     string `json:"user"`
+	Password string `json:"password"`
+	Enabled  bool   `json:"enabled"`
 }
 type State struct {
 	Installed          bool             `json:"installed"`
@@ -39,11 +38,8 @@ type State struct {
 	Error              string           `json:"error,omitempty"`
 }
 
-func command(ctx context.Context, bin string, args ...string) bool {
-	return exec.CommandContext(ctx, bin, args...).Run() == nil
-}
 func active(ctx context.Context, unit string) bool {
-	return command(ctx, "/usr/bin/systemctl", "is-active", "--quiet", unit)
+	return native.Systemctl(ctx, "is-active", "--quiet", unit)
 }
 func installed(path string) bool { _, err := os.Stat(path); return err == nil }
 func status(ctx context.Context) (State, string, string, error) {
@@ -112,7 +108,7 @@ func toggle(ctx context.Context, unit string, on bool) error {
 	if on {
 		action = "enable"
 	}
-	if !command(ctx, "/usr/bin/systemctl", action, "--now", unit) || active(ctx, unit) != on {
+	if !native.Systemctl(ctx, action, "--now", unit) || active(ctx, unit) != on {
 		return errors.New("服务状态未达到预期")
 	}
 	return nil
@@ -161,71 +157,48 @@ func apply(ctx context.Context, s State, r Request, before, base string) error {
 		}
 	}
 	next := compose(base, s.Shares)
-	if c := r.Preview; c != nil {
-		c.Diff(config, before, next)
-		if r.Action != "delete" {
-			c.Actions = append(c.Actions, sh.Path+"/"+sh.Name)
-		}
-		if s.Running {
-			c.Actions = append(c.Actions, "systemctl reload smbd")
-		}
-		return nil
-	}
 	return writeConfig(ctx, before, next, sh, r.Action, s.Running)
 }
 
-func stage(data string) (string, error) {
-	f, err := os.CreateTemp("/etc/samba/", ".smb-")
-	if err != nil {
-		return "", err
-	}
-	_, err = f.WriteString(data)
-	if err == nil {
-		err = f.Sync()
-	}
-	if e := f.Close(); err == nil {
-		err = e
-	}
-	if err != nil {
-		os.Remove(f.Name())
-		return "", err
-	}
-	return f.Name(), nil
-}
 func writeConfig(ctx context.Context, before, next string, sh Share, action string, running bool) error {
-	tmp, err := stage(next)
-	if err != nil {
-		return errors.New("无法暂存共享配置")
-	}
-	defer os.Remove(tmp)
-	if !command(ctx, "/usr/bin/testparm", "-s", tmp) {
-		return errors.New("testparm 校验失败")
-	}
-	if action != "delete" {
-		if err := directory(ctx, sh); err != nil {
-			return err
-		}
-	}
-	backup, err := stage(before)
-	if err != nil {
-		return errors.New("无法备份共享配置")
-	}
-	defer os.Remove(backup)
-	data, err := os.ReadFile(config)
-	fi, statErr := os.Lstat(config)
-	if err != nil || statErr != nil || !fi.Mode().IsRegular() || string(data) != before {
+	fi, err := os.Lstat(config)
+	if err != nil || !fi.Mode().IsRegular() {
 		return errors.New("smb.conf 已变化，请刷新")
 	}
-	if os.Chmod(tmp, fi.Mode().Perm()) != nil || os.Rename(backup, config+".barenas.bak") != nil || os.Rename(tmp, config) != nil {
-		return errors.New("无法保存共享配置")
+	err = native.WriteFile(config, []byte(next), fi.Mode().Perm(), func(tmp string) error {
+		if !native.Command(ctx, "/usr/bin/testparm", "-s", tmp) {
+			return errors.New("testparm 校验失败")
+		}
+		if action != "delete" {
+			if err := directory(ctx, sh); err != nil {
+				return err
+			}
+		}
+		data, err := os.ReadFile(config)
+		if err != nil || string(data) != before {
+			return errors.New("smb.conf 已变化，请刷新")
+		}
+		if native.WriteFile(config+".barenas.bak", data, 0600, nil) != nil {
+			return errors.New("无法备份共享配置")
+		}
+		return nil
+	})
+	if err != nil {
+		var fileError *os.PathError
+		if errors.As(err, &fileError) {
+			return errors.New("无法保存共享配置")
+		}
+		return err
 	}
 	if !running {
 		return nil
 	}
-	if command(ctx, "/usr/bin/systemctl", "reload", "smbd.service") && active(ctx, "smbd.service") && (action == "create" || command(ctx, "/usr/bin/smbcontrol", "smbd", "close-share", sh.Name)) {
+	if native.Systemctl(ctx, "reload", "smbd.service") && active(ctx, "smbd.service") && (action == "create" || native.Command(ctx, "/usr/bin/smbcontrol", "smbd", "close-share", sh.Name)) {
 		return nil
 	}
-	if data, err = os.ReadFile(config); err != nil || string(data) != next || os.Rename(config+".barenas.bak", config) != nil || os.Chmod(config, fi.Mode().Perm()) != nil || !command(ctx, "/usr/bin/systemctl", "reload", "smbd.service") {
+	ctx, cancel := native.Rollback()
+	defer cancel()
+	if data, err := os.ReadFile(config); err != nil || string(data) != next || os.Rename(config+".barenas.bak", config) != nil || os.Chmod(config, fi.Mode().Perm()) != nil || !native.Systemctl(ctx, "reload", "smbd.service") {
 		return errors.New("加载失败，需核对 smb.conf")
 	}
 	return errors.New("加载失败，已恢复配置")
@@ -283,7 +256,7 @@ func ensureUser(ctx context.Context, name string) bool {
 	} else {
 		args = append(args, "--gid", "bnsfiles")
 	}
-	return command(ctx, "/usr/sbin/useradd", append(args, name)...) && localAccounts()[name].uid > 0
+	return native.Command(ctx, "/usr/sbin/useradd", append(args, name)...) && localAccounts()[name].uid > 0
 }
 func account(ctx context.Context, s State, r Request) error {
 	if !validName(r.User) || (r.Action == "add-user") == slices.Contains(s.Users, r.User) {
@@ -295,7 +268,7 @@ func account(ctx context.Context, s State, r Request) error {
 				return errors.New("请先移除共享权限")
 			}
 		}
-		if !command(ctx, "/usr/bin/smbpasswd", "-x", r.User) {
+		if !native.Command(ctx, "/usr/bin/smbpasswd", "-x", r.User) {
 			return errors.New("移除用户失败")
 		}
 		return nil

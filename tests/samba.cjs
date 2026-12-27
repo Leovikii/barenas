@@ -19,8 +19,7 @@ async function main() {
         r.url() === url + "/api/v1/shares" && r.request().method() === "POST",
       { timeout: 235000 },
     );
-    if (label === "应用") await click("预览");
-    await click("确认应用");
+    await click(label === "应用" ? "保存" : "确认应用");
     const r = await response;
     if (!r.ok()) throw Error(await r.text());
     await dialog.waitFor({ state: "hidden" });
@@ -39,7 +38,16 @@ async function main() {
       await page.getByRole("switch", { name: "Samba 服务" }).press("Space");
       await click("确认安装");
       await dialog.waitFor({ state: "hidden", timeout: 235000 });
+      let requests = 0;
+      page.on("request", (r) => {
+        if (r.url().endsWith("/shares")) requests++;
+      });
       await tab("用户");
+      await tab("共享目录");
+      await tab("用户");
+      await page.waitForTimeout(200);
+      assert.equal(requests, 0);
+      console.log("PASS no requests on share tab changes");
       for (const username of ["writer", "reader", "outsider"]) {
         await click("＋ 新建用户");
         await page.getByLabel("用户名").fill(username);
@@ -73,7 +81,7 @@ async function main() {
       const volume = (
         await (await page.request.get(url + "/api/v1/storage")).json()
       ).find((d) => d.mountpoints.includes("/srv/data1"));
-      const r = await page.request.post(url + "/api/v1/storage/preview", {
+      const r = await page.request.post(url + "/api/v1/storage", {
         headers: { Origin: url },
         data: {
           action: "unmount",
@@ -110,13 +118,27 @@ async function main() {
         .click();
       await apply();
       await tab("网络发现");
-      await page.getByRole("switch", { name: "Windows 网络发现" }).click();
-      await apply();
+      const discovery = page.getByRole("switch", { name: "Windows 网络发现" });
+      await Promise.all([
+        page.waitForResponse(
+          (r) => r.url().endsWith("/shares") && r.request().method() === "GET",
+        ),
+        discovery.click(),
+      ]);
       for (const checked of [true, false]) {
         const service = page.getByRole("switch", { name: "Samba 服务" });
         assert.equal(await service.isChecked(), checked);
-        await service.click();
-        await apply();
+        if (checked) {
+          await service.click();
+          await apply();
+        } else
+          await Promise.all([
+            page.waitForResponse(
+              (r) =>
+                r.url().endsWith("/shares") && r.request().method() === "GET",
+            ),
+            service.click(),
+          ]);
       }
       const final = await (
         await page.request.get(url + "/api/v1/shares")

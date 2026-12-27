@@ -2,10 +2,33 @@
 set -eu
 if [ "$1" = configure ]; then
     mkdir -p /opt/docker
+    policy=/var/lib/barenas-policy
+    install -d -m755 "$policy"
+    for script in auto.sh protect.sh; do
+        install -m644 "/usr/share/barenas/$script" "$policy/$script.new"
+        mv -f "$policy/$script.new" "$policy/$script"
+    done
+    # PRE_RELEASE_COMPAT: dev.27 upgrade fixture only. Remove before stable.
+    unit=/etc/systemd/system/barenas-auto.service
+    config=/etc/default/barenas-auto
+    if [ -f "$unit" ] && [ ! -e "$config" ] && grep -qx 'ExecStart=/bin/sh /etc/barenas-auto.sh' "$unit"; then
+        line=$(sed -nE 's/^Environment=(FROM=[0-9]{4} UNTIL=[0-9]{4} IDLE=[0-9]+ INTERVAL=[0-9]+ WAKE=[0-9:]+ DAYS=[1-7]+) "HOSTS=([0-9. ]*)"$/\1|\2/p' "$unit")
+        if [ -n "$line" ]; then
+            printf '%s\n' "$line" | awk -F'|' '{gsub(/ /,"\n",$1);print $1 "\nHOSTS=" $2}' >"$config"
+            sed -i '/^Environment=FROM=/cEnvironmentFile=/etc/default/barenas-auto
+                /^Environment=KEEP_SEEDING=/d
+                s|/etc/barenas-auto.sh|/var/lib/barenas-policy/auto.sh|' "$unit"
+        fi
+    fi
+    ups=/etc/systemd/system/barenas-ups.service
+    if [ -f "$ups" ] && grep -qx 'ExecStart=/bin/sh /etc/nut/barenas-protect.sh' "$ups"; then
+        sed -i 's|/etc/nut/barenas-protect.sh|/var/lib/barenas-policy/protect.sh|' "$ups"
+    fi
     systemd-sysusers /usr/lib/sysusers.d/barenas.conf
     deb-systemd-helper enable barenas.service >/dev/null
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload
+        if [ -n "${2:-}" ]; then systemctl try-restart barenas-helper.socket; fi
         deb-systemd-invoke restart barenas.service
     fi
 fi

@@ -6,5 +6,5 @@ ListenStream=/run/barenas-helper.sock
 SocketUser=barenas
 SocketMode=0600
 Accept=yes
-MaxConnections=4
+MaxConnections=16
 RemoveOnStop=yes

@@ -1,15 +1,15 @@
 package config
 
 import (
+	"barenas/internal/native"
 	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
-	"path/filepath"
 )
 
-const Version = "0.1.0-dev.27"
+const Version = "0.1.0-dev.28"
 
 func Decode(r io.Reader, v any) error {
 	d := json.NewDecoder(r)
@@ -32,20 +32,9 @@ func Read(path string, v any) error {
 }
 
 func Write(path string, v any) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".barenas-")
+	data, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
-	err = json.NewEncoder(f).Encode(v)
-	if err == nil {
-		err = f.Sync()
-	}
-	if e := f.Close(); err == nil {
-		err = e
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), path)
+	return native.WriteFile(path, append(data, '\n'), 0600, nil)
 }

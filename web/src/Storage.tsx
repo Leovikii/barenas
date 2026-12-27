@@ -1,11 +1,11 @@
 import { useFocusReturn } from "@mantine/hooks";
 import { LoadingState, EmptyState, Capacity, notify } from "./feedback";
-import { useReview, Diff, type Changes } from "./Components";
+import { useAction } from "./Components";
 import { status, More } from "./Components";
 import { usePools, useServices, memberPaths, type Pool } from "./spaces";
 import { useLocale } from "./locale";
 import { useField, useMemory, PageActions } from "./draft";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import {
   Button,
   Checkbox,
@@ -87,13 +87,13 @@ function HealthTools({ online }: { online: boolean }) {
     staleTime: 0,
   });
   const [failure, report] = useState("");
-  const review = useReview(online);
+  const review = useAction(online);
   async function check() {
     report("");
     try {
       const refresh = () =>
         queries.invalidateQueries({ queryKey: ["storage", "health"] });
-      await review.review(["health"], "", null, refresh, refresh);
+      await review.run(["health"], refresh, refresh);
     } catch (e) {
       report((e as Error).message);
     }
@@ -440,7 +440,6 @@ function Disk({ disk, online }: { disk: Device; online: boolean }) {
         opened={!!action}
         onClose={() => !busy && setAction("")}
         title={action === "short" ? t("短测") : t("长测")}
-        centered
       >
         {t("自检可能唤醒 /dev/{name}。").replace("{name}", () => name)}
         <Group justify="flex-end" mt="md">
@@ -612,8 +611,7 @@ function VolumeEditor({
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const review = useReview(online);
-  const [changes, setChanges] = useState<Changes>();
+  const review = useAction(online);
 
   function cancel() {
     if (!busy && !review.busy) {
@@ -657,30 +655,33 @@ function VolumeEditor({
     setBusy(true);
     setError("");
     try {
-      if (!token) {
-        await review.review(
-          format ? [plan.fs] : pool ? ["pool"] : [],
-          "",
-          null,
+      const finish = async () => {
+        await refreshStorage();
+        reset();
+        close();
+      };
+      if (token) {
+        await call("storage/apply", "POST", { token, confirm }, true);
+        await finish();
+        notify();
+      } else if (format) {
+        await review.run(
+          [plan.fs],
           async () => {
             const result = await call("storage/preview", "POST", plan, true);
             if (typeof result?.token !== "string" || !result.token)
               throw Error("预览失败");
             setToken(result.token);
-            setChanges(result.changes);
           },
+          undefined,
+          undefined,
+          false,
         );
       } else {
-        await call(
-          "storage/apply",
-          "POST",
-          { token, confirm: format ? confirm : plan.id },
-          true,
-        );
-        await refreshStorage();
-        notify();
-        reset();
-        close();
+        await review.run(pool && !danger ? ["pool"] : [], async () => {
+          await call("storage", "POST", plan, true);
+          await finish();
+        });
       }
     } catch (e) {
       setError((e as Error).message);
@@ -691,9 +692,7 @@ function VolumeEditor({
     }
   }
   const danger = unmount || plan.action === "delete";
-  useEffect(() => {
-    if (danger) void submit();
-  }, []);
+
   const valid = (path: string) =>
     /^\/srv\/[a-zA-Z0-9][a-zA-Z0-9_]{0,47}$/.test(path);
   const invalidPool =
@@ -703,18 +702,20 @@ function VolumeEditor({
       pool.members.includes(pool.target) ||
       new Set(pool.members).size !== pool.members.length ||
       pool.members.some((m) => !valid(m)) ||
+      !Number.isFinite(pool.minimum) ||
+      pool.minimum < 0 ||
       pool.minimum > 1048576);
   function back() {
     if (busy || review.busy) return;
     if (review.panel) review.back();
-    else if (token && !danger) {
+    else if (token) {
       setToken("");
       setConfirm("");
     } else cancel();
   }
   const form = (
     <Stack inert={busy} style={{ overflowWrap: "anywhere" }}>
-      {creating && !token && (
+      {creating && (
         <>
           <SegmentedControl
             fullWidth
@@ -762,7 +763,7 @@ function VolumeEditor({
       )}
       {pool ? (
         <>
-          {!token && plan.action !== "delete" ? (
+          {plan.action !== "delete" ? (
             <>
               <TextInput
                 label={t("挂载目录")}
@@ -858,6 +859,7 @@ function VolumeEditor({
               <NumberInput
                 label={t("最小剩余空间")}
                 suffix=" GiB"
+                allowNegative={false}
                 allowDecimal={false}
                 min={0}
                 disabled={busy}
@@ -873,19 +875,12 @@ function VolumeEditor({
                   {t("复用")} — {path}
                 </div>
               ))}
-              {pending.map((m) => (
-                <div key={m.name}>
-                  {t("挂载")} — /dev/{m.name} — {m.fs} → {m.target}
-                </div>
-              ))}
               <div>
                 {msg(policyName(pool.policy))} — {pool.minimum} GiB
               </div>
-              {plan.action !== "create" && (
-                <Alert color="yellow">
-                  {t("将中断合并空间访问，原盘文件保留")}
-                </Alert>
-              )}
+              <Alert color="yellow">
+                {t("将中断合并空间访问，原盘文件保留")}
+              </Alert>
             </>
           )}
         </>
@@ -916,9 +911,9 @@ function VolumeEditor({
               )}
             </>
           )}
-          {format ? null : unmount || token ? (
+          {format ? null : unmount ? (
             <div>
-              {plan.target} — {unmount ? t("取消开机挂载") : t("开机自动挂载")}
+              {plan.target} — {t("取消开机挂载")}
             </div>
           ) : (
             <TextInput
@@ -938,7 +933,7 @@ function VolumeEditor({
               }
             />
           )}
-          {token && format && (
+          {token && (
             <>
               <Alert color="red">{t("格式化将清除盘上数据，无法撤销")}</Alert>
               <TextInput
@@ -949,14 +944,17 @@ function VolumeEditor({
               />
             </>
           )}
-          {token && unmount && (
+          {unmount && (
             <Alert color="yellow">{t("卸载会中断共享及容器访问")}</Alert>
           )}
         </>
       )}
-      {token && changes && <Diff changes={changes} />}
+
+      {plan.action === "update" && (
+        <Alert color="yellow">{t("将中断合并空间访问，原盘文件保留")}</Alert>
+      )}
       {error && <Alert color="red">{msg(error)}</Alert>}
-      {invalidPool && dirty && pool?.members.length !== 0 && !token && (
+      {invalidPool && dirty && pool?.members.length !== 0 && (
         <Alert color="yellow">{t("请核对成员数量和挂载点")}</Alert>
       )}
       <Group justify="end" key={token || "form"}>
@@ -967,11 +965,11 @@ function VolumeEditor({
           disabled={busy}
           onClick={back}
         >
-          {token && !danger ? t("返回") : t("取消")}
+          {token ? t("返回") : t("取消")}
         </Button>
         <Button
           loading={busy || review.busy}
-          color={token && (format || danger) ? "red" : undefined}
+          color={token || danger ? "red" : undefined}
           disabled={
             !online ||
             (!danger &&
@@ -980,15 +978,15 @@ function VolumeEditor({
                   ? !plan.fs
                   : !valid(plan.target) ||
                     (pool ? invalidPool : !plan.name)))) ||
-            (!!token && format && confirm !== plan.id)
+            (!!token && confirm !== plan.id)
           }
           onClick={submit}
         >
-          {token
+          {token || danger
             ? t("确认{action}").replace("{action}", title)
-            : danger
-              ? t("重试")
-              : t("预览")}
+            : format
+              ? t("预览")
+              : t("保存")}
         </Button>
       </Group>
     </Stack>
@@ -998,7 +996,7 @@ function VolumeEditor({
       opened
       returnFocus={false}
       onClose={back}
-      title={review.panel ? t("变更预览") : title}
+      title={review.panel ? t("安装组件") : title}
       closeButtonProps={{ "aria-label": t("关闭窗口") }}
     >
       {review.panel ?? form}

@@ -17,7 +17,6 @@ import (
 )
 
 type Request struct {
-	Preview                       *native.Changes `json:"-"`
 	Action, Template, Disk, Cache string
 }
 type Item struct {
@@ -63,14 +62,25 @@ func PrepareSource() error {
 	if e != nil || !strings.Contains(string(data), "VERSION_CODENAME=trixie") {
 		return fail
 	}
-	for path, b := range map[string][]byte{
-		"/etc/apt/keyrings/barenas-docker.asc":           key,
-		"/etc/apt/sources.list.d/barenas-docker.sources": []byte("Types: deb\nURIs: https://download.docker.com/linux/debian\nSuites: trixie\nComponents: stable\nSigned-By: /etc/apt/keyrings/barenas-docker.asc\n"),
+	return prepareSource("/etc/apt")
+}
+func prepareSource(dir string) (err error) {
+	fail := errors.New("无法配置 Docker 软件源")
+	if os.MkdirAll(dir+"/keyrings", 0755) != nil {
+		return fail
+	}
+	for _, file := range []struct {
+		path string
+		data []byte
+	}{
+		{"/keyrings/barenas-docker.asc", key},
+		{"/sources.list.d/barenas-docker.sources", []byte("Types: deb\nURIs: https://download.docker.com/linux/debian\nSuites: trixie\nComponents: stable\nSigned-By: /etc/apt/keyrings/barenas-docker.asc\n")},
 	} {
+		path := dir + file.path
 		f, e := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
 		if os.IsExist(e) {
 			old, e := os.ReadFile(path)
-			if e != nil || string(old) != string(b) {
+			if e != nil || string(old) != string(file.data) {
 				return fail
 			}
 			continue
@@ -78,12 +88,19 @@ func PrepareSource() error {
 		if e != nil {
 			return fail
 		}
-		_, e = f.Write(b)
+		defer func() {
+			if err != nil {
+				os.Remove(path)
+			}
+		}()
+		_, e = f.Write(file.data)
+		if e == nil {
+			e = f.Sync()
+		}
 		if f.Close() != nil || e != nil {
 			return fail
 		}
 	}
-
 	return nil
 }
 func Handle(ctx context.Context, r Request, progress func(string)) State {
@@ -96,7 +113,8 @@ func Handle(ctx context.Context, r Request, progress func(string)) State {
 func (s *State) handle(ctx context.Context, r Request, progress func(string)) error {
 	if r.Action == "list" || r.Action == "presets" {
 		_, err := os.Stat("/usr/bin/dockerd")
-		s.Installed = err == nil
+		_, pluginErr := os.Stat("/usr/libexec/docker/cli-plugins/docker-compose")
+		s.Installed = err == nil && pluginErr == nil
 		if s.Installed {
 			s.Running, s.Failed = native.ServiceState(ctx, "docker.service")
 		}
@@ -132,7 +150,7 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 	switch r.Action {
 	case "enable", "disable":
 		on := r.Action == "enable"
-		if exec.CommandContext(ctx, "/usr/bin/systemctl", r.Action, "--now", "docker.socket", "docker.service").Run() != nil {
+		if !native.Systemctl(ctx, r.Action, "--now", "docker.socket", "docker.service") {
 			return errors.New("Docker 服务操作失败")
 		}
 		for _, unit := range []string{"docker.service", "docker.socket"} {
@@ -167,9 +185,6 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 	paths, e := p.validate(ctx, targets)
 	if e != nil {
 		return e
-	}
-	if r.Preview != nil {
-		return p.preview(r.Preview, paths)
 	}
 	progress(p.name + " — 部署中")
 	return p.deploy(ctx, paths, targets)

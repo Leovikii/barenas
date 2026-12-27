@@ -3,6 +3,7 @@ package native
 import (
 	"context"
 	"errors"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,8 +31,8 @@ type Status struct {
 	DockerSource bool
 }
 type Selection struct {
-	Features, Packages []string
-	DockerSource       bool
+	Packages     []string
+	DockerSource bool
 }
 
 func Components(ctx context.Context) (Status, error) {
@@ -80,31 +81,37 @@ func catalog(data string) Status {
 	return s
 }
 
-func (s Status) Matches(r Selection) bool {
-	var missing []string
-	for _, id := range r.Features {
-		list, ok := s.Features[id]
-		if !ok || !slices.ContainsFunc(list, func(p string) bool { return !s.Installed[p] }) {
-			return false
-		}
-		for _, p := range list {
-			if !s.Installed[p] && !slices.Contains(missing, p) {
-				missing = append(missing, p)
-			}
-		}
-	}
-	return len(missing) > 0 && slices.Equal(missing, r.Packages) && s.DockerSource == r.DockerSource
-}
-
-func Install(ctx context.Context, packages []string) bool {
-	if len(packages) == 0 {
+func (s Status) Allows(r Selection) bool {
+	if len(r.Packages) == 0 || r.DockerSource != s.DockerSource {
 		return false
 	}
-	for _, args := range [][]string{{"update"}, append([]string{"--no-remove", "-y", "install"}, packages...)} {
-		base := []string{"--quiet", "--collect", "--wait", "--setenv=DEBIAN_FRONTEND=noninteractive", "/usr/bin/apt-get"}
-		if exec.CommandContext(ctx, "/usr/bin/systemd-run", append(base, args...)...).Run() != nil {
+	for i, p := range r.Packages {
+		installed, ok := s.Installed[p]
+		if !ok || installed || slices.Contains(groups[0].Packages, p) || slices.Contains(r.Packages[:i], p) {
 			return false
 		}
 	}
 	return true
+}
+
+func Install(ctx context.Context, packages []string) error {
+	for i, args := range [][]string{{"update"}, append([]string{"--no-remove", "-y", "install"}, packages...)} {
+		unit := "barenas-apt.service"
+		base := []string{"--quiet", "--unit=" + unit, "--property=RuntimeMaxSec=600", "--collect", "--wait", "--setenv=DEBIAN_FRONTEND=noninteractive", "/usr/bin/apt-get"}
+		if err := exec.CommandContext(ctx, "/usr/bin/systemd-run", append(base, args...)...).Run(); err != nil {
+			log.Printf("%s stage=%s: %v", unit, []string{"update", "install"}[i], err)
+			if ctx.Err() != nil {
+				stop, cancel := Rollback()
+				defer cancel()
+				if !Systemctl(stop, "stop", unit) {
+					log.Print("check barenas-apt.service before retrying")
+				}
+			}
+			if i == 0 {
+				return errors.New("APT 更新失败，请检查 barenas-apt.service 日志")
+			}
+			return errors.New("APT 安装失败或需要移除软件包，请检查 barenas-apt.service 日志")
+		}
+	}
+	return nil
 }

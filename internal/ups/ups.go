@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-//go:embed barenas-ups.* protect.sh
+//go:embed barenas-ups.*
 var files embed.FS
 
 const limits = "/etc/nut/barenas-limits"
@@ -24,7 +24,6 @@ const limits = "/etc/nut/barenas-limits"
 var validName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,62}$`)
 
 type Request struct {
-	Preview                  *native.Changes `json:"-"`
 	Action, Device, Revision string
 	Delay, Charge, Runtime   int
 }
@@ -50,8 +49,9 @@ func parse(text string) map[string]string {
 	}
 	return values
 }
-func command(ctx context.Context, bin string, args ...string) bool {
-	return exec.CommandContext(ctx, "/usr/bin/"+bin, args...).Run() == nil
+func online(status string) bool {
+	flags := strings.Fields(status)
+	return slices.Contains(flags, "OL") && !slices.Contains(flags, "OB")
 }
 func nutTool(ctx context.Context, tool, password string, args ...string) string {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -112,9 +112,12 @@ func status(ctx context.Context) (State, error) {
 	if _, e := os.Stat("/usr/bin/upsc"); e != nil {
 		return s, nil
 	}
+	if _, e := os.Stat("/usr/sbin/upsd"); e != nil {
+		return s, nil
+	}
 	s.Installed = true
-	s.Monitor = command(ctx, "systemctl", "is-active", "--quiet", "nut-monitor.service")
-	s.Active = command(ctx, "systemctl", "is-active", "--quiet", "barenas-ups.timer")
+	s.Monitor = native.Systemctl(ctx, "is-active", "--quiet", "nut-monitor.service")
+	s.Active = native.Systemctl(ctx, "is-active", "--quiet", "barenas-ups.timer")
 	data, e := os.ReadFile(limits)
 	if e != nil && !os.IsNotExist(e) {
 		return s, e
@@ -134,7 +137,7 @@ func status(ctx context.Context) (State, error) {
 	}
 	if s.Device != "" {
 		s.Values = parse(query(ctx, s.Device+"@127.0.0.1"))
-		if s.Monitor && s.Values["ups.status"] == "OL" && controlPassword() != "" {
+		if s.Monitor && online(s.Values["ups.status"]) && controlPassword() != "" {
 			s.Commands = capabilities(nutTool(ctx, "upscmd", "", "-l", s.Device+"@127.0.0.1"))
 		}
 	}
@@ -163,10 +166,10 @@ func apply(ctx context.Context, s State, r Request) error {
 		return errors.New("UPS 配置已变化，请刷新")
 	}
 	if r.Action == "setup" && s.Device == "" && !s.Monitor {
-		return setup(ctx, r.Preview)
+		return setup(ctx)
 	}
 	if r.Action == "disable" {
-		if command(ctx, "systemctl", "disable", "--now", "barenas-ups.timer") && command(ctx, "systemctl", "stop", "barenas-ups.service") {
+		if native.Systemctl(ctx, "disable", "--now", "barenas-ups.timer") && native.Systemctl(ctx, "stop", "barenas-ups.service") {
 			os.Remove("/run/barenas-ups/onbattery")
 			return nil
 		}
@@ -174,7 +177,7 @@ func apply(ctx context.Context, s State, r Request) error {
 	}
 	if slices.Contains(controls, r.Action) {
 		pass := controlPassword()
-		if pass == "" || !slices.Contains(s.Commands, r.Action) || query(ctx, s.Device+"@127.0.0.1", "ups.status") != "OL" {
+		if pass == "" || !slices.Contains(s.Commands, r.Action) || !online(query(ctx, s.Device+"@127.0.0.1", "ups.status")) {
 			return errors.New("请检查 UPS 能力、市电与控制权限")
 		}
 		if nutTool(ctx, "upscmd", pass, "-u", "barenas-control", "-w", "-t", "5", s.Device+"@127.0.0.1", r.Action) != "SUCCESS" {
@@ -182,7 +185,7 @@ func apply(ctx context.Context, s State, r Request) error {
 		}
 		return nil
 	}
-	if r.Action != "apply" || !s.Monitor || s.Values["ups.status"] != "OL" {
+	if r.Action != "apply" || !s.Monitor || !online(s.Values["ups.status"]) {
 		return errors.New("请先确认市电供电与 NUT 监控状态")
 	}
 	data, e := r.config()
@@ -193,57 +196,45 @@ func apply(ctx context.Context, s State, r Request) error {
 	if e != nil || !primary(string(mon), s.Device) {
 		return errors.New("仅支持本机唯一的 NUT 主监控设备")
 	}
-	for name, path := range map[string]string{"protect.sh": "/etc/nut/barenas-protect.sh", "barenas-ups.service": "/etc/systemd/system/barenas-ups.service", "barenas-ups.timer": "/etc/systemd/system/barenas-ups.timer"} {
-		b, e := files.ReadFile(name)
-		if e != nil {
-			return fail
-		}
-		if c := r.Preview; c != nil {
-			old, err := os.ReadFile(path)
-			if os.IsNotExist(err) {
-				c.Diff(path, "", string(b))
-			} else if err != nil || string(old) != string(b) {
-				return fail
-			}
-			continue
-		}
-		f, e := os.OpenFile(path, os.O_WRONLY|os.O_EXCL|os.O_CREATE, 0644)
-		if os.IsExist(e) {
-			old, e := os.ReadFile(path)
-			if e != nil || string(old) != string(b) {
-				return errors.New("保留已修改的 " + path)
-			}
-			continue
-		}
-		if e != nil {
-			return fail
-		}
-		_, e = f.Write(b)
-		if f.Close() != nil || e != nil {
-			return fail
-		}
-	}
 	before, e := os.ReadFile(limits)
 	if e != nil && !os.IsNotExist(e) || fmt.Sprintf("%x", sha256.Sum256(before)) != r.Revision {
 		return fail
 	}
-	if c := r.Preview; c != nil {
-		c.Diff(limits, string(before), data)
-		c.Actions = []string{"systemctl enable --now barenas-ups.timer"}
+	old := map[string][]byte{limits: before}
+	next := map[string][]byte{limits: []byte(data)}
+	for _, name := range []string{"barenas-ups.service", "barenas-ups.timer"} {
+		path := "/etc/systemd/system/" + name
+		old[path], e = os.ReadFile(path)
+		if e != nil && !os.IsNotExist(e) {
+			return fail
+		}
+		next[path], e = files.ReadFile(name)
+		if e != nil {
+			return fail
+		}
+	}
+	for path, b := range next {
+		if e = native.WriteFile(path, b, 0644, nil); e != nil {
+			break
+		}
+	}
+	if e == nil && native.Systemctl(ctx, "daemon-reload") && native.Systemctl(ctx, "enable", "--now", "barenas-ups.timer") {
 		return nil
 	}
-	if write([]byte(data)) != nil {
-		return fail
+	ctx, cancel := native.Rollback()
+	defer cancel()
+	if !s.Active {
+		native.Systemctl(ctx, "disable", "--now", "barenas-ups.timer")
 	}
-	if !command(ctx, "systemctl", "daemon-reload") || !command(ctx, "systemctl", "enable", "--now", "barenas-ups.timer") {
-		if before == nil {
-			os.Remove(limits)
-		} else if write(before) != nil {
+	for path, b := range old {
+		if b == nil {
+			os.Remove(path)
+		} else if native.WriteFile(path, b, 0644, nil) != nil {
 			return errors.New("策略恢复失败，请核对 " + limits)
 		}
-		return fail
 	}
-	return nil
+	native.Systemctl(ctx, "daemon-reload")
+	return fail
 }
 func primary(text, name string) bool {
 	count := 0
@@ -258,16 +249,4 @@ func primary(text, name string) bool {
 		count++
 	}
 	return count == 1
-}
-func write(data []byte) error {
-	f, e := os.CreateTemp("/etc/nut", ".limits-")
-	if e != nil {
-		return e
-	}
-	defer os.Remove(f.Name())
-	_, e = f.Write(data)
-	if f.Close() != nil || e != nil {
-		return errors.New("无法写入 UPS 策略")
-	}
-	return os.Rename(f.Name(), limits)
 }

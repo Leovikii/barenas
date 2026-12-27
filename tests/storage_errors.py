@@ -50,7 +50,9 @@ def exercise(send, wait, password):
     assert part["fstype"]=="ext4" and part["uuid"] and not part["mountpoints"]
     mount=dict(action="mount",name=part["name"],id=part["uuid"],size=part["size"],fs="ext4",target="/srv/recovery")
     guest(f"mount UUID={part['uuid']} /mnt; echo existing >/mnt/marker; sha256sum /mnt/marker | sed s,/mnt/,/srv/recovery/, >/root/original; umount /mnt")
-    api(preview(mount),"storage/apply")
+    api(dict(mount,target="/srv/data"))
+    api(dict(mount,action="unmount",target="/srv/data"))
+    api(mount)
     guest("sha256sum -c /root/original")
     assert any(r["uuid"]==part["uuid"] and "/srv/recovery" in r["mountpoints"] for r in api())
     print("PASS: disconnect during format, no implicit mount, same UUID recovered",flush=True)
@@ -59,7 +61,7 @@ def exercise(send, wait, password):
         current.update(members=members,policy=policy)
         target=current["target"]
         edit=dict(action="update",target=target,id=target,fs="mergerfs",pool=current)
-        api(preview(edit),"storage/apply")
+        api(edit)
         updated,=api(path="storage/pools")
         assert updated["mounted"] and updated["members"]==members and updated["policy"]==policy
     original=["/srv/data1","/srv/data2"]

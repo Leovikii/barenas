@@ -136,6 +136,10 @@ func TestSessionLifetime(t *testing.T) {
 			if !s.authorize(w, r) || !s.auth.Sessions[id].Equal(time.Now().Add(lifetime)) || !w.Result().Cookies()[0].Expires.Equal(s.auth.Sessions[id]) {
 				t.Fatal("active renewal")
 			}
+			w = httptest.NewRecorder()
+			if !s.authorize(w, r) || len(w.Result().Cookies()) != 0 {
+				t.Fatal("redundant renewal")
+			}
 		}
 		time.Sleep(lifetime)
 		if request(s.handler(), "GET", "/session", "", c).Code != 401 {
@@ -394,5 +398,56 @@ func TestAccountAndLegacySettings(t *testing.T) {
 		if b, e := os.ReadFile(path); e != nil || string(b) != tc.data {
 			t.Fatal("original lost")
 		}
+	}
+}
+
+func TestPasswordAndReset(t *testing.T) {
+	dir := t.TempDir()
+	s, e := New(dir, os.DirFS(dir))
+	if e != nil {
+		t.Fatal(e)
+	}
+	h := s.handler()
+	login := func(path, password string) *http.Cookie {
+		w := request(h, "POST", path, "{\"username\":\"test\",\"password\":\""+password+"\"}", nil)
+		if w.Code != 200 {
+			t.Fatal(w.Body)
+		}
+		return w.Result().Cookies()[0]
+	}
+	a := login("/setup", "password1")
+	b := login("/session", "password1")
+	for path, code := range map[string]int{"/power": 400, "/ups": 400, "/shares": 400, "/preview/power": 404, "/storage/preview": 400} {
+		if w := request(h, "POST", path, "{}", a); w.Code != code {
+			t.Fatal(path, w.Code)
+		}
+	}
+	if request(h, "POST", "/storage", "{\"action\":\"format\"}", a).Code != 400 {
+		t.Fatal("format bypass")
+	}
+	change := func(old string) int {
+		return request(h, "PUT", "/password", "{\"current\":\""+old+"\",\"password\":\"password2\"}", a).Code
+	}
+	if change("bad") != 403 {
+		t.Fatal("bad password")
+	}
+	s.auth.attempts = 8
+	if change("password1") != 429 {
+		t.Fatal("rate")
+	}
+	s.auth.window = time.Time{}
+	if change("password1") != 204 || request(h, "GET", "/session", "", b).Code != 401 || request(h, "GET", "/session", "", a).Code != 401 {
+		t.Fatal("password revocation")
+	}
+	a = login("/session", "password2")
+	b = login("/session", "password2")
+	if request(h, "DELETE", "/sessions", "", a).Code != 204 || request(h, "GET", "/session", "", b).Code != 401 {
+		t.Fatal("session revocation")
+	}
+	a = login("/session", "password2")
+	w := httptest.NewRecorder()
+	s.localHandler().ServeHTTP(w, httptest.NewRequest("DELETE", "/account", nil))
+	if w.Code != 200 || s.auth.Name != "" || request(h, "GET", "/session", "", a).Code != 401 {
+		t.Fatal("local reset")
 	}
 }

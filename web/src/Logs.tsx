@@ -37,6 +37,7 @@ export default function Logs({
     [error, report] = useState("");
   const [pending, wait] = useState(true),
     [keyword, filter] = useState("");
+  useLayoutEffect(() => select(initialSource), [initialSource]);
   const visible = keyword
     ? lines.filter((l) => l.toLowerCase().includes(keyword.toLowerCase()))
     : lines;
@@ -77,12 +78,12 @@ export default function Logs({
         });
       return () => {
         valid = false;
+        loading(false);
       };
     }
     const stream = new EventSource("/api/v1/" + path + "&follow=1");
     stream.onopen = () => {
       done();
-      set([]);
       report("");
     };
     stream.onmessage = (e) => {
@@ -98,6 +99,7 @@ export default function Logs({
     };
     return () => {
       valid = false;
+      loading(false);
       stream.close();
     };
   }, [source, follow, revision, loading]);

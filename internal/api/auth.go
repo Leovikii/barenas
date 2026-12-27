@@ -40,6 +40,8 @@ func (s *Server) commit(a account) bool {
 }
 
 func (s *Server) control(w http.ResponseWriter, r *http.Request) {
+	s.passwordMu.Lock()
+	defer s.passwordMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a := &s.auth
@@ -111,6 +113,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if !input(w, r, &body) {
 		return
 	}
+	s.passwordMu.Lock()
+	defer s.passwordMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a := &s.auth
@@ -131,9 +135,14 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		next.Name = name
+		s.mu.Unlock()
 		next.setPassword(body.Password)
+		s.mu.Lock()
 	} else {
-		if a.Name == "" || subtle.ConstantTimeCompare(hashPassword(body.Password, a.Salt), a.Hash) != 1 || body.Username != a.Name {
+		s.mu.Unlock()
+		valid := next.Name != "" && subtle.ConstantTimeCompare(hashPassword(body.Password, next.Salt), next.Hash) == 1
+		s.mu.Lock()
+		if !valid || body.Username != a.Name {
 			fail(w, 401, "用户名或密码错误")
 			return
 		}
@@ -165,7 +174,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) bool {
 		fail(w, 401, "请登录")
 		return false
 	}
-	if r.Header.Get("X-BareNAS-Active") == "1" && r.Header.Get("Sec-Fetch-Site") != "cross-site" {
+	if s.auth.Sessions[id].Sub(now) < lifetime-24*time.Hour && r.Header.Get("X-BareNAS-Active") == "1" && r.Header.Get("Sec-Fetch-Site") != "cross-site" {
 		next := s.auth.account
 		next.Sessions = maps.Clone(next.Sessions)
 		next.Sessions[id] = now.Add(lifetime)
@@ -184,6 +193,8 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "PUT" && !input(w, r, &body) {
 		return
 	}
+	s.passwordMu.Lock()
+	defer s.passwordMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := s.auth.account
@@ -204,11 +215,16 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request) {
 			fail(w, 429, "请稍后重试")
 			return
 		}
-		if subtle.ConstantTimeCompare(hashPassword(body.Current, next.Salt), next.Hash) != 1 {
+		s.mu.Unlock()
+		valid := subtle.ConstantTimeCompare(hashPassword(body.Current, next.Salt), next.Hash) == 1
+		if valid {
+			next.setPassword(body.Password)
+		}
+		s.mu.Lock()
+		if !valid {
 			fail(w, 403, "当前密码错误")
 			return
 		}
-		next.setPassword(body.Password)
 	case "DELETE":
 		if r.URL.Path == "/sessions" {
 			next.Sessions = map[string]time.Time{}

@@ -56,16 +56,9 @@ function selection(s: Status, Features: string[]) {
   const Packages = [...new Set(Features.flatMap((f) => s.Features[f]))].filter(
     (p) => !s.Installed[p],
   );
-  return { Features, Packages, DockerSource: s.DockerSource };
+  return { Packages, DockerSource: s.DockerSource };
 }
 type Plan = ReturnType<typeof selection>;
-type FileChange = {
-  Path: string;
-  Kind: string;
-  Removed: string;
-  Added: string;
-};
-export type Changes = { Files: FileChange[] | null; Actions: string[] | null };
 export function More({
   label,
   children,
@@ -90,86 +83,33 @@ export function More({
     </div>
   );
 }
-export function Diff({ changes }: { changes: Changes }) {
-  const { msg, t } = useLocale();
-  return (
-    <Stack gap="xs" style={{ overflowWrap: "anywhere" }}>
-      {changes.Files?.map((f) => {
-        const content = (
-          <>
-            {[f.Removed, f.Added].map(
-              (v, i) =>
-                v && (
-                  <Text
-                    key={i}
-                    component="pre"
-                    size="xs"
-                    c={i ? "green" : "red"}
-                    style={{ whiteSpace: "pre-wrap" }}
-                  >
-                    {v
-                      .trimEnd()
-                      .split("\n")
-                      .map((line) => (i ? "+ " : "− ") + line)
-                      .join("\n")}
-                  </Text>
-                ),
-            )}
-          </>
-        );
-        const text = f.Removed + f.Added;
-        return (
-          <div key={f.Path}>
-            <Group gap="sm" align="baseline">
-              <Text size="sm" c="dimmed">
-                {msg(f.Kind)}
-              </Text>
-              <code>{f.Path}</code>
-            </Group>
-            {!text ? (
-              <Text size="xs" c="dimmed">
-                {t("内容已隐藏")}
-              </Text>
-            ) : text.length > 400 || text.split("\n").length > 8 ? (
-              <More label={t("查看差异")}>{content}</More>
-            ) : (
-              content
-            )}
-          </div>
-        );
-      })}
-      {changes.Actions?.map((a) => (
-        <Text key={a} size="sm">
-          {a}
-        </Text>
-      ))}
-    </Stack>
-  );
-}
 function Packages({ plan }: { plan: Plan }) {
   const { t } = useLocale();
   return (
     <Stack gap="xs">
       <Text>{plan.Packages.join(t("、"))}</Text>
-      {plan.Features.includes("docker") && !plan.DockerSource && (
-        <Text size="sm" style={{ overflowWrap: "anywhere" }}>
-          https://download.docker.com/linux/debian (trixie stable)
-          <br />
-          /etc/apt/keyrings/barenas-docker.asc
-          <br />
-          /etc/apt/sources.list.d/barenas-docker.sources
-        </Text>
-      )}
+      {plan.Packages.some(
+        (p) => p.startsWith("docker-") || p === "containerd.io",
+      ) &&
+        !plan.DockerSource && (
+          <Text size="sm" style={{ overflowWrap: "anywhere" }}>
+            https://download.docker.com/linux/debian (trixie stable)
+            <br />
+            /etc/apt/keyrings/barenas-docker.asc
+            <br />
+            /etc/apt/sources.list.d/barenas-docker.sources
+          </Text>
+        )}
     </Stack>
   );
 }
 
-export function useReview(online: boolean) {
+export function useAction(online: boolean) {
   const { t, msg } = useLocale();
   const [step, set] = useState<{
     summary?: ReactNode;
     plan?: Plan;
-    changes?: Changes[];
+
     run: () => Promise<void>;
   }>();
   const [busy, pending] = useState(false),
@@ -178,13 +118,12 @@ export function useReview(online: boolean) {
     set(undefined);
     report("");
   }
-  async function review(
+  async function run(
     features: string[],
-    module: string,
-    body: unknown,
     apply: () => Promise<void>,
     installed: () => void | Promise<void> = () => {},
     summary?: ReactNode,
+    feedback = true,
   ) {
     pending(true);
     report("");
@@ -207,37 +146,11 @@ export function useReview(online: boolean) {
           return;
         }
       }
-      if (!module) {
-        if (summary) set({ summary, run: apply });
-        else await apply();
-        return;
+      if (summary) set({ summary, run: apply });
+      else {
+        await apply();
+        if (feedback) notify();
       }
-      const requests = Array.isArray(body) ? body : [body];
-      const changes = await Promise.all(
-        requests.map(async (request) => {
-          const changes: Changes = await call(
-            "preview/" + module,
-            "POST",
-            request,
-          );
-          if (
-            !changes ||
-            !(changes.Actions === null || strings(changes.Actions)) ||
-            !(
-              changes.Files === null ||
-              (Array.isArray(changes.Files) &&
-                changes.Files.every((f) =>
-                  [f.Path, f.Kind, f.Removed, f.Added].every(
-                    (v) => typeof v === "string",
-                  ),
-                ))
-            )
-          )
-            throw Error("预览失败");
-          return changes;
-        }),
-      );
-      set({ changes, summary, run: apply });
     } finally {
       pending(false);
     }
@@ -260,9 +173,7 @@ export function useReview(online: boolean) {
     <Stack>
       {step.summary}
       {step.plan && <Packages plan={step.plan} />}
-      {step.changes?.map((change, i) => (
-        <Diff key={i} changes={change} />
-      ))}
+
       {error && <Alert color="red">{msg(error)}</Alert>}
       <Group justify="end">
         <Button
@@ -291,7 +202,7 @@ export function useReview(online: boolean) {
   ) {
     return (
       <Modal
-        title={panel ? t("变更预览") : editor?.title}
+        title={step?.plan ? t("安装组件") : panel ? t("确认") : editor?.title}
         opened={!!panel || !!editor}
         onClose={() => {
           if (!busy) {
@@ -304,11 +215,11 @@ export function useReview(online: boolean) {
         {editor?.prompt}
         <div hidden={!!panel}>{editor?.form}</div>
         {panel}
-        {panel && progress}
+        {progress}
       </Modal>
     );
   }
-  return { review, panel, modal, busy, back };
+  return { run, panel, modal, busy, back };
 }
 
 export function Components({ online }: { online: boolean }) {
@@ -321,7 +232,7 @@ export function Components({ online }: { online: boolean }) {
   } = useQuery({ queryKey: ["components"], queryFn: status, staleTime: 0 });
   const [selected, choose] = useState<string[] | null>(null);
   const [failure, report] = useState("");
-  const { review, modal, busy } = useReview(online);
+  const { run, modal, busy } = useAction(online);
   const features =
     s?.Groups.filter(
       (g) =>
@@ -411,10 +322,8 @@ export function Components({ online }: { online: boolean }) {
               }
               report("");
               try {
-                await review(
+                await run(
                   features,
-                  "",
-                  null,
                   async () => {
                     await refetch();
                     choose(null);
@@ -426,7 +335,7 @@ export function Components({ online }: { online: boolean }) {
               }
             }}
           >
-            {selected ? t("预览") : t("安装组件")}
+            {selected ? t("继续") : t("安装组件")}
           </Button>
         </Group>
         {modal()}

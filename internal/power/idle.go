@@ -27,7 +27,6 @@ type Disk struct {
 	Minutes                int
 }
 type Request struct {
-	Preview              *native.Changes `json:"-"`
 	Schedule             Schedule
 	Enable               bool
 	Action, Revision, ID string
@@ -73,7 +72,7 @@ func options(text string) (map[string]int, error) {
 	return out, nil
 }
 func service(ctx context.Context, args ...string) bool {
-	return exec.CommandContext(ctx, "/usr/bin/systemctl", append(args, "hd-idle.service")...).Run() == nil
+	return native.Systemctl(ctx, append(args, "hd-idle.service")...)
 }
 func Handle(ctx context.Context, r Request) State {
 	var s State
@@ -146,7 +145,7 @@ func (s *State) handle(ctx context.Context, r Request) error {
 		if timers == nil && s.Active {
 			m = 10
 		}
-		delete(timers, d.WWN)
+
 		if minutes, ok := r.Timers[d.WWN]; ok {
 			if minutes < 0 || minutes > 1440 {
 				return changed
@@ -172,7 +171,7 @@ func (s *State) handle(ctx context.Context, r Request) error {
 	if r.Action == "list" {
 		return nil
 	}
-	if r.Action != "idle" || !s.Installed || found == 0 || found != len(r.Timers) || s.Revision != r.Revision || len(timers) != 0 {
+	if r.Action != "idle" || !s.Installed || found == 0 || found != len(r.Timers) || s.Revision != r.Revision {
 		return changed
 	}
 	before, e := os.ReadFile(defaults)
@@ -182,23 +181,25 @@ func (s *State) handle(ctx context.Context, r Request) error {
 	enabled := service(ctx, "is-enabled", "--quiet")
 	active := args.Len() > 0
 	next := fmt.Sprintf("START_HD_IDLE=%t\n%s%s\"\n", active, prefix, args.String())
-	if c := r.Preview; c != nil {
-		c.Diff(defaults, string(data), next)
-		c.Actions = []string{map[bool]string{true: "systemctl enable hd-idle → restart", false: "systemctl disable --now hd-idle"}[active]}
-		return nil
-	}
-	if e = write(defaults+".barenas.bak", data); e != nil {
+	if e = native.WriteFile(defaults+".barenas.bak", data, 0600, nil); e != nil {
 		return e
 	}
-	if e = write(defaults, []byte(next)); e != nil {
+	if e = native.WriteFile(defaults, []byte(next), 0644, nil); e != nil {
 		return e
 	}
-	if active && service(ctx, "enable") && service(ctx, "restart") && service(ctx, "is-active", "--quiet") || !active && service(ctx, "disable", "--now") {
+	// Debian may exhaust the start limit while START_HD_IDLE=false.
+	ready := true
+	if active && native.IdleDisabled(string(data)) && service(ctx, "is-failed", "--quiet") {
+		ready = service(ctx, "reset-failed")
+	}
+	if active && ready && service(ctx, "enable") && service(ctx, "restart") && service(ctx, "is-active", "--quiet") || !active && service(ctx, "disable", "--now") {
 		return nil
 	}
-	if write(defaults, data) != nil {
+	if native.WriteFile(defaults, data, 0644, nil) != nil {
 		return errors.New("恢复休眠配置失败，请检查 " + defaults)
 	}
+	ctx, cancel := native.Rollback()
+	defer cancel()
 	if enabled {
 		service(ctx, "enable")
 	} else {
@@ -210,16 +211,4 @@ func (s *State) handle(ctx context.Context, r Request) error {
 		service(ctx, "stop")
 	}
 	return errors.New("休眠策略未生效，已恢复配置")
-}
-func write(path string, data []byte) error {
-	f, e := os.CreateTemp(filepath.Dir(path), ".idle-")
-	if e != nil {
-		return e
-	}
-	defer os.Remove(f.Name())
-	_, e = f.Write(data)
-	if f.Close() != nil || e != nil {
-		return errors.New("写入休眠配置失败")
-	}
-	return os.Rename(f.Name(), path)
 }

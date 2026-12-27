@@ -1,33 +1,35 @@
 package native
 
 import (
-	"strings"
 	"testing"
 )
 
 func TestSelection(t *testing.T) {
 	s := catalog("samba installed\nwsdd2 config-files\nfdisk installed\n")
-	if !s.Matches(Selection{Features: []string{"shares", "discovery", "xfs"}, Packages: []string{"wsdd2", "xfsprogs"}}) {
+	if !s.Allows(Selection{Packages: []string{"wsdd2", "xfsprogs"}}) {
 		t.Fatal("partial groups")
 	}
 	for _, r := range []Selection{
-		{Features: []string{"shares"}, Packages: []string{"samba", "wsdd2"}},
-		{Features: []string{"unknown"}, Packages: []string{"wsdd2"}},
-		{Features: []string{"base"}, Packages: groups[0].Packages},
-		{Features: []string{"shares"}, Packages: []string{"wsdd2"}, DockerSource: true},
-		{Features: []string{"xfs"}, Packages: []string{"--force"}},
-		{Features: []string{"samba"}},
+		{Packages: []string{"samba", "wsdd2"}},
+		{Packages: []string{"wsdd2", "wsdd2"}},
+		{Packages: groups[0].Packages},
+		{Packages: []string{"wsdd2"}, DockerSource: true},
+		{Packages: []string{"--force"}},
+		{},
 	} {
-		if s.Matches(r) {
+		if s.Allows(r) {
 			t.Fatalf("accepted %v", r)
 		}
 	}
 }
-func TestDiff(t *testing.T) {
-	var c Changes
-	c.Diff("file", "secret\nold\n", "secret\nnew\n")
-	c.Diff("same", "one", "one")
-	if len(c.Files) != 1 || c.Files[0].Added != "new\n" || c.Files[0].Removed != "old\n" || strings.Contains(c.Files[0].Removed, "secret") {
-		t.Fatal(c)
+func TestTransitions(t *testing.T) {
+	if !IdleDisabled("# defaults\nSTART_HD_IDLE=false") || IdleDisabled("#START_HD_IDLE=false\nSTART_HD_IDLE=true") {
+		t.Fatal("disabled disk standby")
+	}
+	for _, state := range []string{"activating", "deactivating", "reloading", "failed", "unknown"} {
+		_, failed := serviceState(state)
+		if failed != (state == "failed" || state == "unknown") {
+			t.Fatal(state)
+		}
 	}
 }

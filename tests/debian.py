@@ -41,8 +41,6 @@ if deps:
         raise RuntimeError("Run storage tests inside an isolated network namespace")
     bundle = tempfile.NamedTemporaryFile()
     with tarfile.open(fileobj=bundle, mode="w") as archive:
-        if presets:
-            archive.add("internal/power/auto.sh",arcname="auto.sh")
         for f in deps:
             archive.add(f, arcname=f.name)
     bundle.flush()
@@ -150,6 +148,8 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
         wait(b"first-install-ok")
         if not deps:
             send("""if test -e /var/lib/barenas/settings.json; then echo '{"temperatureUnit":"F","revision":2}' >/var/lib/barenas/settings.json; fi""")
+        if ups_only:
+            send("""printf '%s\\n' '[Service]' 'Environment=FROM=2300 UNTIL=0500 IDLE=30 INTERVAL=5 WAKE=08:00 DAYS=12345 "HOSTS="' 'ExecStart=/bin/sh /etc/barenas-auto.sh' >/etc/systemd/system/barenas-auto.service; echo outdated >/etc/barenas-auto.sh""")
         send("sha256sum /var/lib/barenas/*.json > /tmp/state")
         if ups_only:
             import base64
@@ -205,21 +205,35 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                 ui("deploy")
         if ups_only:
             send("systemctl stop nut-driver-enumerator.path; cd /etc/nut; echo MODE=standalone >nut.conf; printf '[fixture]\\n driver = dummy-ups\\n port = /etc/nut/data.dev\\n' >ups.conf")
-            send("printf 'ups.status: OL\\nbattery.charge: 98\\nbattery.runtime: 1200\\n' >data.dev; printf '[fixture]\\n password = mockpass\\n upsmon primary\\n' >upsd.users")
+            send("printf 'ups.status: OL CHRG\\nbattery.charge: 98\\nbattery.runtime: 1200\\n' >data.dev; printf '[fixture]\\n password = mockpass\\n upsmon primary\\n' >upsd.users")
             send("""sed -i 's|^SHUTDOWNCMD .*|SHUTDOWNCMD "/usr/bin/true"|' upsmon.conf; echo MONITOR fixture@localhost 1 fixture mockpass primary >>upsmon.conf""")
             send("systemctl restart nut-driver-enumerator.service; sleep 4; systemctl start nut-driver@fixture; systemctl restart nut-server; sleep 3; systemctl restart nut-monitor; upsc fixture; echo nut-ready-ok")
             wait(b"nut-ready-ok")
             send("if test -r /sys/class/rtc/rtc0/wakealarm; then cat /sys/class/rtc/rtc0/wakealarm >/tmp/before-alarm; fi; echo rtc-initial-ok")
             wait(b"rtc-initial-ok")
+            send("grep -qx FROM=2300 /etc/default/barenas-auto; echo upgrade-policy-ok")
+            wait(b"upgrade-policy-ok")
             ui("protect")
-            send("grep -qx START_HD_IDLE=false /etc/default/hd-idle.barenas.bak; echo idle-defaults-ok")
+            send("grep -qx START_HD_IDLE=false /etc/default/hd-idle.barenas.bak")
+            from guest_api import connect
+            api,guest=connect(send,wait,passwd,"power")
+            guest(r"""sed -i 's/"$/ -a \/dev\/disk\/by-id\/wwn-0x5000000000000999 -i 1200"/' /etc/default/hd-idle""")
+            state=api()
+            api(dict(Action="idle",Revision=state["Revision"],Timers={d["ID"]:30 for d in state["Disks"]}))
+            guest("! grep 0999 /etc/default/hd-idle || exit 1")
+            guest("mv /opt/smb.list /tmp/vm.list; echo 'deb [trusted=yes] file:/missing ./' >/opt/smb.list")
+            api(dict(Packages=["mergerfs"]), "components", "APT 更新失败")
+            guest("mv /tmp/vm.list /opt/smb.list")
+            api(dict(Packages=["mergerfs"]), "components", "APT 安装失败")
+            print("PASS stale WWN and APT failure stages",flush=True)
+            send("echo idle-defaults-ok")
             wait(b"idle-defaults-ok")
-            send("if test -e /tmp/before-alarm; then cat /sys/class/rtc/rtc0/wakealarm | cmp /tmp/before-alarm -; sh -n /etc/barenas-auto.sh; grep -q '^next_wake()' /etc/barenas-auto.sh; fi; echo rtc-unchanged-ok")
+            send("if test -e /tmp/before-alarm; then cat /sys/class/rtc/rtc0/wakealarm | cmp /tmp/before-alarm -; sh -n /var/lib/barenas-policy/auto.sh; grep -q '^next_wake()' /var/lib/barenas-policy/auto.sh; fi; echo rtc-unchanged-ok")
             wait(b"rtc-unchanged-ok")
             # QEMU's emulated RTC only. Replace shutdown and skip unrelated activity checks.
             send("""if test -e /tmp/before-alarm && ! test -s /tmp/before-alarm; then
                 systemd-detect-virt --vm | grep -Ex 'qemu|kvm' || exit 1
-                sed -e '/^main$/d' -e 's/systemctl poweroff/record_attempt/' /etc/barenas-auto.sh >/tmp/rtc-policy
+                sed -e '/^main$/d' -e 's/systemctl poweroff/record_attempt/' /var/lib/barenas-policy/auto.sh >/tmp/rtc-policy
                 if grep -Eq 'poweroff|shutdown|reboot' /tmp/rtc-policy; then exit 1; fi
                 (
                     . /tmp/rtc-policy
@@ -266,8 +280,6 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             paths="mountpoint /srv/pool; test -d /srv/pool/Downloads; test -d incomplete" if pool else "test -d /srv/data1/Downloads; test -d /srv/data2/qbittorrent/incomplete; test -d /srv/data1/openlist/storage; test ! -d incomplete"
             send(f"cd /opt/docker/qbittorrent; test -f config/qBittorrent/categories.json; test $(stat -c %u /opt/docker/openlist/data) = 1001; {paths}; echo paths-ok")
             wait(b"paths-ok")
-            send("""sed -n '/^qbit() {/,/^check() {/p' /tmp/auto.sh | sed '$d' >/tmp/activity; ! grep -qE 'poweroff|systemctl|wakealarm' /tmp/activity || exit 1""")
-            send("""echo 'block(){ echo "$1"; exit 0; }; processes=$(ps -eo comm=,pid=); downloads; echo idle' >>/tmp/activity""")
             send("systemctl stop barenas; echo independent-ok")
             wait(b"independent-ok")
             qbit_failed=False
@@ -285,7 +297,7 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                         qbit_failed=True
                         print("qBittorrent fixture failed",type(error).__name__,flush=True)
             send("""for port in 8080 5244 9898 5001; do for i in $(seq 1 120); do (echo >/dev/tcp/127.0.0.1/$port) 2>/dev/null && break; sleep 2; done; (echo >/dev/tcp/127.0.0.1/$port); echo listening-$port; done""")
-            send("""docker compose exec -T dockge test -f /opt/docker/qbittorrent/compose.yml; for p in qbittorrent openlist peerbanhelper dockge; do cd /opt/docker/$p; docker compose ps; test "$(docker inspect --format '{{.RestartCount}}' $(docker compose ps --status running -q))" = 0; done; echo apps-ok""")
+            send("""docker compose exec -T dockge test -f /opt/docker/qbittorrent/compose.yml; for p in qbittorrent openlist peerbanhelper dockge; do cd /opt/docker/$p; docker compose ls | grep -F /opt/docker/$p/compose.yml; docker compose ps; test "$(docker inspect --format '{{.RestartCount}}' $(docker compose ps --status running -q))" = 0; done; echo apps-ok""")
             wait(b"apps-ok")
             assert not qbit_failed
             send("systemctl start barenas; echo controller-ok")
@@ -395,6 +407,8 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             independent()
             send("systemctl is-active hd-idle; systemctl is-active barenas-ups.timer; systemctl start barenas-ups.service; systemctl is-active nut-monitor; upsc fixture ups.status | grep OL; echo independent-ups-ok")
             wait(b"independent-ups-ok")
+            send("""cd /etc/nut; sed -i 's/OL CHRG/OB/;s/charge: 98/charge: 9.5/' data.dev; sleep 6; upsc fixture ups.status | grep OB; systemctl start barenas-ups.service; sleep 2; upsc fixture ups.status | grep FSD; echo fsd-ok""")
+            wait(b"fsd-ok")
         elif docker_only:
             send("systemctl is-active docker; test -f /opt/docker/qbittorrent/compose.yml")
         elif samba_only:

@@ -5,8 +5,8 @@ state=/run/barenas-ups/onbattery
 sample() {
     upsc "$DEVICE@127.0.0.1" | awk '
     /^ups.status: / {for(i=2;i<=NF;i++) flags[$i]=1}
-    /^battery.charge: [0-9]+$/ {charge=$2}
-    /^battery.runtime: [0-9]+$/ {runtime=$2}
+    /^battery.charge: [0-9]+(\.[0-9]+)?$/ {charge=int($2)}
+    /^battery.runtime: [0-9]+(\.[0-9]+)?$/ {runtime=int($2)}
     END {
         if (flags["OL"] && !flags["OB"]) print "online"
         else if (flags["OB"] && !flags["OL"] && !flags["FSD"] && !flags["OFF"])

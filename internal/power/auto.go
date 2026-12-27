@@ -1,6 +1,7 @@
 package power
 
 import (
+	"barenas/internal/native"
 	"context"
 	"crypto/sha256"
 	_ "embed"
@@ -17,20 +18,14 @@ import (
 //go:embed wake.sh
 var wake string
 
-//go:embed auto.sh
-var policy string
-
-var script = []byte(wake + "\n" + policy)
-
 const serviceFile = "/etc/systemd/system/barenas-auto.service"
 const timerFile = "/etc/systemd/system/barenas-auto.timer"
-const program = "/etc/barenas-auto.sh"
+const params = "/etc/default/barenas-auto"
 const reasonDir = "/run/barenas-auto"
 
 type Schedule struct {
 	From, Until, WakeTime, Days, Hosts string
 	Idle, Interval                     int
-	KeepSeeding                        bool
 }
 
 func (p Schedule) valid() bool {
@@ -55,12 +50,8 @@ func (p Schedule) valid() bool {
 	}
 	return true
 }
-func (p Schedule) unit() string {
-	keep := ""
-	if p.KeepSeeding {
-		keep = "Environment=KEEP_SEEDING=1\n"
-	}
-	return fmt.Sprintf(`[Unit]
+
+const unit = `[Unit]
 Description=NAS idle shutdown check
 After=network.target
 
@@ -68,11 +59,14 @@ After=network.target
 Type=oneshot
 RuntimeDirectory=barenas-auto
 RuntimeDirectoryPreserve=yes
-Environment=FROM=%s UNTIL=%s IDLE=%d INTERVAL=%d WAKE=%s DAYS=%s "HOSTS=%s"
-%sExecStart=/bin/sh /etc/barenas-auto.sh
+EnvironmentFile=/etc/default/barenas-auto
+ExecStart=/bin/sh /var/lib/barenas-policy/auto.sh
 TimeoutStartSec=55
 NoNewPrivileges=yes
-`, strings.ReplaceAll(p.From, ":", ""), strings.ReplaceAll(p.Until, ":", ""), p.Idle, p.Interval, p.WakeTime, p.Days, p.Hosts, keep)
+`
+
+func (p Schedule) config() string {
+	return fmt.Sprintf("FROM=%s\nUNTIL=%s\nIDLE=%d\nINTERVAL=%d\nWAKE=%s\nDAYS=%s\nHOSTS=%s\n", strings.ReplaceAll(p.From, ":", ""), strings.ReplaceAll(p.Until, ":", ""), p.Idle, p.Interval, p.WakeTime, p.Days, p.Hosts)
 }
 func (p Schedule) timer() string {
 	return fmt.Sprintf(`[Unit]
@@ -89,27 +83,22 @@ WantedBy=timers.target
 }
 func parseSchedule(unit string) (Schedule, error) {
 	var p Schedule
-	_, row, ok := strings.Cut(unit, "Environment=")
-	if !ok {
-		return p, changed
-	}
-	args, rest, _ := strings.Cut(row, " \"HOSTS=")
+	args, rest, _ := strings.Cut(unit, "\nHOSTS=")
 	var from, until string
-	n, e := fmt.Sscanf(args, "FROM=%s UNTIL=%s IDLE=%d INTERVAL=%d WAKE=%s DAYS=%s", &from, &until, &p.Idle, &p.Interval, &p.WakeTime, &p.Days)
+	n, e := fmt.Sscanf(strings.ReplaceAll(args, "\n", " "), "FROM=%s UNTIL=%s IDLE=%d INTERVAL=%d WAKE=%s DAYS=%s", &from, &until, &p.Idle, &p.Interval, &p.WakeTime, &p.Days)
 	if e != nil || n != 6 || len(from) != 4 || len(until) != 4 {
 		return p, changed
 	}
 	p.From = from[:2] + ":" + from[2:]
 	p.Until = until[:2] + ":" + until[2:]
-	p.Hosts, _, _ = strings.Cut(rest, "\"")
-	p.KeepSeeding = strings.Contains(unit, "\nEnvironment=KEEP_SEEDING=1\n")
-	if !p.valid() || p.unit() != unit {
+	p.Hosts = strings.TrimSuffix(rest, "\n")
+	if !p.valid() || p.config() != unit {
 		return p, changed
 	}
 	return p, nil
 }
 func (s *State) automatic(ctx context.Context, r Request) error {
-	ctl := func(args ...string) bool { return exec.CommandContext(ctx, "/usr/bin/systemctl", args...).Run() == nil }
+	ctl := func(args ...string) bool { return native.Systemctl(ctx, args...) }
 	s.Auto = ctl("is-active", "--quiet", "barenas-auto.timer")
 	reason, _ := os.ReadFile(reasonDir + "/reason")
 	s.Reason = strings.TrimSpace(string(reason))
@@ -118,24 +107,22 @@ func (s *State) automatic(ctx context.Context, r Request) error {
 	}
 	var err error
 	old := map[string][]byte{}
-	for _, file := range []string{serviceFile, timerFile, program} {
+	for _, file := range []string{serviceFile, timerFile, params} {
 		b, e := os.ReadFile(file)
 		if e != nil && !os.IsNotExist(e) {
 			return e
 		}
 		old[file] = b
 	}
-	if old[serviceFile] != nil {
-		s.Schedule, err = parseSchedule(string(old[serviceFile]))
-		if err != nil || s.Schedule.timer() != string(old[timerFile]) || string(old[program]) != string(script) {
+	if old[params] != nil {
+		s.Schedule, err = parseSchedule(string(old[params]))
+		if err != nil {
 			return errors.New("请核对本机自动关机文件")
 		}
-	} else if old[timerFile] != nil || old[program] != nil {
-		return changed
 	}
-	s.AutoRevision = fmt.Sprintf("%x-%t-%t", sha256.Sum256(old[serviceFile]), s.Auto, s.Hold)
+	s.AutoRevision = fmt.Sprintf("%x-%t-%t", sha256.Sum256([]byte(fmt.Sprintf("%q", old))), s.Auto, s.Hold)
 	if r.Action == "list" {
-		if s.Auto && old[serviceFile] != nil {
+		if s.Auto && old[params] != nil {
 			cmd := exec.CommandContext(ctx, "/bin/sh", "-c", wake+"\nalarm=$(next_wake) && date -d \"@$alarm\" '+%F %R %Z'")
 			cmd.Env = []string{"PATH=/usr/bin:/bin", "DAYS=" + s.Schedule.Days, "WAKE=" + s.Schedule.WakeTime}
 			if out, err := cmd.Output(); err == nil {
@@ -162,7 +149,7 @@ func (s *State) automatic(ctx context.Context, r Request) error {
 			if os.MkdirAll(reasonDir, 0755) != nil {
 				return changed
 			}
-			return write(reasonDir+"/hold", nil)
+			return native.WriteFile(reasonDir+"/hold", nil, 0644, nil)
 		}
 		return os.Remove(reasonDir + "/hold")
 	}
@@ -177,16 +164,9 @@ func (s *State) automatic(ctx context.Context, r Request) error {
 			return errors.New("请先安装 iputils-ping")
 		}
 	}
-	next := map[string][]byte{program: script, serviceFile: []byte(r.Schedule.unit()), timerFile: []byte(r.Schedule.timer())}
-	if c := r.Preview; c != nil {
-		for _, file := range []string{serviceFile, timerFile, program} {
-			c.Diff(file, string(old[file]), string(next[file]))
-		}
-		c.Actions = []string{"systemctl enable --now barenas-auto.timer"}
-		return nil
-	}
+	next := map[string][]byte{params: []byte(r.Schedule.config()), serviceFile: []byte(unit), timerFile: []byte(r.Schedule.timer())}
 	for file, b := range next {
-		if write(file, b) != nil {
+		if native.WriteFile(file, b, 0644, nil) != nil {
 			err = changed
 			break
 		}
@@ -195,11 +175,13 @@ func (s *State) automatic(ctx context.Context, r Request) error {
 	if err == nil && ctl("daemon-reload") && ctl("enable", "barenas-auto.timer") && ctl("restart", "barenas-auto.timer") {
 		return nil
 	}
+	ctx, cancel := native.Rollback()
+	defer cancel()
 	for file, b := range old {
 		if b == nil {
 			os.Remove(file)
 		} else {
-			write(file, b)
+			native.WriteFile(file, b, 0644, nil)
 		}
 	}
 	ctl("daemon-reload")

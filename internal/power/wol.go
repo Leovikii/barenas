@@ -1,6 +1,7 @@
 package power
 
 import (
+	"barenas/internal/native"
 	"context"
 	"errors"
 	"fmt"
@@ -77,15 +78,10 @@ func (s *State) network(ctx context.Context, r Request) error {
 		if !os.IsNotExist(e) && string(old) != body("g") && string(old) != body("d") {
 			return changed
 		}
-		if c := r.Preview; c != nil {
-			c.Diff(path, string(old), body(value))
-			c.Actions = []string{"systemctl enable --now " + unit}
-			return nil
-		}
-		if e = write(path, []byte(body(value))); e != nil {
+		if e = native.WriteFile(path, []byte(body(value)), 0644, nil); e != nil {
 			return e
 		}
-		ctl := func(args ...string) bool { return exec.CommandContext(ctx, "/usr/bin/systemctl", args...).Run() == nil }
+		ctl := func(args ...string) bool { return native.Systemctl(ctx, args...) }
 		if ctl("daemon-reload") && ctl("enable", "--now", unit) {
 			for _, next := range links(ctx) {
 				if next.Name == l.Name && next.Supported && next.Enabled == r.Enable {
@@ -93,8 +89,11 @@ func (s *State) network(ctx context.Context, r Request) error {
 				}
 			}
 		}
+		rollback, cancel := native.Rollback()
+		ctx = rollback
+		defer cancel()
 		if old != nil {
-			write(path, old)
+			native.WriteFile(path, old, 0644, nil)
 			ctl("daemon-reload")
 			ctl("start", unit)
 		} else {

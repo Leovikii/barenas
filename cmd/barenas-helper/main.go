@@ -17,11 +17,9 @@ import (
 )
 
 func main() {
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Second)
-	defer cancel()
+
 	var request struct {
 		storage.Check
-		Preview    bool
 		Components *native.Selection
 		Logs       *maintenance.Request
 		Power      *power.Request
@@ -35,36 +33,21 @@ func main() {
 	if decoder.Decode(&request) != nil {
 		os.Exit(1)
 	}
+	timeout := 200 * time.Second
+	if request.Components != nil {
+		timeout = 600 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
 	var result any
-	if request.Preview {
-		var c native.Changes
-		switch {
-		case request.Power != nil && slices.Contains([]string{"wol", "idle", "auto"}, request.Power.Action):
-			request.Power.Preview = &c
-			c.Error = power.Handle(ctx, *request.Power).Error
-		case request.UPS != nil && slices.Contains([]string{"setup", "apply"}, request.UPS.Action):
-			request.UPS.Preview = &c
-			c.Error = ups.Handle(ctx, *request.UPS).Error
-		case request.Samba != nil && slices.Contains([]string{"create", "edit", "delete"}, request.Samba.Action):
-			request.Samba.Preview = &c
-			c.Error = samba.Handle(ctx, *request.Samba).Error
-		case request.Docker != nil && request.Docker.Action == "deploy":
-			request.Docker.Preview = &c
-			c.Error = docker.Handle(ctx, *request.Docker, func(string) {}).Error
-		default:
-			c.Error = "请求格式错误"
-		}
-		result = c
-	} else if request.Components != nil {
+	if request.Components != nil {
 		var state storage.Result
 		lock, err := storage.Lock()
 		if err != nil {
 			state.Error = err.Error()
 		} else {
 			defer lock.Close()
-			if !install(ctx, *request.Components) {
-				state.Error = "安装失败或组件已变化，请刷新并检查 APT 日志"
-			}
+			state.Error = install(ctx, *request.Components)
 		}
 		result = state
 	} else if request.Logs != nil {
@@ -91,17 +74,20 @@ func main() {
 		os.Exit(1)
 	}
 }
-func install(ctx context.Context, r native.Selection) bool {
+func install(ctx context.Context, r native.Selection) string {
 	status, e := native.Components(ctx)
-	if e != nil || !status.Matches(r) {
-		return false
+	if e != nil || !status.Allows(r) {
+		return "组件状态已变化，请刷新"
 	}
-	if slices.Contains(r.Features, "docker") && !status.DockerSource && docker.PrepareSource() != nil {
-		return false
+	if !status.DockerSource && slices.ContainsFunc(r.Packages, func(p string) bool { return slices.Contains(status.Features["docker"], p) }) && docker.PrepareSource() != nil {
+		return "无法配置 Docker 软件源"
 	}
-	if !native.Install(ctx, r.Packages) {
-		return false
+	if e := native.Install(ctx, r.Packages); e != nil {
+		return e.Error()
 	}
 	after, e := native.Components(ctx)
-	return e == nil && !slices.ContainsFunc(r.Packages, func(p string) bool { return !after.Installed[p] })
+	if e != nil || slices.ContainsFunc(r.Packages, func(p string) bool { return !after.Installed[p] }) {
+		return "无法确认组件安装结果，请刷新"
+	}
+	return ""
 }

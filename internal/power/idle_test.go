@@ -35,12 +35,12 @@ func TestSchedule(t *testing.T) {
 	p := Schedule{From: "23:00", Until: "05:30", WakeTime: "08:00", Days: "12345", Idle: 20, Interval: 5}
 	for _, hosts := range []string{"", "192.168.1.5 10.0.0.8"} {
 		p.Hosts = hosts
-		p.KeepSeeding = hosts != ""
-		got, e := parseSchedule(p.unit())
+
+		got, e := parseSchedule(p.config())
 		if got != p || e != nil {
 			t.Fatal(got, e)
 		}
-		if _, e = parseSchedule(p.unit() + "ExecStart=bad"); e == nil {
+		if _, e = parseSchedule(p.config() + "ExecStart=bad"); e == nil {
 			t.Fatal("external command")
 		}
 	}

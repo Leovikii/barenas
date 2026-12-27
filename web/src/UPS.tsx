@@ -1,5 +1,5 @@
 import { LoadingState } from "./feedback";
-import { useReview } from "./Components";
+import { useAction } from "./Components";
 import { useLocale } from "./locale";
 import { useField, ActionBar } from "./draft";
 import {
@@ -8,6 +8,7 @@ import {
   Group,
   Badge,
   Switch,
+  Text,
   NumberInput,
   Paper,
   Stack,
@@ -71,7 +72,7 @@ export default function UPS({ online }: { online: boolean }) {
     refetch,
   } = useQuery({ queryKey: ["storage", "ups"], queryFn: read, staleTime: 0 });
 
-  const review = useReview(online);
+  const review = useAction(online);
   const [message, report] = useState("");
   if (!s)
     return error ? (
@@ -100,7 +101,7 @@ function Settings({
   reload,
 }: {
   s: State;
-  review: ReturnType<typeof useReview>;
+  review: ReturnType<typeof useAction>;
   online: boolean;
   message: string;
   report: (e: string) => void;
@@ -144,10 +145,8 @@ function Settings({
     const body = { ...values, Action, Device: s.Device };
     report("");
     try {
-      await review.review(
+      await review.run(
         s.Installed ? [] : ["nut"],
-        ["apply", "setup"].includes(Action) ? "ups" : "",
-        body,
         async () => {
           await call("ups", "POST", body, true);
           await reload();
@@ -156,7 +155,9 @@ function Settings({
         async () => {
           await reload();
         },
-        msg(actions[Action]),
+        Action === "test.battery.start.quick"
+          ? msg(actions[Action])
+          : undefined,
       );
     } catch (e) {
       report((e as Error).message);
@@ -226,12 +227,15 @@ function Settings({
             </Badge>
           </div>
           {!s.Device && (
-            <Button
-              disabled={disabled || s.Monitor}
-              onClick={() => open("setup")}
-            >
-              {t("连接 USB UPS")}
-            </Button>
+            <>
+              <Text size="sm">{msg(actions.setup)}</Text>{" "}
+              <Button
+                disabled={disabled || s.Monitor}
+                onClick={() => open("setup")}
+              >
+                {t("连接 USB UPS")}
+              </Button>
+            </>
           )}
 
           {s.Device && (
@@ -241,6 +245,7 @@ function Settings({
                 checked={draft.active}
                 onChange={() => edit({ ...draft, active: !draft.active })}
               />
+              <Text size="sm">{msg(actions.apply)}</Text>
               <div className="settings-grid">
                 {(Object.keys(fields) as (keyof typeof fields)[]).map((k) => (
                   <NumberInput
@@ -249,9 +254,13 @@ function Settings({
                     min={0}
                     max={k === "Charge" ? 100 : 86400}
                     disabled={!draft.active}
+                    allowNegative={false}
                     allowDecimal={false}
                     value={draft[k]}
-                    onChange={(n) => edit({ ...draft, [k]: Number(n) })}
+                    onChange={(n) =>
+                      Number.isFinite(Number(n)) &&
+                      edit({ ...draft, [k]: Number(n) })
+                    }
                   />
                 ))}
               </div>

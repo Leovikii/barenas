@@ -2,11 +2,13 @@ package api
 
 import (
 	"barenas/internal/storage"
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"log"
 	"net"
 	"net/http"
+	"slices"
 	"time"
 )
 
@@ -21,6 +23,10 @@ func exchange(w http.ResponseWriter, r *http.Request, request any, timeout time.
 		return false
 	}
 	defer conn.Close()
+	if r.Method == "GET" {
+		stop := context.AfterFunc(r.Context(), func() { conn.Close() })
+		defer stop()
+	}
 	if conn.SetDeadline(time.Now().Add(timeout)) != nil || json.NewEncoder(conn).Encode(request) != nil || receive(json.NewDecoder(conn)) != nil {
 		fail(w, 503, "操作结果未知，请刷新后检查")
 		return false
@@ -37,8 +43,8 @@ type preview struct {
 func (s *Server) volume(w http.ResponseWriter, r *http.Request) {
 	var op storage.Operation
 	owner := key(r)
-	applying := r.URL.Path == "/storage/apply"
-	if applying {
+	previewing := r.URL.Path == "/storage/preview"
+	if r.URL.Path == "/storage/apply" {
 		var body struct{ Token, Confirm string }
 		if !input(w, r, &body) {
 			return
@@ -61,21 +67,26 @@ func (s *Server) volume(w http.ResponseWriter, r *http.Request) {
 	} else if !input(w, r, &op.Volume) {
 		return
 	}
-	if applying {
+	if previewing && (op.Volume.Action != "format" || op.Volume.Pool != nil) || r.URL.Path == "/storage" && !slices.Contains([]string{"mount", "unmount", "create", "update", "delete"}, op.Volume.Action) {
+		fail(w, 400, "请求格式错误")
+		return
+	}
+
+	if !previewing {
 		defer s.notifyStorage()
 	}
 	var result storage.Result
 	if !helper(w, r, map[string]any{"operation": op}, &result, 235*time.Second) {
 		return
 	}
-	if applying {
+	if !previewing {
 		log.Printf("存储操作 %s 成功=%t", op.Volume.Action, result.Error == "")
 	}
 	if result.Error != "" {
 		fail(w, 409, result.Error)
 		return
 	}
-	if applying {
+	if !previewing {
 		w.WriteHeader(204)
 		return
 	}
@@ -96,7 +107,7 @@ func (s *Server) volume(w http.ResponseWriter, r *http.Request) {
 	}
 	s.plans[owner] = preview{op, token, time.Now().Add(5 * time.Minute)}
 	s.mu.Unlock()
-	send(w, 200, map[string]any{"token": token, "changes": result.Changes})
+	send(w, 200, map[string]any{"token": token})
 }
 func (s *Server) notifyStorage() {
 	s.mu.Lock()

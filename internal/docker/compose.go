@@ -58,9 +58,15 @@ func preset(r Request, targets []storage.Target) (string, error) {
 type project struct{ name, yaml string }
 
 func (p project) run(ctx context.Context, args ...string) ([]byte, error) {
-	opts := []string{"compose", "--project-directory", root + p.name, "-p", p.name, "-f", "-"}
+	file := "-"
+	if args[0] == "up" {
+		file = root + p.name + "/compose.yml"
+	}
+	opts := []string{"compose", "--project-directory", root + p.name, "-p", p.name, "-f", file}
 	cmd := exec.CommandContext(ctx, "/usr/bin/docker", append(opts, args...)...)
-	cmd.Stdin = strings.NewReader(p.yaml)
+	if file == "-" {
+		cmd.Stdin = strings.NewReader(p.yaml)
+	}
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/nonexistent", "COMPOSE_DISABLE_ENV_FILE=1"}
 	return cmd.Output()
 }

@@ -18,28 +18,6 @@ import (
 var conflict = errors.New("项目已变化或名称冲突，请重新读取")
 var qbitFiles = []string{"qBittorrent.conf", "categories.json"}
 
-func (p project) preview(c *native.Changes, paths []string) error {
-	dir := root + p.name
-	c.Diff(dir+"/compose.yml", "", p.yaml)
-
-	for _, path := range paths {
-		if _, err := os.Lstat(path); os.IsNotExist(err) {
-			c.Actions = append(c.Actions, "mkdir "+path)
-		}
-	}
-	if p.name == "qbittorrent" {
-		for _, file := range qbitFiles {
-			data, err := templates.Files.ReadFile(p.name + "/" + file)
-			if err != nil {
-				return invalid
-			}
-			c.Diff(dir+"/config/qBittorrent/"+file, "", string(data))
-		}
-	}
-	c.Actions = append(c.Actions, "docker compose up -d --wait")
-	return nil
-}
-
 func (p project) deploy(ctx context.Context, paths []string, targets []storage.Target) error {
 	dir := root + p.name
 	stage, err := os.MkdirTemp(root, "."+p.name+"-")
@@ -93,7 +71,9 @@ func (p project) deploy(ctx context.Context, paths []string, targets []storage.T
 	if _, err = p.run(up, "up", "-d", "--wait"); err == nil {
 		return nil
 	}
-	items, err := containers(ctx)
+	rollback, stop := native.Rollback()
+	defer stop()
+	items, err := containers(rollback)
 	if err == nil && containerStatus(p.name, items) == "" && p.backup(dir, stage, original) {
 		return fmt.Errorf("部署失败，可重试。备份位于 %s", stage)
 	}

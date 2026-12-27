@@ -106,11 +106,18 @@ func poolTable(before string, v Volume) (string, error) {
 		return "", errors.New("存储池已变化，请刷新")
 	}
 	if prev != "" {
-		before = strings.Replace(before, prev+"\n", "", 1)
+		rows := strings.SplitAfter(before, "\n")
+		for i, row := range rows {
+			if strings.TrimSuffix(row, "\n") == prev {
+				rows[i] = ""
+				break
+			}
+		}
+		before = strings.Join(rows, "")
 	}
 	for _, row := range strings.Split(before, "\n") {
 		f := strings.Fields(row)
-		if len(f) > 1 && (f[1] == p.Target || strings.HasPrefix(f[1], p.Target+"/") || strings.Contains(f[0], p.Target)) {
+		if len(f) > 1 && (references(f[1], p.Target) || references(f[0], p.Target)) {
 			return "", errors.New("存储池路径被占用")
 		}
 	}

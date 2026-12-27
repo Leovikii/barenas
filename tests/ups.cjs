@@ -16,7 +16,7 @@ async function main() {
         { timeout: 235000 },
       );
       await click("应用");
-      await click("确认应用");
+
       const r = await res;
       if (!r.ok()) throw Error(await r.text());
       await page.getByRole("dialog").waitFor({ state: "hidden" });
@@ -30,6 +30,26 @@ async function main() {
     await click(create ? "创建并登录" : "登录");
     if (create) await page.getByLabel("关闭引导").click();
     if (process.argv[2] === "maintenance") {
+      await page.locator(".online").waitFor();
+      const codes = await page.evaluate(async () => {
+        const controller = new AbortController();
+        try {
+          const open = () =>
+            fetch("/api/v1/logs?source=idle&follow=1", {
+              signal: controller.signal,
+            }).then((r) => r.status);
+          return [
+            await open(),
+            await open(),
+            await open(),
+            (await fetch("/api/v1/power")).status,
+          ];
+        } finally {
+          controller.abort();
+        }
+      });
+      if (codes.join() !== "200,200,429,200") throw Error("log slots " + codes);
+      console.log("PASS log concurrency", codes);
       const timers = page.waitForResponse((r) =>
         r.url().endsWith("/maintenance"),
       );
@@ -170,6 +190,14 @@ async function main() {
         !initial.Disks.every((d) => d.Minutes === 0)
       )
         throw Error("package standby defaults changed");
+      if (
+        (
+          await (
+            await page.request.get("http://127.0.0.1/api/v1/services")
+          ).json()
+        ).Failed.includes("hd-idle")
+      )
+        throw Error("disabled hd-idle failure");
       console.log("PASS no standby timers before applying disk settings");
       await apply();
       const powerData = await (
@@ -192,7 +220,14 @@ async function main() {
           .inputValue()) !== "休眠与关机"
       )
         throw Error("wrong log source");
-      console.log("PASS idle journal shortcut", logBatch.Lines.length);
+      await Promise.all([
+        page.waitForResponse((r) => r.url().endsWith("logs?source=barenas")),
+        click("系统日志"),
+      ]);
+      console.log(
+        "PASS idle journal shortcut and return",
+        logBatch.Lines.length,
+      );
       await click("电源策略");
       await page.getByRole("tab", { name: "网络唤醒" }).click();
       if (
@@ -210,14 +245,8 @@ async function main() {
       const auto = page.getByRole("switch", { name: "自动关机", exact: true });
       if (await auto.isEnabled()) {
         await auto.click();
-        await page.getByRole("switch", { name: "做种时保持开机" }).click();
+        if (await page.getByText(/做种/).count()) throw Error("seeding switch");
         await apply();
-        if (
-          !(await page
-            .getByRole("switch", { name: "做种时保持开机" })
-            .isChecked())
-        )
-          throw Error("seeding setting lost");
         await page.keyboard.press("Escape");
         await page.getByRole("dialog").waitFor({ state: "hidden" });
         const second = await b.newContext({

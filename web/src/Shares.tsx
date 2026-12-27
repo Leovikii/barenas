@@ -1,5 +1,5 @@
 import { LoadingState, EmptyState } from "./feedback";
-import { useReview } from "./Components";
+import { useAction } from "./Components";
 import { useLocations, useServices, type Target } from "./spaces";
 import { useLocale } from "./locale";
 import { useDraft, useLeavePrompt, PageActions, ServiceHeader } from "./draft";
@@ -87,7 +87,7 @@ async function read(): Promise<State> {
     throw Error("共享配置无效");
   return v;
 }
-export default function Shares({ online }: { online: boolean; tab: string }) {
+export default function Shares({ online }: { online: boolean }) {
   const { t, msg } = useLocale();
   const {
     data: s,
@@ -136,7 +136,7 @@ export default function Shares({ online }: { online: boolean; tab: string }) {
     }
     set(value);
   }
-  const review = useReview(online);
+  const review = useAction(online);
   const prompt = useLeavePrompt(dirty || !!password, cancel);
   function cancel() {
     if (!busy && !review.busy) {
@@ -167,10 +167,8 @@ export default function Shares({ online }: { online: boolean; tab: string }) {
         !s?.installed || (a === "discovery" && !s.discoveryInstalled)
           ? [a === "discovery" ? "discovery" : "samba"]
           : [];
-      await review.review(
+      await review.run(
         features,
-        ["create", "edit", "delete"].includes(draft.action) ? "samba" : "",
-        draft,
         () => apply(draft),
         async () => {
           const next = (await refetch()).data;
@@ -185,11 +183,11 @@ export default function Shares({ online }: { online: boolean; tab: string }) {
         },
         a === "service" && !draft.enabled
           ? t("停止 Samba 会断开共享连接")
-          : msg(titles[draft.action]) +
+          : a === "delete" || a === "remove-user"
+            ? msg(titles[draft.action]) +
               " — " +
-              (draft.share.name ||
-                draft.user ||
-                (draft.enabled ? t("开启") : t("停用"))),
+              (draft.user || draft.share.path + "/" + draft.share.name)
+            : undefined,
       );
     } catch (e) {
       report((e as Error).message);
@@ -324,7 +322,7 @@ export default function Shares({ online }: { online: boolean; tab: string }) {
             loading={review.busy}
             disabled={disabled || conflict || !name || invalid || !ready}
           >
-            {t("预览")}
+            {t("保存")}
           </Button>
         </Group>
       </Stack>

@@ -23,7 +23,7 @@ async function main() {
     const observer = await page.context().newPage();
     await observer.goto(url + "#spaces");
     const post = (path, data) =>
-      page.request.post(url + "/api/v1/storage/" + path, {
+      page.request.post(url + "/api/v1/storage" + path, {
         headers: { Origin: url },
         data,
       });
@@ -34,7 +34,7 @@ async function main() {
     async function submit(name) {
       const response = page.waitForResponse(
         (r) =>
-          r.url().includes("/api/v1/storage/") &&
+          r.url().includes("/api/v1/storage") &&
           r.request().method() === "POST",
         { timeout: 235000 },
       );
@@ -60,7 +60,7 @@ async function main() {
       (
         await page.request.post(url + "/api/v1/components", {
           headers: { Origin: url },
-          data: { Features: ["xfs"], Packages: ["docker-ce"] },
+          data: { Packages: ["--force"] },
         })
       ).status(),
       409,
@@ -69,7 +69,13 @@ async function main() {
     async function install(feature) {
       const packages = (await missing())[feature];
       if (!packages.length) return;
-      await click(feature === "health" ? "读取健康信息" : "预览");
+      await click(
+        feature === "health"
+          ? "读取健康信息"
+          : feature === "pool"
+            ? "保存"
+            : "预览",
+      );
       const r = page.waitForResponse(
         (r) =>
           r.url().endsWith("/components") && r.request().method() === "POST",
@@ -79,7 +85,10 @@ async function main() {
       const result = await r;
       assert(result.ok(), await result.text());
       if (feature === "health") await dialog.waitFor({ state: "hidden" });
-      else await dialog.getByText("预览", { exact: true }).waitFor();
+      else
+        await dialog
+          .getByText(feature === "pool" ? "保存" : "预览", { exact: true })
+          .waitFor();
       assert.deepEqual((await missing())[feature], []);
       console.log("PASS: installed", feature, packages);
     }
@@ -168,7 +177,7 @@ async function main() {
       await submit("确认卸载");
       await dialog.waitFor({ state: "hidden" });
       if (i === 1) {
-        const response = await post("preview", {
+        const failed = await post("", {
           action: "mount",
           name: part.name,
           id: part.uuid,
@@ -176,14 +185,10 @@ async function main() {
           fs: part.fstype,
           target: "/srv/failure",
         });
-        assert(response.ok());
-        const { token } = await response.json();
-        const body = { token, confirm: part.uuid };
-        const failed = await post("apply", body);
+
         assert.equal(failed.status(), 409);
         assert.match((await failed.json()).error, /已回滚/);
-        assert.equal((await post("apply", body)).status(), 409);
-        console.log("PASS: rollback and replay rejection");
+        console.log("PASS: mount rollback");
       }
       if (i === 2) {
         second = part;
@@ -204,8 +209,7 @@ async function main() {
         .getByRole("option", { name: new RegExp("/dev/" + part.name) })
         .click();
       await page.getByLabel("挂载目录").fill(target);
-      await submit("预览");
-      await submit("确认新建存储空间");
+      await submit("保存");
       await dialog.waitFor({ state: "hidden" });
       assert.equal(
         (await rows()).find((d) => d.mountpoints.includes(target)).uuid,
@@ -222,7 +226,7 @@ async function main() {
         await editor.getByLabel(/成员挂载点/).fill("/srv/data2");
         await install("pool");
         const target = "/srv/failure";
-        const preview = await post("preview", {
+        const failed = await post("", {
           action: "create",
           fs: "mergerfs",
           id: target,
@@ -244,11 +248,7 @@ async function main() {
             ],
           },
         });
-        assert(preview.ok(), await preview.text());
-        const failed = await post("apply", {
-          token: (await preview.json()).token,
-          confirm: target,
-        });
+
         assert.equal(failed.status(), 409);
         assert.match((await failed.json()).error, /已回滚/);
         const diskRows = await rows();
@@ -258,8 +258,7 @@ async function main() {
       } else await editor.getByText("/srv/data2", { exact: true }).click();
       await editor.getByLabel("最小剩余空间").fill("0");
       await install("pool");
-      await submit("预览");
-      await submit("确认新建存储空间");
+      await submit("保存");
       await dialog.waitFor({ state: "hidden" });
     }
     await createPool(true);
@@ -274,7 +273,7 @@ async function main() {
     const member = (await rows()).find((d) =>
       d.mountpoints.includes("/srv/data1"),
     );
-    const res = await page.request.post(url + "/api/v1/storage/preview", {
+    const res = await page.request.post(url + "/api/v1/storage", {
       headers: { Origin: url },
       data: {
         action: "unmount",
@@ -290,8 +289,7 @@ async function main() {
     console.log("PASS: pool created");
     await click("编辑");
     await editor.getByText("/srv/data2", { exact: true }).click();
-    await submit("预览");
-    await submit("确认编辑合并空间");
+    await submit("保存");
     await dialog.waitFor({ state: "hidden" });
     await page.getByText("/srv/data2", { exact: true }).waitFor();
     console.log("PASS: pool updated");

@@ -46,7 +46,6 @@ function english(value: string): string {
     )
     .replace(/^缺少 /, "Missing ")
     .replace(/^本机策略文件已变更，请核对 /, "Local policy changed. Check ")
-    .replace(/^保留已修改的 /, "Kept modified file ")
     .replace(/^策略恢复失败，请核对 /, "Policy restore failed. Check ")
     .replace(/^恢复休眠配置失败，请检查 /, "Standby restore failed. Check ")
     .replace(/^可用空间不足：/, "Insufficient space on ")

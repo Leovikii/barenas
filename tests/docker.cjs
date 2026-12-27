@@ -21,7 +21,7 @@ async function main() {
       await click("安装组件");
       for (const name of ["存储管理", "文件共享", "电源管理"])
         await page.getByRole("checkbox", { name }).uncheck();
-      await click("预览");
+      await click("继续");
       const dialog = page.getByRole("dialog");
       await dialog.getByText(/docker-ce-cli/).waitFor();
       if ((await dialog.innerText()).includes("samba"))
@@ -43,12 +43,12 @@ async function main() {
         for (const name of ["/srv/data1", "/srv/data2"])
           await dialog.getByText(name, { exact: true }).click();
         await dialog.getByLabel("最小剩余空间").fill("0");
-        await click("预览");
+        await click("保存");
         await click("确认安装");
         await page
-          .getByRole("button", { name: "预览", exact: true })
+          .getByRole("button", { name: "保存", exact: true })
           .click({ timeout: 235000 });
-        await click("确认新建存储空间");
+
         await dialog.waitFor({ state: "hidden" });
         await click("Docker");
       }
@@ -64,8 +64,17 @@ async function main() {
         await service.waitFor();
         if ((await service.isChecked()) !== running)
           throw Error("unexpected engine state");
-        await service.press("Space");
-        await click("确认应用");
+        if (running) {
+          await service.press("Space");
+          await click("确认应用");
+        } else
+          await Promise.all([
+            page.waitForResponse(
+              (r) =>
+                r.url().endsWith("/docker") && r.request().method() === "GET",
+            ),
+            service.press("Space"),
+          ]);
         await page.getByRole("dialog").waitFor({ state: "hidden" });
       }
       console.log("PASS Docker switch");
@@ -89,7 +98,7 @@ async function main() {
       .getByText(/Docker socket/)
       .first()
       .waitFor();
-    await click("返回");
+    await click("取消");
     if (create) return;
     for (const name of ["qBittorrent", "OpenList", "PeerBanHelper", "Dockge"]) {
       await deploy(name);
@@ -97,7 +106,7 @@ async function main() {
         if (!pool) {
           if (
             name === "qBittorrent" &&
-            !(await page.getByText("预览", { exact: true }).isDisabled())
+            !(await page.getByText("确认部署", { exact: true }).isDisabled())
           )
             throw Error("ambiguous default");
           for (const [label, disk] of name === "OpenList"
@@ -114,14 +123,13 @@ async function main() {
             await page.getByRole("option", { name: new RegExp(disk) }).click();
           }
         }
-        await click("预览");
       }
       const res = page.waitForResponse(
         (r) =>
           r.url().endsWith("/v1/docker") && r.request().method() === "POST",
         { timeout: 220000 },
       );
-      await click("确认应用");
+      await click("确认部署");
       const response = await res;
       if (!response.ok()) throw Error(await response.text());
       await page

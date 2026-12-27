@@ -143,12 +143,30 @@ async function main() {
     await languages(["fr"]);
     await en.getByLabel("Username").waitFor();
     const errors = [];
+    await page.addInitScript(() => {
+      window.commits = 0;
+      window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+        supportsFiber: true,
+        inject() {
+          return 1;
+        },
+        onCommitFiberRoot() {
+          window.commits++;
+        },
+        onCommitFiberUnmount() {},
+      };
+    });
     page.on("request", (r) => {
       if (r.url().endsWith("/api/v1/settings"))
         errors.push("obsolete temperature request");
     });
     page.on("pageerror", (e) => errors.push(e.message));
     page.setDefaultTimeout(6000);
+    await page.route(
+      "**/api/v1/session",
+      (r) => r.fulfill({ status: 401, body: "Unauthorized" }),
+      { times: 1 },
+    );
     await page.goto(url);
     await page.getByLabel("用户名").fill("test");
     const probes = [];
@@ -197,21 +215,38 @@ async function main() {
     );
     await page.getByRole("button", { name: "刷新", exact: true }).click();
     await page.getByText("组件状态无效").waitFor();
+    for (const response of [
+      { body: "<html>unavailable</html>" },
+      { json: {} },
+    ]) {
+      await page.route(
+        "**/api/v1/components",
+        (r) => r.fulfill({ status: 503, ...response }),
+        { times: 1 },
+      );
+      await Promise.all([
+        page.waitForResponse(
+          (r) => r.url().endsWith("/components") && r.status() === 503,
+        ),
+        page.getByRole("button", { name: "刷新", exact: true }).click(),
+      ]);
+      await page.getByText("请求失败", { exact: true }).waitFor();
+    }
     assert(
       await page
-        .getByRole("button", { name: "预览", exact: true })
+        .getByRole("button", { name: "继续", exact: true })
         .isDisabled(),
     );
     await page.getByRole("button", { name: "刷新", exact: true }).click();
     await choices.first().waitFor();
     await page.getByRole("button", { name: "取消", exact: true }).click();
     await page.getByRole("button", { name: "安装组件", exact: true }).click();
-    await page.getByRole("button", { name: "预览", exact: true }).click();
-    await page.getByText("变更预览").waitFor();
+    await page.getByRole("button", { name: "继续", exact: true }).click();
+    await page.getByRole("dialog", { name: "安装组件" }).waitFor();
     await page.getByRole("button", { name: "返回", exact: true }).click();
     await page.getByRole("button", { name: "总览", exact: true }).click();
     console.log(
-      "PASS first admin component selection, cancel, re-entry and preview",
+      "PASS first admin component selection, cancel, re-entry and package list",
     );
     await page.getByText("采样于", { exact: false }).waitFor();
     await page.waitForTimeout(250);
@@ -241,8 +276,8 @@ async function main() {
     await en.setViewportSize({ width: 375, height: 760 });
     await en.getByRole("button", { name: "Install components" }).click();
     await en.getByRole("checkbox", { name: "Core components" }).waitFor();
-    await en.getByRole("button", { name: "Preview", exact: true }).click();
-    await en.getByText("Review changes").waitFor();
+    await en.getByRole("button", { name: "Continue", exact: true }).click();
+    await en.getByRole("dialog", { name: "Install components" }).waitFor();
     await en.waitForTimeout(250);
     await en.screenshot({ path: "build/components-mobile22.png" });
     assert.equal(await en.getByRole("dialog").count(), 1);
@@ -593,7 +628,6 @@ async function main() {
         Idle: 30,
         Interval: 5,
         Hosts: "",
-        KeepSeeding: false,
         WakeTime: "08:00",
         Days: "12345",
       },
@@ -634,9 +668,6 @@ async function main() {
       }
       return route.fulfill({ status: 204 });
     });
-    await page.route("**/api/v1/preview/power", (route) =>
-      route.fulfill({ json: { Actions: [], Files: [] } }),
-    );
     await visit("电源策略");
     await visit("系统设置");
     await page.locator("#language").selectOption("en");
@@ -659,10 +690,6 @@ async function main() {
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     );
-    await button("Apply").click();
-    const preview = page.getByRole("dialog", { name: "Review changes" });
-    await preview.getByRole("button", { name: "Back" }).click();
-    await preview.waitFor({ state: "hidden" });
     await button("Reset").click();
     assert(await firstDisk.isChecked());
     await page.setViewportSize({ width: 1280, height: 760 });
@@ -702,14 +729,8 @@ async function main() {
     await page.getByLabel("连续空闲（分钟）").fill("45");
     await page.getByRole("switch", { name: "保持开机至重启" }).press("Space");
     await button("应用").click();
-    const review = page.getByRole("dialog", { name: "变更预览" });
-    await review.getByRole("heading", { name: "变更预览" }).waitFor();
-    await page.keyboard.press("Escape");
-    await review.waitFor({ state: "hidden" });
-    assert.equal(await page.getByLabel("连续空闲（分钟）").inputValue(), "45");
-    await button("应用").click();
-    await button("确认应用").click();
-    await review.waitFor({ state: "hidden" });
+    await button("应用").waitFor({ state: "hidden" });
+    assert.equal(await page.getByRole("dialog").count(), 0);
     assert.deepEqual(
       writes.map((w) => [w.Action, w.Revision]),
       [
@@ -721,14 +742,11 @@ async function main() {
     for (const l of power.Links)
       await page.getByRole("switch", { name: l.Name + " WOL" }).press("Space");
     await button("应用").click();
-    await button("确认应用").click();
-    await review.getByText("配置已变化，请刷新").waitFor();
-    await button("返回").click();
+    await page.getByText(/配置已变化，请刷新/).waitFor();
     await page.getByText(/已应用 eth0/).waitFor();
     assert(await page.getByRole("switch", { name: "eth0 WOL" }).isChecked());
     assert(!(await page.getByRole("switch", { name: "eth1 WOL" }).isChecked()));
     await page.unroute("**/api/v1/power");
-    await page.unroute("**/api/v1/preview/power");
     console.log(
       "PASS shared page actions, column alignment, draft reset, revision chaining and partial failure",
     );
@@ -828,9 +846,6 @@ async function main() {
     await button("取消").click();
     await dialog21.waitFor({ state: "hidden" });
     await page.waitForSelector("#page-actions button:focus");
-    await page.route("**/api/v1/preview/docker", (route) =>
-      route.fulfill({ json: { Actions: [], Files: [] } }),
-    );
     const fixture = {
       Containers: [
         { Name: "demo", State: "running", Ports: "0.0.0.0:5001->5001/tcp" },
@@ -896,15 +911,12 @@ async function main() {
         ),
       );
       await page.screenshot({ path: "build/presets24-" + width + ".png" });
-      await button("预览").click();
-      await button("返回").waitFor();
       assert.equal(await page.getByRole("dialog").count(), 1);
-      await button("返回").click();
       await button("取消").click();
       await page.getByRole("dialog").waitFor({ state: "hidden" });
       await button("部署").first().press("Enter");
       await page.getByText(/Docker socket/).waitFor();
-      await button("确认应用").click();
+      await button("确认部署").click();
       await page
         .getByText("部署失败，可重试。备份位于 /opt/docker/.dockge-123")
         .waitFor();
@@ -912,7 +924,7 @@ async function main() {
         page.waitForRequest(
           (r) => r.method() === "POST" && r.url().endsWith("/docker"),
         ),
-        button("确认应用").click(),
+        button("确认部署").click(),
       ]);
       await page.getByText(/部署失败，可重试/).waitFor();
       await page.keyboard.press("Escape");
@@ -946,32 +958,31 @@ async function main() {
       .first()
       .click();
     await page.getByRole("option", { name: /^\/srv\/a / }).click();
-    await button("Preview").click();
-    await button("Back").click();
+
     await page.getByText("/srv/a/openlist/storage", { exact: true }).waitFor();
     await button("Cancel").click();
     await page.getByRole("dialog").waitFor({ state: "hidden" });
     await button("Deploy").nth(2).click();
-    await button("Back").click();
+    await button("Cancel").click();
     await page.getByRole("dialog").waitFor({ state: "hidden" });
     await button("Deploy").first().click();
     await page.getByText(/root access/).waitFor();
-    await button("Confirm changes").click();
+    await button("Confirm deployment").click();
     await page
       .getByText(
         "Deployment failed. Retry when ready. Backup saved in /opt/docker/.dockge-123",
       )
       .waitFor();
-    await button("Back").click();
+    await button("Cancel").click();
     await page.route("**/api/v1/docker", (route) =>
       route.request().method() === "POST"
         ? route.fulfill({ status: 409, json: { error: "Docker 已停止" } })
         : route.fallback(),
     );
     await button("Deploy").first().click();
-    await button("Confirm changes").click();
+    await button("Confirm deployment").click();
     await page.getByText("Docker is stopped").waitFor();
-    await button("Back").click();
+    await button("Cancel").click();
     proc.kill();
     await once(proc, "exit");
     await page.locator(".offline").waitFor();
@@ -1005,36 +1016,40 @@ async function main() {
         ? route.fulfill({ status: 503, json: { error: "保存失败" } })
         : route.fulfill({ status: 204 });
     });
-    await page.route("**/api/v1/preview/samba", (r) =>
-      r.fulfill({ json: { Files: [], Actions: [] } }),
-    );
     await visit("File sharing");
     await page.setViewportSize({ width: 375, height: 760 });
     await button("＋ New share").click();
     const editor = page.getByRole("dialog");
     await editor.getByLabel("Share name").fill("media");
-    assert(await button("Preview").isDisabled());
+    await page.locator(".notice:empty").waitFor({ state: "attached" });
+    await page.waitForTimeout(600);
+    const events = await page.context().newCDPSession(page);
+    await events.send("Network.enable");
+    let ticks = 0;
+    events.on("Network.eventSourceMessageReceived", ({ eventName }) => {
+      if (eventName === "overview.updated") ticks++;
+    });
+    const commits = await page.evaluate(() => window.commits);
+    assert(commits > 0);
+    await page.waitForTimeout(4200);
+    assert.equal(await page.evaluate(() => window.commits), commits);
+    assert(ticks >= 2);
+    await events.detach();
+    console.log("PASS idle share editor skips overview renders", ticks);
+    assert(await button("Save").isDisabled());
     await editor
       .getByRole("switch", { name: "Read-only guest access" })
       .press("Space");
-    await button("Preview").click();
-    await button("Confirm changes").waitFor();
-    assert.equal(await editor.count(), 1);
-    await page.keyboard.press("Escape");
-    assert.equal(await editor.getByLabel("Share name").inputValue(), "media");
-    await button("Preview").click();
-    await button("Confirm changes").click();
+    await button("Save").click();
     await editor.getByText("Save failed.").waitFor();
-    await button("Confirm changes").click();
+    assert.equal(await editor.getByLabel("Share name").inputValue(), "media");
+    await button("Save").click();
     await editor.waitFor({ state: "hidden" });
     assert.equal(saves, 2);
     await page.unroute("**/api/v1/shares");
-    await page.unroute("**/api/v1/preview/samba");
     await page.setViewportSize({ width: 1280, height: 760 });
     await visit("Settings");
-    console.log(
-      "PASS English checklist, share validation, preview, back and retry",
-    );
+    console.log("PASS English checklist, share validation, save and retry");
     await page.locator("#language").selectOption("zh-CN");
     await page.unroute("**/api/v1/docker*");
     await page.unroute("**/api/v1/components");
@@ -1051,8 +1066,7 @@ async function main() {
     const next = crypto.randomUUID();
     await other.getByLabel("当前密码").fill(password);
     await other.getByLabel("新密码").fill(next);
-    await other.getByRole("button", { name: "预览", exact: true }).click();
-    await other.getByText("确认", { exact: true }).click();
+    await other.getByRole("button", { name: "保存", exact: true }).click();
     await login(other, next);
     await login(page, next);
     await other.locator(".user").click();

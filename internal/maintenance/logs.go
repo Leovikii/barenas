@@ -74,14 +74,34 @@ func Stream(ctx context.Context, w io.Writer, cmd *exec.Cmd, follow bool) {
 		enc.Encode(Batch{Error: "无法读取日志"})
 		return
 	}
+	stop := context.AfterFunc(ctx, func() { cmd.Process.Kill(); out.Close() })
+	defer stop()
 	lines := make(chan string, 100)
 	done := make(chan error, 1)
+	finished := make(chan struct{})
+	defer func() { cancel(); <-finished }()
 	go func() {
-		scanner := bufio.NewScanner(out)
-		for scanner.Scan() {
-			line := scanner.Text()
-			if len(line) > 4096 {
+		defer close(finished)
+		reader := bufio.NewReader(out)
+		var e error
+		for {
+			part, more, err := reader.ReadLine()
+			if err != nil {
+				if err != io.EOF {
+					e = err
+				}
+				break
+			}
+			line := string(part)
+			if more {
 				line = "[记录过长]"
+				for more {
+					_, more, err = reader.ReadLine()
+					if err != nil {
+						e = err
+						break
+					}
+				}
 			}
 			select {
 			case lines <- Redact(line):
@@ -89,8 +109,10 @@ func Stream(ctx context.Context, w io.Writer, cmd *exec.Cmd, follow bool) {
 				cmd.Wait()
 				return
 			}
+			if e != nil {
+				break
+			}
 		}
-		e := scanner.Err()
 		if e != nil {
 			cancel()
 		}

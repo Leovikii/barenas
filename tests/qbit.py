@@ -67,32 +67,6 @@ def simulate(password,send,wait,base="",restart=None,full=False,pool=False):
     login(password)
     if base:
         from pathlib import Path
-        import subprocess, sys
-        code=Path("internal/power/auto.sh").read_text().split("<<'PY'\n",1)[1].split("\nPY\n",1)[0]
-        code=code.replace("/config/qBittorrent/",base+"/.config/qBittorrent/")
-        def probe():
-            return subprocess.check_output([sys.executable,"-IS","-"],input=code.encode(),timeout=6).strip().decode()
-        scope={}
-        exec(code.split("def probe():")[0],scope)
-        for state,expected in {"stoppedDL":"idle","missingFiles":"unknown","moving":"moving","checkingDL":"checking","queuedDL":"downloading","stalledUP":"unknown"}.items():
-            assert scope["activity"]([{"state":state}])==expected
-        seed=dict(state="stalledUP",save_path="/data",content_path="/data/moved")
-        assert scope["activity"]([seed,dict(state="stoppedDL")])=="seeding"
-        assert scope["activity"]([seed,dict(seed,content_path="/data_cache/file")])=="pending-move"
-        assert probe()=="no-key"
-    else:
-        def check_guest(keep,expected):
-            send(f"KEEP_SEEDING={keep} sh -eu /tmp/activity; echo activity-ok")
-            output=wait(b"activity-ok").decode(errors="replace")
-            assert expected in output,expected
-        check_guest(0,"请在qBittorrent中生成API密钥")
-    api("app/rotateAPIKey",{})
-    time.sleep(2)
-    if base:
-        assert probe()=="idle"
-    else:
-        check_guest(0,"idle")
-    print("PASS missing key and idle",flush=True)
     prefs=json.loads(api("app/preferences"))
     categories=json.loads(api("torrents/categories"))
     print("qbit",api("app/version"),{k:prefs.get(k) for k in ("save_path","temp_path","temp_path_enabled","auto_tmm_enabled")},list(categories),flush=True)
@@ -142,7 +116,7 @@ def simulate(password,send,wait,base="",restart=None,full=False,pool=False):
                 cache=list(Path(base,"downloads_temp").rglob("*"))
                 print("cache",[(p.name,p.stat().st_size) for p in cache],flush=True)
                 assert any(p.is_file() and p.stat().st_size for p in cache)
-                assert probe()=="downloading"
+
                 login(restart())
                 restart=None
                 print("PASS incomplete file, restart and login",flush=True)
@@ -162,7 +136,7 @@ def simulate(password,send,wait,base="",restart=None,full=False,pool=False):
             source=Path(base,"downloads_temp","Anime",task["name"])
             target=Path(base,"storage","Anime",task["name"])
             assert Path(task["content_path"])==source and source.read_bytes()==data
-            assert probe()=="pending-move"
+
             assert b"No space left on device" in api("log/main")
             print("PASS native error, verified cache, task state",task["state"],flush=True)
             partial=target.read_bytes() if target.exists() else None
@@ -180,7 +154,7 @@ def simulate(password,send,wait,base="",restart=None,full=False,pool=False):
                     break
                 time.sleep(1)
             assert (recovered/task["name"]).read_bytes()==data
-            assert probe()=="seeding"
+
             if partial is not None:
                 assert quarantine.read_bytes()==partial
             verify_upload(prefs["listen_port"],task,data)
@@ -203,7 +177,7 @@ def simulate(password,send,wait,base="",restart=None,full=False,pool=False):
         wait(b"categories-ok")
         server.shutdown()
         if base:
-            assert probe()=="seeding"
+
             # Leave a single active seed so queue rotation cannot race the handshake.
             active=next(t for t in tasks if t["state"]!="queuedUP")
             others="|".join(t["hash"] for t in tasks if t!=active)
@@ -216,10 +190,4 @@ def simulate(password,send,wait,base="",restart=None,full=False,pool=False):
             else:
                 raise AssertionError("single seed not ready")
             verify_upload(json.loads(api("app/preferences"))["listen_port"],active,data)
-            api("app/deleteAPIKey",{})
-            time.sleep(2)
-            assert probe()=="no-key"
-        else:
-            check_guest(1,"qBittorrent正在做种")
-            check_guest(0,"idle")
-        print("PASS activity and seeding policy",flush=True)
+        print("PASS native categories and download paths",flush=True)

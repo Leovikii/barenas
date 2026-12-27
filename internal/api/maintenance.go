@@ -16,12 +16,32 @@ func (s *Server) maintenance(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
 	req := maintenance.Request{Source: r.URL.Query().Get("source"), Follow: r.URL.Query().Get("follow") == "1"}
+	if req.Follow {
+		select {
+		case s.followers <- struct{}{}:
+			defer func() { <-s.followers }()
+		default:
+			fail(w, 429, "请稍后重试")
+			return
+		}
+	}
 	conn, e := (&net.Dialer{Timeout: time.Second}).DialContext(r.Context(), "unix", "/run/barenas-helper.sock")
 	if e != nil {
 		fail(w, 503, "日志助手不可用")
 		return
 	}
 	defer conn.Close()
+	if req.Follow {
+		done := make(chan struct{})
+		defer close(done)
+		go func() {
+			select {
+			case <-s.shuttingDown:
+				conn.Close()
+			case <-done:
+			}
+		}()
+	}
 	stop := context.AfterFunc(r.Context(), func() { conn.Close() })
 	defer stop()
 	conn.SetDeadline(time.Now().Add(195 * time.Second))
@@ -34,6 +54,9 @@ func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 	}
 	rc := http.NewResponseController(w)
+	if req.Follow && rc.Flush() != nil {
+		return
+	}
 	for {
 		var batch maintenance.Batch
 		if dec.Decode(&batch) != nil {

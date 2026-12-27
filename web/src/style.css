@@ -433,12 +433,7 @@ html {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .action-bar,
-  #page-actions > button {
-    animation: none;
-  }
-}
+
 .schedule {
   border: 0;
   min-width: 0;
