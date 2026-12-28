@@ -13,13 +13,18 @@ async function main() {
     page.getByRole("button", { name, exact: true }).click();
   const tab = (name) => page.getByRole("tab", { name }).click();
   const dialog = page.getByRole("dialog");
-  async function apply(label = "确认") {
+  async function apply(label) {
     const response = page.waitForResponse(
       (r) =>
         r.url() === url + "/api/v1/shares" && r.request().method() === "POST",
       { timeout: 235000 },
     );
-    await click(label === "应用" ? "保存" : "确认应用");
+    await dialog
+      .getByRole("button", {
+        name: label === "应用" ? "保存" : label,
+        exact: true,
+      })
+      .click();
     const r = await response;
     if (!r.ok()) throw Error(await r.text());
     await dialog.waitFor({ state: "hidden" });
@@ -64,7 +69,23 @@ async function main() {
       await tab("共享目录");
       await click("＋ 新建共享");
       assert.equal(await page.getByLabel("共享名").inputValue(), "data1");
+      const sub = page.getByLabel("子目录（选填）");
+      for (const path of [
+        "备份",
+        "TV Show",
+        "photos/",
+        "homes",
+        "photos/2026",
+      ]) {
+        await sub.fill(path);
+        assert.equal(
+          await page.getByLabel("共享名").inputValue(),
+          path === "photos/2026" ? "2026" : "data1",
+        );
+      }
       await page.getByLabel("共享名").fill("media");
+      await sub.fill("");
+      assert.equal(await page.getByLabel("共享名").inputValue(), "media");
       await require("./draft.cjs")(page, page.getByLabel("共享名"));
       for (const [label, option] of [
         ["co-writer", "读写"],
@@ -108,21 +129,21 @@ async function main() {
       await apply("应用");
     } else if (phase === "delete") {
       await click("解除共享");
-      await apply();
+      await apply("解除共享");
       await tab("用户");
       await page
         .locator(".mantine-Paper-root")
         .filter({ hasText: "outsider" })
         .getByRole("button", { name: "移除" })
         .click();
-      await apply();
+      await apply("移除用户");
       await tab("共享目录");
       for (const checked of [true, false]) {
         const service = page.getByRole("switch", { name: "Samba 服务" });
         assert.equal(await service.isChecked(), checked);
         if (checked) {
           await service.click();
-          await apply();
+          await apply("停止服务");
         } else
           await Promise.all([
             page.waitForResponse(

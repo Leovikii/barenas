@@ -244,10 +244,11 @@ async function main() {
       await click("存储管理");
     }
     async function mount(part, target) {
-      await page
+      const mountButton = page
         .locator('[data-device="' + part.pkname + '"]')
-        .getByRole("button", { name: "挂载", exact: true })
-        .click();
+        .getByRole("button", { name: "挂载", exact: true });
+      assert.equal(await mountButton.getAttribute("data-variant"), "light");
+      await mountButton.click();
       assert.equal(await editor.getByRole("combobox").count(), 0);
       await page.getByLabel("挂载目录").fill(target);
       await submit("保存");
@@ -259,12 +260,15 @@ async function main() {
     }
     const mergedTab = page.getByRole("tab", { name: "合并存储" });
     await mergedTab.click();
+    const hint = page.getByText(/至少需要 2 个已挂载存储卷/);
+    await hint.waitFor();
     assert(
       await page.getByRole("button", { name: "＋ 新建合并" }).isDisabled(),
     );
     await page.getByRole("tab", { name: "物理磁盘" }).click();
     await mount(second, "/srv/data2");
     await mergedTab.click();
+    await page.getByText("暂无数据", { exact: true }).waitFor();
     async function createPool() {
       await click("＋ 新建合并");
       for (const path of ["/srv/data1", "/srv/data2"])
@@ -279,6 +283,8 @@ async function main() {
       await page.request.get(url + "/api/v1/storage/pools")
     ).json();
     assert.equal(pool?.mounted, true, JSON.stringify(pool));
+    await page.getByText(pool.target, { exact: true }).waitFor();
+    assert.equal(await hint.count(), 0);
     await page
       .getByText(/已挂载/)
       .first()

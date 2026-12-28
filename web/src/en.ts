@@ -19,7 +19,17 @@ export const en = {
   合并存储: "Merged storage",
   新建合并: "New merged storage",
   休眠日志: "Standby logs",
-  不休眠: "Standby off",
+  休眠设置: "Standby settings",
+  休眠中: "In standby",
+  "空闲 {minutes} 分钟休眠": "Standby after {minutes} min",
+  "至少选择 2 个成员": "Select at least 2 members",
+  "至少保留 1 个成员": "Keep at least 1 member",
+  挂载目录不能与成员路径相同: "The mount folder cannot match a member path",
+  停止服务: "Stop service",
+  开始自检: "Start self-test",
+  将短暂切换至电池供电执行快速自检:
+    "The UPS will briefly switch to battery power for a quick self-test.",
+  "定时唤醒（RTC）": "Scheduled wake (RTC)",
   "至少需要 2 个已挂载存储卷，请先在物理磁盘中挂载":
     "Mount at least two independent volumes in Physical disks first.",
   前往合并存储: "Go to merged storage",

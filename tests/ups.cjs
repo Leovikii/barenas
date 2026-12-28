@@ -197,7 +197,10 @@ async function main() {
       await page.getByRole("switch", { name: "实时跟随" }).click();
       console.log("PASS timers and journal");
       await click("存储管理");
-      const buttons = page.getByRole("button", { name: "休眠", exact: true });
+      const buttons = page.getByRole("button", {
+        name: "休眠设置",
+        exact: true,
+      });
       await buttons.nth(1).waitFor();
       const count = await buttons.count();
       async function setIdle(i) {

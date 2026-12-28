@@ -127,6 +127,7 @@ export function useAction(online: boolean) {
   const [step, set] = useState<{
     summary?: ReactNode;
     success?: string;
+    confirmLabel?: string;
     plan?: Plan;
 
     run: () => Promise<void>;
@@ -150,6 +151,7 @@ export function useAction(online: boolean) {
     installed: () => void | Promise<void> = () => {},
     summary?: ReactNode,
     feedback: string | boolean = true,
+    confirmLabel?: string,
   ) {
     pending(true);
     report("");
@@ -175,6 +177,7 @@ export function useAction(online: boolean) {
       if (summary)
         set({
           summary,
+          confirmLabel,
           run: apply,
           success: typeof feedback === "string" ? feedback : undefined,
         });
@@ -225,7 +228,7 @@ export function useAction(online: boolean) {
           loading={busy}
           onClick={confirm}
         >
-          {step.plan ? t("确认安装") : t("确认应用")}
+          {step.plan ? t("确认安装") : (step.confirmLabel ?? t("确认应用"))}
         </Button>
       </Group>
     </Stack>

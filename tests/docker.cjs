@@ -64,7 +64,7 @@ async function main() {
           throw Error("unexpected engine state");
         if (running) {
           await service.press("Space");
-          await click("确认应用");
+          await click("停止服务");
         } else
           await Promise.all([
             page.waitForResponse(

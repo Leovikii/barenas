@@ -16,8 +16,8 @@ func TestLogs(t *testing.T) {
 	}
 }
 func TestFields(t *testing.T) {
-	v := fields("Result=success\nNextElapseUSecRealtime=n/a\n")
-	if v["Result"] != "success" || v["NextElapseUSecRealtime"] != "" {
+	v := fields("LastTriggerUSec=Mon 2026-12-28 11:57:03 UTC\nResult=success\nNextElapseUSecRealtime=n/a\n")
+	if v["LastTriggerUSec"] != "2026-12-28T11:57:03Z" || v["Result"] != "success" || v["NextElapseUSecRealtime"] != "" {
 		t.Fatal(v)
 	}
 }

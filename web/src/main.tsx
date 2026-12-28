@@ -237,6 +237,9 @@ function ChecklistView({
     ["docker", "Docker"],
     ["power", t("电源管理")],
   ] as const;
+  const nextStep = rows.find(
+    ([key, , done]) => !(done ?? checked.includes(key)),
+  )?.[0];
   return (
     <Paper mb="md">
       <div className="card-head">
@@ -263,7 +266,7 @@ function ChecklistView({
             }}
           />
           <Button
-            variant="default"
+            variant={key === nextStep ? "light" : "subtle"}
             rightSection={<IconArrowRight size={15} />}
             onClick={() => navigate(key)}
           >
@@ -858,15 +861,14 @@ function Dashboard({ user }: { user: string }) {
                 <>
                   <Tabs.Panel value="general">
                     <Paper>
+                      <b>{t("常规设置")}</b>
                       <LanguagePicker />
                       <div className="kv-row">
                         <span>{t("版本")}</span>
                         {version}
                       </div>
-                    </Paper>
-                    <Paper mt="md">
                       <div className="kv-row">
-                        <b>{t("初始化引导")}</b>
+                        <span>{t("初始化引导")}</span>
                         <Button
                           variant="default"
                           onClick={() => {

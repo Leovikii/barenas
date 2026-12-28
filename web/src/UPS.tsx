@@ -1,8 +1,10 @@
+import { IconBattery, IconVolume } from "@tabler/icons-react";
 import { LoadingState } from "./feedback";
 import { useAction } from "./Components";
 import { useLocale } from "./locale";
 import { useField, ActionBar } from "./draft";
 import {
+  Switch,
   Alert,
   Button,
   Group,
@@ -151,6 +153,14 @@ function Settings({
   const disabled = !online || review.busy;
   const v = s.Values,
     status = v["ups.status"]?.split(" ") ?? [];
+  const beeper = v["ups.beeper.status"];
+  const toggle =
+    ["enabled", "disabled", "muted"].includes(beeper) &&
+    s.Commands?.includes("beeper.enable") &&
+    s.Commands.includes("beeper.disable");
+  const buttons = s.Commands?.filter(
+    (k) => !toggle || !k.startsWith("beeper."),
+  );
   async function open(Action: Action) {
     const body =
       Action === "apply" || Action === "disable"
@@ -174,8 +184,10 @@ function Settings({
           await reload();
         },
         Action === "test.battery.start.quick"
-          ? msg(controls[Action])
+          ? t("将短暂切换至电池供电执行快速自检")
           : undefined,
+        true,
+        t("开始自检"),
       );
     } catch (e) {
       report((e as Error).message);
@@ -217,16 +229,38 @@ function Settings({
           }).map(([k, label]) => (
             <div className="kv-row" key={k}>
               <span>{msg(label)}</span>
-              {reading(k, v[k])}
+              {toggle && k === "ups.beeper.status" ? (
+                <Switch
+                  aria-label={msg(label)}
+                  checked={beeper === "enabled"}
+                  disabled={disabled}
+                  onChange={(e) =>
+                    open(
+                      e.currentTarget.checked
+                        ? "beeper.enable"
+                        : "beeper.disable",
+                    )
+                  }
+                />
+              ) : (
+                reading(k, v[k])
+              )}
             </div>
           ))}
         </div>
-        {s.Commands?.length ? (
-          <Group mt="sm">
-            {s.Commands.map((k) => (
+        {buttons?.length ? (
+          <Group mt="sm" justify="end">
+            {buttons.map((k) => (
               <Button
                 key={k}
-                variant="light"
+                variant="subtle"
+                leftSection={
+                  k.startsWith("beeper.") ? (
+                    <IconVolume size={15} />
+                  ) : (
+                    <IconBattery size={15} />
+                  )
+                }
                 disabled={disabled}
                 onClick={() => open(k)}
               >

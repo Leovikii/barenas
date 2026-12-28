@@ -36,6 +36,10 @@
 | 独立 / 合并 / 合并成员 | Independent / Merged / Merged members | 已挂载文件系统、mergerfs 入口及底层成员 |
 | 新建合并 | New merged storage | 仅选择已挂载的独立卷创建 mergerfs 合并池 |
 | 休眠日志 | Standby logs | 从物理磁盘快捷跳转至系统日志并筛选 hd-idle |
+| 休眠设置 | Standby settings | 物理磁盘卡片打开单盘休眠配置弹窗的按钮与弹窗标题 |
+| 休眠中 | In standby | 物理磁盘测得已停转待机时的独立状态徽章（运转中省略） |
+| 空闲 {minutes} 分钟休眠 | Standby after {minutes} min | 物理磁盘已启用休眠规则时的策略徽章（未启用省略） |
+| 开始自检 | Start self-test | UPS 电池短测确认弹窗的确认按钮动词 |
 | 重映射扇区 / 待处理扇区 / 不可校正扇区 | Reallocated sectors / Pending sectors / Uncorrectable sectors | SATA SMART 05、C5、C6 |
 | 挂载点 / 挂载 / 卸载 | Mount point / Mount / Unmount | 卸载卷不删除文件 |
 | 已挂载 / 未挂载 | Mounted / Unmounted | 按实际挂载显示 |

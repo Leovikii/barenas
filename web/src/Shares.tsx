@@ -1,3 +1,9 @@
+import {
+  IconEdit,
+  IconKey,
+  IconUnlink,
+  IconUserMinus,
+} from "@tabler/icons-react";
 import { LoadingState, EmptyState } from "./feedback";
 import { useAction } from "./Components";
 import { useLocations, useServices, type Target } from "./spaces";
@@ -5,6 +11,7 @@ import { useLocale } from "./locale";
 import { useDraft, useLeavePrompt, ServiceHeader } from "./draft";
 import { useState } from "react";
 import {
+  SimpleGrid,
   Alert,
   Badge,
   Text,
@@ -58,6 +65,19 @@ const empty: Share = {
 };
 function fullPath(s: Share) {
   return s.subpath ? s.path + "/" + s.subpath : s.path;
+}
+function validShareName(name: string) {
+  return (
+    /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(name) &&
+    !/^(homes|global|printers)$/i.test(name)
+  );
+}
+function suggestedName(share: Share) {
+  const candidate = fullPath(share).split("/").at(-1) ?? "";
+  if (validShareName(candidate)) return candidate;
+  if (validShareName(share.name)) return share.name;
+  const root = share.path.split("/").at(-1) ?? "";
+  return validShareName(root) ? root : "";
 }
 function validPath(path: string) {
   return (
@@ -143,6 +163,7 @@ export default function Shares({ online }: { online: boolean }) {
   }
   function open(action: Action, share = empty, user = "", enabled = false) {
     setNamed(action !== "create");
+    if (action === "create") share = { ...share, name: suggestedName(share) };
     const value = { action, share, user, enabled, revision: s!.revision };
     if (
       action === "service" ||
@@ -180,7 +201,7 @@ export default function Shares({ online }: { online: boolean }) {
       !named &&
       (patch.path !== undefined || patch.subpath !== undefined)
     )
-      next.name = fullPath(next).split("/").at(-1) ?? "";
+      next.name = suggestedName(next);
     modify({ ...draft, share: next });
   }
   async function save(value = draft) {
@@ -209,6 +230,7 @@ export default function Shares({ online }: { online: boolean }) {
           </Stack>
         ) : undefined,
         a === "delete" ? "已解除共享" : true,
+        a === "service" ? t("停止服务") : msg(titles[draft.action]),
       );
     } catch (e) {
       report((e as Error).message);
@@ -230,8 +252,7 @@ export default function Shares({ online }: { online: boolean }) {
   const invalid =
     !!name &&
     (resource
-      ? !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(name) ||
-        /^(homes|global|printers)$/i.test(name)
+      ? !validShareName(name)
       : !/^[a-z_][a-z0-9_-]{0,31}$/.test(name) ||
         /^(root|nobody|barenas)$/.test(name));
   const valid = validPath(share.subpath);
@@ -256,20 +277,7 @@ export default function Shares({ online }: { online: boolean }) {
         {message && <Alert color="red">{msg(message)}</Alert>}
         {a === "create" || a === "edit" ? (
           <>
-            <div className="settings-grid">
-              <TextInput
-                label={t("共享名")}
-                error={
-                  invalid
-                    ? t(
-                        "共享名限 1–32 位英文字母、数字、下划线或短横线，以字母或数字开头，不能用 global、homes、printers",
-                      )
-                    : undefined
-                }
-                value={share.name}
-                disabled={busy || a === "edit"}
-                onChange={(e) => edit({ name: e.currentTarget.value })}
-              />
+            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
               <Select
                 label={t("存储空间")}
                 data={paths}
@@ -294,9 +302,27 @@ export default function Shares({ online }: { online: boolean }) {
                 }
                 onChange={(e) => edit({ subpath: e.currentTarget.value })}
               />
-            </div>
+            </SimpleGrid>
             {valid && share.path && <code>{fullPath(share)}</code>}
-            <div className="settings-grid">
+            <TextInput
+              label={t("共享名")}
+              error={
+                invalid
+                  ? t(
+                      "共享名限 1–32 位英文字母、数字、下划线或短横线，以字母或数字开头，不能用 global、homes、printers",
+                    )
+                  : undefined
+              }
+              value={share.name}
+              disabled={busy || a === "edit"}
+              onChange={(e) => edit({ name: e.currentTarget.value })}
+            />
+            <Text size="sm" c="dimmed">
+              {s.users.length
+                ? t("请至少选择一项权限")
+                : t("请先创建用户或启用访客只读")}
+            </Text>
+            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
               {s.users.map((user) => (
                 <Select
                   key={user}
@@ -328,7 +354,7 @@ export default function Shares({ online }: { online: boolean }) {
                   }
                 />
               ))}
-            </div>
+            </SimpleGrid>
             <Switch
               label={t("访客只读")}
               checked={share.guest}
@@ -337,7 +363,7 @@ export default function Shares({ online }: { online: boolean }) {
             />
           </>
         ) : a === "add-user" || a === "password" ? (
-          <div className="settings-grid">
+          <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
             <TextInput
               label={t("用户名")}
               inputWrapperOrder={["label", "input", "description", "error"]}
@@ -371,22 +397,10 @@ export default function Shares({ online }: { online: boolean }) {
               value={password}
               onChange={(e) => change(e.currentTarget.value)}
             />
-          </div>
+          </SimpleGrid>
         ) : null}
 
-        {resource && !s.users.length && (
-          <Alert>{t("请先创建用户或启用访客只读")}</Alert>
-        )}
         <Group justify="end">
-          {resource &&
-            dirty &&
-            !share.guest &&
-            !share.readers.length &&
-            !share.writers.length && (
-              <Text size="sm" c="yellow" mr="auto">
-                {t("请至少选择一项权限")}
-              </Text>
-            )}
           <Button variant="default" disabled={review.busy} onClick={cancel}>
             {t("取消")}
           </Button>
@@ -434,7 +448,6 @@ export default function Shares({ online }: { online: boolean }) {
                 open("create", {
                   ...empty,
                   ...only,
-                  name: only?.path.slice(5) ?? "",
                 })
               }
             >
@@ -462,16 +475,19 @@ export default function Shares({ online }: { online: boolean }) {
                 <Badge color="green">{t("读写")}</Badge>
                 {sh.writers.join(t("、")) || "—"}
               </Group>
-              <Group mt="md">
+              <Group mt="md" justify="end">
                 <Button
-                  variant="default"
+                  variant="subtle"
+                  leftSection={<IconEdit size={15} />}
                   disabled={disabled}
                   onClick={() => open("edit", sh)}
                 >
                   {t("编辑")}
                 </Button>
                 <Button
-                  variant="default"
+                  variant="light"
+                  color="red"
+                  leftSection={<IconUnlink size={15} />}
                   disabled={disabled}
                   onClick={() => open("delete", sh)}
                 >
@@ -494,16 +510,19 @@ export default function Shares({ online }: { online: boolean }) {
             <Paper key={user}>
               <div className="card-head">
                 <b>{user}</b>
-                <Group>
+                <Group justify="end">
                   <Button
-                    variant="default"
+                    variant="subtle"
+                    leftSection={<IconKey size={15} />}
                     disabled={disabled}
                     onClick={() => open("password", empty, user)}
                   >
                     {t("修改密码")}
                   </Button>
                   <Button
-                    variant="default"
+                    variant="light"
+                    color="red"
+                    leftSection={<IconUserMinus size={15} />}
                     disabled={disabled}
                     onClick={() => open("remove-user", empty, user)}
                   >

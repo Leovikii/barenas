@@ -26,12 +26,18 @@ async function read(): Promise<Timer[]> {
   return v;
 }
 export default function Maintenance() {
-  const { t, msg } = useLocale();
+  const { t, msg, locale } = useLocale();
   const { data, error } = useQuery({
     queryKey: ["maintenance"],
     queryFn: read,
     staleTime: 0,
   });
+  function local(value: string) {
+    const date = new Date(value);
+    return Number.isFinite(date.getTime())
+      ? date.toLocaleString(locale)
+      : value;
+  }
   if (!data)
     return error ? (
       <Alert color="red">{msg(error.message)}</Alert>
@@ -74,8 +80,8 @@ export default function Maintenance() {
                           : timer.Enabled || t("未知")}
                   </Badge>
                 </Table.Td>
-                <Table.Td>{timer.Last || t("暂无记录")}</Table.Td>
-                <Table.Td>{timer.Next || "—"}</Table.Td>
+                <Table.Td>{local(timer.Last) || t("暂无记录")}</Table.Td>
+                <Table.Td>{local(timer.Next) || "—"}</Table.Td>
                 <Table.Td>
                   {["active", "activating"].includes(timer.State) ? (
                     t("运行中")

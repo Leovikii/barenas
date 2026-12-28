@@ -13,7 +13,11 @@ import {
   Text,
 } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
-import { IconArrowRight, IconExternalLink } from "@tabler/icons-react";
+import {
+  IconEdit,
+  IconArrowRight,
+  IconExternalLink,
+} from "@tabler/icons-react";
 import { useState } from "react";
 import { call, queries } from "./api";
 import { useAction } from "./Components";
@@ -255,6 +259,8 @@ export default function Docker({
         !Template && s.Running
           ? t("停止 Docker 会影响运行中的容器")
           : undefined,
+        true,
+        t("停止服务"),
       );
     } catch (e) {
       report((e as Error).message);
@@ -315,7 +321,8 @@ export default function Docker({
                     )}
                   {(edit || !state) && (
                     <Button
-                      variant="light"
+                      variant={edit ? "subtle" : "light"}
+                      leftSection={edit ? <IconEdit size={15} /> : undefined}
                       disabled={
                         disabled || s.ListError || (s.Installed && !s.Running)
                       }

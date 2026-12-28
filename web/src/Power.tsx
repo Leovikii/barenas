@@ -3,6 +3,7 @@ import { useAction } from "./Components";
 import { useLocale } from "./locale";
 import { useField, ActionBar } from "./draft";
 import {
+  SimpleGrid,
   Alert,
   Button,
   Group,
@@ -257,6 +258,13 @@ function Devices({ s, disabled, submit }: PanelProps) {
     </>
   );
 }
+function pickTime(event: React.MouseEvent<HTMLInputElement>) {
+  try {
+    event.currentTarget.showPicker?.();
+  } catch {
+    /* The browser may block native pickers in frames. */
+  }
+}
 function SchedulePanel({ s, disabled, submit }: PanelProps) {
   const { t, msg, locale } = useLocale();
   const days =
@@ -295,169 +303,179 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
     edit({ ...draft, plan: { ...plan, ...p } });
   }
   return (
-    <Paper>
-      <Stack>
-        <Group justify="space-between">
-          <Switch
-            label={t("自动关机")}
-            disabled={disabled}
-            checked={enabled}
-            onChange={() => edit({ ...draft, enabled: !enabled })}
-          />
-          <Text size="sm" c="dimmed">
-            {s.Hold
-              ? t("临时保持开机")
-              : s.Auto
-                ? msg(s.Reason) || t("等待检查")
-                : t("未启用")}
-          </Text>
-        </Group>
-        {!s.Wake && (
-          <Alert color="yellow">{t("RTC 不可用，无法启用自动关机")}</Alert>
-        )}
-        <fieldset className="schedule" disabled={disabled || !enabled}>
-          <div className="settings-grid">
-            <TextInput
-              type="time"
-              label={t("开始")}
-              value={plan.From}
-              onChange={(e) => adjust({ From: e.currentTarget.value })}
+    <Stack>
+      <Paper>
+        <Stack>
+          <Group justify="space-between">
+            <Switch
+              label={t("自动关机")}
+              disabled={disabled}
+              checked={enabled}
+              onChange={() => edit({ ...draft, enabled: !enabled })}
             />
-            <TextInput
-              type="time"
-              label={t("结束")}
-              value={plan.Until}
-              onChange={(e) => adjust({ Until: e.currentTarget.value })}
-            />
+            <Text size="sm" c="dimmed">
+              {s.Hold
+                ? t("临时保持开机")
+                : s.Auto
+                  ? msg(s.Reason) || t("等待检查")
+                  : t("未启用")}
+            </Text>
+          </Group>
+          {!s.Wake && (
+            <Alert color="yellow">{t("RTC 不可用，无法启用自动关机")}</Alert>
+          )}
+          <fieldset className="schedule" disabled={disabled || !enabled}>
+            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+              <TextInput
+                type="time"
+                onClick={pickTime}
+                label={t("开始")}
+                value={plan.From}
+                onChange={(e) => adjust({ From: e.currentTarget.value })}
+              />
+              <TextInput
+                type="time"
+                onClick={pickTime}
+                label={t("结束")}
+                value={plan.Until}
+                onChange={(e) => adjust({ Until: e.currentTarget.value })}
+              />
 
-            <NumberInput
-              step={10}
-              min={5}
-              max={1440}
-              allowNegative={false}
-              allowDecimal={false}
-              label={t("连续空闲（分钟）")}
-              value={plan.Idle || ""}
-              onChange={(v) =>
-                Number.isFinite(Number(v)) &&
-                adjust({ Idle: v === "" ? NaN : Number(v) })
-              }
-            />
-            <NumberInput
-              step={10}
-              min={1}
-              max={60}
-              error={
-                plan.Interval > plan.Idle
-                  ? t("检查间隔不能超过连续空闲时间")
-                  : undefined
-              }
-              allowNegative={false}
-              allowDecimal={false}
-              label={t("检查间隔（分钟）")}
-              value={plan.Interval || ""}
-              onChange={(v) =>
-                Number.isFinite(Number(v)) &&
-                adjust({ Interval: v === "" ? NaN : Number(v) })
-              }
-            />
-          </div>
+              <NumberInput
+                step={10}
+                min={5}
+                max={1440}
+                allowNegative={false}
+                allowDecimal={false}
+                label={t("连续空闲（分钟）")}
+                value={plan.Idle || ""}
+                onChange={(v) =>
+                  Number.isFinite(Number(v)) &&
+                  adjust({ Idle: v === "" ? NaN : Number(v) })
+                }
+              />
+              <NumberInput
+                step={10}
+                min={1}
+                max={60}
+                error={
+                  plan.Interval > plan.Idle
+                    ? t("检查间隔不能超过连续空闲时间")
+                    : undefined
+                }
+                allowNegative={false}
+                allowDecimal={false}
+                label={t("检查间隔（分钟）")}
+                value={plan.Interval || ""}
+                onChange={(v) =>
+                  Number.isFinite(Number(v)) &&
+                  adjust({ Interval: v === "" ? NaN : Number(v) })
+                }
+              />
+            </SimpleGrid>
 
-          <div className="settings-grid">
             <TextInput
               label={t("在线时保持开机")}
               placeholder={t("局域网 IPv4，空格分隔")}
               value={plan.Hosts}
               onChange={(e) => adjust({ Hosts: e.currentTarget.value })}
             />
-          </div>
-          <div className="settings-grid">
-            <TextInput
-              type="time"
-              label={t("唤醒时间（NAS 本地）")}
-              value={plan.WakeTime}
-              onChange={(e) => adjust({ WakeTime: e.currentTarget.value })}
-            />
-            <div role="group" aria-label={t("唤醒重复星期")}>
-              <Text size="sm" mb={6}>
-                {t("唤醒重复星期")}
-              </Text>
-              <div className="weekdays">
-                {days.map((day, i) => {
-                  const key = String(i + 1);
-                  return (
-                    <Chip
-                      key={key}
-                      size="xs"
-                      checked={plan.Days.includes(key)}
-                      onChange={(v) =>
-                        adjust({
-                          Days: v
-                            ? (plan.Days + key).split("").sort().join("")
-                            : plan.Days.replace(key, ""),
-                        })
-                      }
-                    >
-                      {day}
-                    </Chip>
-                  );
-                })}
-              </div>
+          </fieldset>
+          {s.Auto && enabled && (
+            <div className="setting-line hold">
+              {t("保持开机至重启")}
+              <Switch
+                aria-label={t("保持开机至重启")}
+                disabled={disabled}
+                checked={draft.hold}
+                onChange={() => edit({ ...draft, hold: !draft.hold })}
+              />
             </div>
-          </div>
-          {enabled && !plan.Days && (
-            <Text size="sm" c="yellow">
-              {t("请至少选择一天")}
-            </Text>
           )}
-        </fieldset>
-        <div className="kv-row">
-          <span>RTC</span>
-          {!s.Wake
-            ? t("不可用")
-            : s.Wake === "0"
-              ? t("未设置")
-              : new Date(Number(s.Wake) * 1000).toLocaleString(locale)}
-        </div>
-        <div className="kv-row">
-          <span>{t("下次计划")}</span>
-          {s.Auto ? s.NextWake || t("时间无效") : t("未启用")}
-        </div>
-        {s.Auto && enabled && (
-          <div className="setting-line">
-            {t("保持开机至重启")}
-            <Switch
-              aria-label={t("保持开机至重启")}
-              disabled={disabled}
-              checked={draft.hold}
-              onChange={() => edit({ ...draft, hold: !draft.hold })}
-            />
+        </Stack>
+      </Paper>
+      <Paper>
+        <Stack>
+          <b>{t("定时唤醒（RTC）")}</b>
+          <fieldset className="schedule" disabled={disabled || !enabled}>
+            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+              <TextInput
+                type="time"
+                onClick={pickTime}
+                label={t("唤醒时间（NAS 本地）")}
+                value={plan.WakeTime}
+                onChange={(e) => adjust({ WakeTime: e.currentTarget.value })}
+              />
+              <div role="group" aria-label={t("唤醒重复星期")}>
+                <Text size="sm" mb={6}>
+                  {t("唤醒重复星期")}
+                </Text>
+                <div className="weekdays">
+                  {days.map((day, i) => {
+                    const key = String(i + 1);
+                    return (
+                      <Chip
+                        key={key}
+                        size="xs"
+                        checked={plan.Days.includes(key)}
+                        onChange={(v) =>
+                          adjust({
+                            Days: v
+                              ? (plan.Days + key).split("").sort().join("")
+                              : plan.Days.replace(key, ""),
+                          })
+                        }
+                      >
+                        {day}
+                      </Chip>
+                    );
+                  })}
+                </div>
+              </div>
+            </SimpleGrid>
+            {enabled && !plan.Days && (
+              <Text size="sm" c="yellow">
+                {t("请至少选择一天")}
+              </Text>
+            )}
+          </fieldset>
+          <div className="kv-row">
+            <span>RTC</span>
+            {!s.Wake
+              ? t("不可用")
+              : s.Wake === "0"
+                ? t("未设置")
+                : new Date(Number(s.Wake) * 1000).toLocaleString(locale)}
           </div>
-        )}
-        {dirty && (
-          <ActionBar
-            reset={reset}
-            disabled={
-              disabled ||
-              !changes.length ||
-              (enabled &&
-                (!plan.Days ||
-                  !plan.Idle ||
-                  !plan.Interval ||
-                  !plan.From ||
-                  !plan.Until ||
-                  !plan.WakeTime ||
-                  plan.Idle < 5 ||
-                  plan.Interval > plan.Idle ||
-                  plan.Interval < 1)) ||
-              (enabled &&
-                !s.Wake &&
-                changes.some((c) => c.body.Action === "auto"))
-            }
-            apply={() => submit(changes, reset)}
-          />
-        )}
-      </Stack>
-    </Paper>
+          <div className="kv-row">
+            <span>{t("下次计划")}</span>
+            {s.Auto ? s.NextWake || t("时间无效") : t("未启用")}
+          </div>
+          {dirty && (
+            <ActionBar
+              reset={reset}
+              disabled={
+                disabled ||
+                !changes.length ||
+                (enabled &&
+                  (!plan.Days ||
+                    !plan.Idle ||
+                    !plan.Interval ||
+                    !plan.From ||
+                    !plan.Until ||
+                    !plan.WakeTime ||
+                    plan.Idle < 5 ||
+                    plan.Interval > plan.Idle ||
+                    plan.Interval < 1)) ||
+                (enabled &&
+                  !s.Wake &&
+                  changes.some((c) => c.body.Action === "auto"))
+              }
+              apply={() => submit(changes, reset)}
+            />
+          )}
+        </Stack>
+      </Paper>
+    </Stack>
   );
 }

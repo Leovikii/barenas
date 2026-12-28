@@ -257,6 +257,13 @@ async function main() {
     await page.getByText("初始化清单").waitFor();
     assert(await page.getByRole("checkbox", { name: "Docker" }).isChecked());
     assert.deepEqual(probes, []);
+    assert.equal(
+      await page
+        .locator(".content button[data-variant=light]")
+        .filter({ hasText: /系统组件|存储管理|文件共享|Docker|电源管理/ })
+        .count(),
+      1,
+    );
     for (const [name, hash] of [
       ["系统组件", "settings/general"],
       ["存储管理", "storage/disks"],
@@ -513,11 +520,36 @@ async function main() {
       (await page.request.get(url + "/api/v1/settings")).status(),
       404,
     );
+    await page.route("**/api/v1/maintenance", (route) =>
+      route.fulfill({
+        json: [
+          {
+            Name: "fstrim",
+            Enabled: "enabled",
+            Last: "2026-12-28T11:57:03Z",
+            Next: "2027-01-04T11:57:03Z",
+            State: "inactive",
+            Result: "success",
+            Finished: "2026-12-28T11:58:00Z",
+          },
+        ],
+      }),
+    );
     await tab("系统维护").click();
     await page.reload();
     const selected = async (name) =>
       page.getByRole("tab", { name, selected: true }).waitFor();
     await selected("系统维护");
+    await page.getByText("SSD TRIM").waitFor();
+    assert(
+      await page
+        .locator("table")
+        .evaluate(
+          (el) =>
+            el.getBoundingClientRect().right <= innerWidth &&
+            !el.textContent.includes("T11:57"),
+        ),
+    );
     await page.goBack();
     await selected("常规设置");
     await page.goForward();
@@ -562,6 +594,8 @@ async function main() {
       }),
     );
     let temp = 30;
+    let runningHealth = 0,
+      peakHealth = 0;
     let selftests = 0,
       healthReads = 0;
     await page.route("**/api/v1/services", (route) =>
@@ -569,13 +603,16 @@ async function main() {
         json: { Volumes: [], Failed: [], UPS: "", Charge: "" },
       }),
     );
-    await page.route("**/api/v1/health*", (route) => {
+    await page.route("**/api/v1/health*", async (route) => {
       if (route.request().method() === "POST") {
         selftests++;
         assert.equal(route.request().postDataJSON().action, "short");
         return route.fulfill({ json: { state: "自检已启动" } });
       }
       healthReads++;
+      peakHealth = Math.max(peakHealth, ++runningHealth);
+      await sleep(100);
+      runningHealth--;
       return route.fulfill({
         json: {
           state: "休眠",
@@ -599,14 +636,15 @@ async function main() {
       await page.locator('[data-device="sda"]').getByText("存储空间").count(),
       0,
     );
-    assert.equal(healthReads, 0);
+    await page.locator('[data-device="sda"]').getByText("30 °C").waitFor();
+    assert.equal(healthReads, 1);
     await button("SMART").click();
     await page.getByRole("dialog").waitFor();
     await page.getByText("上次采样", { exact: false }).waitFor();
     assert.equal(await page.locator("details").count(), 0);
     await page.getByText("待处理扇区").waitFor();
     assert.equal(await page.getByText("不可校正扇区").count(), 0);
-    await page.getByText("30 °C").waitFor();
+    await page.getByRole("dialog").getByText("30 °C").waitFor();
     await page.keyboard.press("Escape");
     await page.getByRole("dialog").waitFor({ state: "hidden" });
     await visit("总览");
@@ -624,10 +662,11 @@ async function main() {
     );
     await button("SMART").click();
     await page.getByRole("dialog").waitFor();
-    await page.getByText("30 °C").waitFor();
+    await page.getByRole("dialog").getByText("30 °C").waitFor();
     await page.waitForTimeout(200);
     assert.equal(healthReads, 2);
     for (const [value, display] of [
+      [55, "55 °C"],
       [0, "0 °C"],
       [null, "—"],
     ]) {
@@ -644,7 +683,7 @@ async function main() {
         display,
       );
     }
-    assert.equal(healthReads, 4);
+    assert.equal(healthReads, 5);
     await page.unroute("**/api/v1/services");
     console.log(
       "PASS Celsius, zero, missing value, standby cache and explicit refresh",
@@ -708,6 +747,19 @@ async function main() {
           assert.equal(await button(name).getAttribute("aria-current"), "page");
         }
         const sections = await page.getByRole("tab").all();
+        if (sections.length > 1) {
+          await sections[1].hover();
+          assert.deepEqual(
+            await page
+              .locator(".sections")
+              .evaluate((el) =>
+                ["::before", "::after"].map(
+                  (p) => getComputedStyle(el, p).zIndex,
+                ),
+              ),
+            ["1", "2"],
+          );
+        }
         for (const t of sections) {
           if (width === 375) await t.click();
           else await t.press("Enter");
@@ -829,12 +881,37 @@ async function main() {
       canFormat: false,
       blocked: "mounted",
     }));
+    testVolumes.push({
+      ...testVolumes[0],
+      name: "nvme0n1",
+      tran: "nvme",
+      wwn: "nvme-test",
+      mountpoints: [],
+      fstype: "",
+      uuid: "",
+      blocked: "",
+      canFormat: true,
+    });
+    temp = 56;
     await page.route("**/api/v1/storage", (r) =>
       r.fulfill({ json: testVolumes }),
     );
     await visit("Storage");
     await page.setViewportSize({ width: 375, height: 760 });
     await page.waitForURL("**/#storage/disks");
+    const nvme = page.locator('[data-device="nvme0n1"]');
+    await nvme.getByText("56 °C").waitFor();
+    assert.equal(peakHealth, 2);
+    assert.equal(
+      await nvme
+        .getByRole("button", { name: "Format", exact: true })
+        .getAttribute("data-variant"),
+      "light",
+    );
+    const sleeping = page.locator('[data-device="sda"]');
+    await sleeping.getByText("In standby", { exact: true }).waitFor();
+    await sleeping.getByText("Standby after 30 min").waitFor();
+    await page.screenshot({ path: "build/disks34-en.png", fullPage: true });
     const multi = {
       ...testVolumes[0],
       name: "sdc",
@@ -867,7 +944,7 @@ async function main() {
     await oneDialog.getByText("part2", { exact: true }).waitFor();
     await button("Cancel").click();
     await oneDialog.waitFor({ state: "hidden" });
-    await button("Standby").first().click();
+    await button("Standby settings").first().click();
     const standby = page.getByRole("switch", { name: "Automatic standby" });
     await standby.press("Space");
     assert.equal(await standby.isChecked(), false);
@@ -881,7 +958,13 @@ async function main() {
     await visit("Settings");
     await page.locator("#language").selectOption("zh-CN");
     await visit("存储管理");
-    await button("休眠").first().click();
+    await button("休眠设置").first().click();
+    await page.getByLabel("空闲时间（分钟）").fill("0");
+    assert(await button("应用").isDisabled());
+    const idleSwitch = page.getByRole("switch", { name: "自动休眠" });
+    await idleSwitch.press("Space");
+    assert(await button("应用").isEnabled());
+    await idleSwitch.press("Space");
     await page.getByLabel("空闲时间（分钟）").fill("35");
     await button("应用").click();
     await page.getByRole("dialog").waitFor({ state: "hidden" });
@@ -904,6 +987,39 @@ async function main() {
     );
     await visit("电源管理");
     await tab("定时开关机").click();
+    const times = page.locator("input[type=time]");
+    await times.first().waitFor();
+    assert.equal(await times.count(), 3);
+    await times.evaluateAll((inputs) =>
+      inputs.forEach((el) => {
+        const open = el.showPicker.bind(el);
+        el.showPicker = () => {
+          open();
+          el.dataset.picked = "yes";
+        };
+      }),
+    );
+    await page
+      .getByRole("switch", { name: "自动关机", exact: true })
+      .press("Tab");
+    assert(await times.first().evaluate((el) => el === document.activeElement));
+    const from = await times.first().inputValue();
+    await page.keyboard.press("ArrowUp");
+    assert.notEqual(await times.first().inputValue(), from);
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await times.first().inputValue(), from);
+    assert.equal(await times.first().getAttribute("data-picked"), null);
+    for (const time of await times.all()) {
+      await time.click();
+      assert.equal(await time.getAttribute("data-picked"), "yes");
+      await page.keyboard.press("Escape");
+    }
+    assert.equal(
+      await page
+        .locator(".mantine-Tabs-panel:visible .mantine-Paper-root")
+        .count(),
+      2,
+    );
     await page.getByLabel("连续空闲（分钟）").fill("45");
     await page.getByRole("switch", { name: "保持开机至重启" }).press("Space");
     await button("应用").click();
@@ -1039,6 +1155,15 @@ async function main() {
     await page.waitForTimeout(240);
     const top = (await dialog21.boundingBox()).y;
     await dialog21.getByLabel("/srv/sda").check();
+    assert.equal(await dialog21.getByRole("alert").count(), 0);
+    assert(await button("保存").isDisabled());
+    await dialog21.getByText("至少选择 2 个成员").waitFor();
+    await dialog21.getByLabel("/srv/sdb").check();
+    assert(await button("保存").isEnabled());
+    await dialog21.getByLabel("挂载目录").fill("/srv/sda");
+    await dialog21.getByText("挂载目录不能与成员路径相同").waitFor();
+    assert(await button("保存").isDisabled());
+    await dialog21.getByLabel("挂载目录").fill("/srv/pool");
     await page.waitForTimeout(250);
     assert(Math.abs((await dialog21.boundingBox()).y - top) <= 1);
     await page.screenshot({ path: "build/create30.png" });
@@ -1156,20 +1281,33 @@ async function main() {
     }
     {
       let writes = 0;
+      let beeper = "enabled";
       await page.route("**/api/v1/ups", (route) => {
-        if (route.request().method() === "POST") writes++;
+        if (route.request().method() === "POST") {
+          writes++;
+          assert.equal(route.request().postDataJSON().Action, "beeper.disable");
+          beeper = "disabled";
+        }
         return route.fulfill({
           json: {
             Device: "dummy",
             Revision: "a",
             Installed: true,
             Monitor: true,
-            Commands: null,
+            Commands: [
+              "beeper.enable",
+              "beeper.disable",
+              "test.battery.start.quick",
+            ],
             Active: true,
             Delay: 90,
             Charge: 15,
             Runtime: 0,
-            Values: { "ups.status": "OL", "battery.charge": "50" },
+            Values: {
+              "ups.status": "OL",
+              "battery.charge": "50",
+              "ups.beeper.status": beeper,
+            },
           },
         });
       });
@@ -1193,6 +1331,27 @@ async function main() {
         await button("复位").click();
       }
       assert.equal(writes, 0);
+      const buzzer = page.getByRole("switch", { name: "蜂鸣器" });
+      assert(await buzzer.isChecked());
+      await buzzer.press("Space");
+      await page
+        .getByRole("switch", { name: "蜂鸣器", checked: false })
+        .waitFor();
+      await button("电池短测").click();
+      await button("开始自检").waitFor();
+      await page.getByText(/将短暂切换至电池供电/).waitFor();
+      await page.keyboard.press("Escape");
+      assert.equal(writes, 1);
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
+      await visit("系统设置");
+      await page.locator("#language").selectOption("en");
+      await visit("Power");
+      await button("Quick battery test").click();
+      await button("Start self-test").waitFor();
+      await page.keyboard.press("Escape");
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
+      await visit("Settings");
+      await page.locator("#language").selectOption("zh-CN");
       console.log("PASS invalid UPS policy, single choice, step and reset");
       await page.unroute("**/api/v1/ups");
     }
@@ -1408,7 +1567,11 @@ async function main() {
             installed: true,
             running: true,
             failed: false,
-            targets: [targets[0]],
+            targets: [
+              saves === 2
+                ? { path: "/srv/homes", source: "UUID=test" }
+                : targets[0],
+            ],
             users: [],
             shares: [],
             revision: "test",
@@ -1442,16 +1605,17 @@ async function main() {
           await field.fill("-bad");
           await form.getByText(/Use 1–32/).waitFor();
           const y = await form
-            .locator(".settings-grid")
+            .locator(".mantine-SimpleGrid-root")
             .first()
             .evaluate((el) =>
               Array.from(el.children)
+                .filter((c) => c.getClientRects().length)
                 .slice(0, 2)
                 .map((c) => c.getBoundingClientRect().top),
             );
           assert.equal(y[0], y[1]);
           const inputs = await form
-            .locator(".settings-grid")
+            .locator(".mantine-SimpleGrid-root")
             .first()
             .locator(
               ".mantine-TextInput-input, .mantine-PasswordInput-input, .mantine-Select-input",
@@ -1510,6 +1674,10 @@ async function main() {
       await editor.getByText("Select at least one permission").count(),
       0,
     );
+    for (const path of ["备份", "TV Show", "photos/", "global", "printers"]) {
+      await editor.getByLabel("Subfolder").fill(path);
+      assert.equal(await editor.getByLabel("Share name").inputValue(), "media");
+    }
     await editor.getByLabel("Subfolder").fill("photos/2026");
     assert.equal(await editor.getByLabel("Share name").inputValue(), "2026");
     await editor.getByLabel("Share name").fill("Media");
@@ -1542,6 +1710,13 @@ async function main() {
     await button("Save").click();
     await editor.waitFor({ state: "hidden" });
     assert.equal(saves, 2);
+    await button("＋ New share").click();
+    await editor.getByText("/srv/homes").first().waitFor();
+    assert.equal(await editor.getByLabel("Share name").inputValue(), "");
+    await editor.getByLabel("Subfolder").fill("photos");
+    assert.equal(await editor.getByLabel("Share name").inputValue(), "photos");
+    await button("Cancel").click();
+    await editor.waitFor({ state: "hidden" });
     await page.unroute("**/api/v1/shares");
     await page.setViewportSize({ width: 1280, height: 760 });
     await visit("Settings");

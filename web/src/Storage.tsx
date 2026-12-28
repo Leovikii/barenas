@@ -1,4 +1,13 @@
-import { IconArrowRight } from "@tabler/icons-react";
+import {
+  IconArrowRight,
+  IconActivity,
+  IconMoon,
+  IconPlug,
+  IconPlugOff,
+  IconEraser,
+  IconEdit,
+  IconUnlink,
+} from "@tabler/icons-react";
 import {
   AppModal,
   LoadingState,
@@ -227,7 +236,7 @@ export default function Storage({ page, online, navigate }: Props) {
                   }
                 : power
                   ? {
-                      title: t("休眠"),
+                      title: t("休眠设置"),
                       size: "sm",
                       close: closeDetail,
                       form: (
@@ -260,6 +269,9 @@ export default function Storage({ page, online, navigate }: Props) {
             {!disks.length && <EmptyState>{t("未发现物理磁盘")}</EmptyState>}
             {disks.map((d) => {
               const choices = partitions(d.name);
+              const smart = !!d.wwn && ["sata", "nvme"].includes(d.tran);
+              const mount = choices.some((v) => v.action === "mount");
+              const unmount = choices.some((v) => v.action === "unmount");
               const timer = power?.Disks.find(
                 (x) => x.ID === d.wwn && x.Name === d.name,
               );
@@ -284,42 +296,63 @@ export default function Storage({ page, online, navigate }: Props) {
                         /dev/{d.name}
                       </Text>
                     </Group>
-                    <b>{size(d.size)}</b>
+                    <Group gap="sm" ml="auto">
+                      {smart && <Temperature disk={d} />}
+                      <b>{size(d.size)}</b>
+                    </Group>
                   </Group>
-                  <Group mt="sm" gap="xs">
-                    <Badge size="md" color="blue">
-                      {volumes.length === 1
-                        ? volumes[0].fstype ||
-                          (d.canFormat ? t("空白") : t("文件系统未知"))
-                        : volumes.length + " " + t("分区")}
-                    </Badge>
-                    <Badge
-                      size="md"
-                      color={
-                        paths.length || d.blocked === "mounted"
-                          ? "green"
-                          : "gray"
-                      }
-                    >
-                      {paths.length
-                        ? t("已挂载") + " " + paths.join(", ")
-                        : d.blocked === "mounted"
-                          ? t("已挂载")
-                          : t("未挂载")}
-                    </Badge>
-                    {timer && (
-                      <Badge color="gray">
-                        {timer.State === "休眠"
-                          ? t("待机")
-                          : timer.Minutes
-                            ? t("休眠") + " " + timer.Minutes + t(" 分钟")
-                            : t("不休眠")}
+                  <Group mt="sm" gap="xs" justify="space-between">
+                    <Group gap="xs">
+                      <Badge size="md" color="blue">
+                        {volumes.length === 1
+                          ? volumes[0].fstype ||
+                            (d.canFormat ? t("空白") : t("文件系统未知"))
+                          : volumes.length + " " + t("分区")}
                       </Badge>
+                      <Badge
+                        size="md"
+                        color={
+                          paths.length || d.blocked === "mounted"
+                            ? "green"
+                            : "gray"
+                        }
+                      >
+                        {paths.length
+                          ? t("已挂载") + " " + paths.join(", ")
+                          : d.blocked === "mounted"
+                            ? t("已挂载")
+                            : t("未挂载")}
+                      </Badge>
+                      {timer?.State === "休眠" && (
+                        <Badge size="md" color="gray">
+                          {t("休眠中")}
+                        </Badge>
+                      )}
+                      {timer && timer.Minutes > 0 && (
+                        <Badge size="md" color="gray">
+                          {t("空闲 {minutes} 分钟休眠").replace(
+                            "{minutes}",
+                            String(timer.Minutes),
+                          )}
+                        </Badge>
+                      )}
+                    </Group>
+                    {smart && (
+                      <Button
+                        size="xs"
+                        variant="subtle"
+                        ml="auto"
+                        leftSection={<IconActivity size={15} />}
+                        disabled={!online}
+                        onClick={() => show({ smart: d })}
+                      >
+                        SMART
+                      </Button>
                     )}
                   </Group>
                   {services?.Volumes.filter((v) => paths.includes(v.Path)).map(
                     (v) => (
-                      <div key={v.Path}>
+                      <div key={v.Path} className="disk-capacity">
                         {paths.length > 1 && <small>{v.Path}</small>}
                         <Capacity {...v} />
                       </div>
@@ -332,17 +365,24 @@ export default function Storage({ page, online, navigate }: Props) {
                         d.blocked !== "mounted" &&
                         msg(disabledReasons[d.blocked || ""] || "不支持")}
                     </Text>
-                    <Group gap="xs" ml="auto">
+                    <Group gap="xs" ml="auto" justify="end">
                       {d.blocked !== "system" && choices.length > 0 && (
                         <Button
-                          variant="default"
+                          variant={mount ? "light" : "subtle"}
+                          leftSection={
+                            mount ? (
+                              <IconPlug size={15} />
+                            ) : (
+                              <IconPlugOff size={15} />
+                            )
+                          }
                           size="xs"
                           disabled={!online}
                           onClick={() => select(choices[0])}
                         >
-                          {choices.some((v) => v.action !== choices[0].action)
+                          {mount && unmount
                             ? t("挂载或卸载")
-                            : choices[0].action === "mount"
+                            : mount
                               ? t("挂载")
                               : t("卸载")}
                         </Button>
@@ -350,24 +390,21 @@ export default function Storage({ page, online, navigate }: Props) {
                       {timer && (
                         <Button
                           size="xs"
-                          variant="default"
+                          variant="subtle"
+                          leftSection={<IconMoon size={15} />}
                           onClick={() => show({ idle: timer })}
                         >
-                          {t("休眠")}
-                        </Button>
-                      )}
-                      {d.wwn && ["sata", "nvme"].includes(d.tran) && (
-                        <Button
-                          size="xs"
-                          variant="default"
-                          disabled={!online}
-                          onClick={() => show({ smart: d })}
-                        >
-                          SMART
+                          {t("休眠设置")}
                         </Button>
                       )}
                       <Button
-                        variant="default"
+                        variant={
+                          parts.length || d.fstype || !d.canFormat
+                            ? "subtle"
+                            : "light"
+                        }
+                        color="red"
+                        leftSection={<IconEraser size={15} />}
                         size="xs"
                         disabled={!online || !d.canFormat}
                         onClick={() =>
@@ -394,28 +431,26 @@ export default function Storage({ page, online, navigate }: Props) {
     </>
   );
 }
-function Smart({
-  disk,
-  online,
-  review,
-}: {
-  disk: Device;
-  online: boolean;
-  review: ReturnType<typeof useAction>;
-}) {
-  const { t, msg, locale } = useLocale();
-  const { name, wwn, tran } = disk;
-  const [failure, report] = useState("");
-  const {
-    data: h,
-    error,
-    refetch,
-    isFetching,
-  } = useQuery({
+let reading = 0;
+const queue: (() => void)[] = [];
+async function readHealth(signal: AbortSignal, params: URLSearchParams) {
+  if (reading === 2) await new Promise<void>((resolve) => queue.push(resolve));
+  else reading++;
+  try {
+    signal.throwIfAborted();
+    return await call("health?" + params);
+  } finally {
+    const next = queue.shift();
+    if (next) next();
+    else reading--;
+  }
+}
+function useHealth({ name, wwn }: Device, card = false) {
+  return useQuery({
     queryKey: ["storage", "health", name, wwn],
-    staleTime: 0,
-    queryFn: async () => {
-      const h = await call("health?" + new URLSearchParams({ name, wwn }));
+    staleTime: card ? 0 : Infinity,
+    queryFn: async ({ signal }) => {
+      const h = await readHealth(signal, new URLSearchParams({ name, wwn }));
       if (
         typeof h?.state !== "string" ||
         !Number.isFinite(Date.parse(h.at)) ||
@@ -440,6 +475,32 @@ function Smart({
       return h;
     },
   });
+}
+function Temperature({ disk }: { disk: Device }) {
+  const { data, error } = useHealth(disk, true);
+  if (error || data?.temp == null) return null;
+  const temp = data.temp + " °C";
+  return data.temp >= 55 ? (
+    <Badge size="md" color="yellow">
+      {temp}
+    </Badge>
+  ) : (
+    <Text size="sm">{temp}</Text>
+  );
+}
+function Smart({
+  disk,
+  online,
+  review,
+}: {
+  disk: Device;
+  online: boolean;
+  review: ReturnType<typeof useAction>;
+}) {
+  const { t, msg, locale } = useLocale();
+  const { name, tran } = disk;
+  const [failure, report] = useState("");
+  const { data: h, error, refetch, isFetching } = useHealth(disk);
   const state = error ? error.message : (h?.state ?? "读取中");
   const temp = h?.temp == null ? "—" : h.temp + " °C";
   return (
@@ -469,7 +530,6 @@ function Smart({
       {h && !h.at.startsWith("0001") && (
         <>
           <div className="readings">
-            {" "}
             <div className="kv-row">
               <span>{t("温度")}</span>
               {h.temp >= 55 ? <Badge color="yellow">{temp}</Badge> : temp}
@@ -505,7 +565,7 @@ function Smart({
                 {h.wear == null ? "—" : h.wear + "%"} / {h.mediaErrors ?? "—"}
               </div>
             )}
-            <div className="kv-row">
+            <div className="kv-row" style={{ gridColumn: "1 / -1" }}>
               <span>{t("最近自检")}</span>
               {h.tests?.[0] || "—"}
             </div>
@@ -523,9 +583,10 @@ function Smart({
             disabled={!online || review.busy}
             onClick={async () => {
               try {
-                const refresh = async () => {
-                  await refetch();
-                };
+                const refresh = () =>
+                  queries.invalidateQueries({
+                    queryKey: ["storage", "health"],
+                  });
                 await review.run(["health"], refresh, refresh);
               } catch (e) {
                 report((e as Error).message);
@@ -614,7 +675,8 @@ function Idle({
       <NumberInput
         label={t("空闲时间（分钟）")}
         step={10}
-        min={0}
+        min={1}
+        clampBehavior="none"
         max={1440}
         allowDecimal={false}
         allowNegative={false}
@@ -637,6 +699,7 @@ function Idle({
             conflict ||
             value === d.Minutes ||
             typeof value !== "number" ||
+            (enabled && value < 1) ||
             value > 1440
           }
           loading={review.busy}
@@ -709,9 +772,11 @@ function Spaces({
           ＋ {t("新建合并")}
         </Button>
       </Group>
-      {single.length < 2 && (
+      {!pools.length && (
         <EmptyState>
-          {t("至少需要 2 个已挂载存储卷，请先在物理磁盘中挂载")}
+          {single.length < 2
+            ? t("至少需要 2 个已挂载存储卷，请先在物理磁盘中挂载")
+            : t("暂无数据")}
         </EmptyState>
       )}
       {pools.map((p) => (
@@ -745,14 +810,22 @@ function Spaces({
               </div>
             );
           })}
-          <Group mt="md">
+          <Group mt="md" justify="end">
             <Text size="sm" c="dimmed" mr="auto">
               {p.members.length} {t("成员")}
             </Text>
             {(["update", "delete"] as const).map((a) => (
               <Button
                 key={a}
-                variant="default"
+                variant={a === "update" ? "subtle" : "light"}
+                color={a === "delete" ? "red" : undefined}
+                leftSection={
+                  a === "delete" ? (
+                    <IconUnlink size={15} />
+                  ) : (
+                    <IconEdit size={15} />
+                  )
+                }
                 disabled={!online || !p.mounted}
                 onClick={() => select(merged(a, p))}
               >
@@ -932,11 +1005,13 @@ function VolumeEditor({
               <TextInput
                 label={t("挂载目录")}
                 error={
-                  plan.target !== "/srv/" && !valid(plan.target)
-                    ? t(
-                        "/srv/ 后接 1–48 位字母、数字或下划线，以字母或数字开头",
-                      )
-                    : undefined
+                  pool.members.includes(pool.target)
+                    ? t("挂载目录不能与成员路径相同")
+                    : plan.target !== "/srv/" && !valid(plan.target)
+                      ? t(
+                          "/srv/ 后接 1–48 位字母、数字或下划线，以字母或数字开头",
+                        )
+                      : undefined
                 }
                 description={t("/srv/ 后接字母、数字或下划线")}
                 value={pool.target}
@@ -945,6 +1020,9 @@ function VolumeEditor({
               />
               <Checkbox.Group
                 label={t("成员")}
+                description={
+                  creating ? t("至少选择 2 个成员") : t("至少保留 1 个成员")
+                }
                 value={existing}
                 onChange={(members) => change({ members })}
               >
@@ -1157,9 +1235,7 @@ function VolumeEditor({
       ) : (
         error && <Alert color="red">{msg(error)}</Alert>
       )}
-      {invalidPool && dirty && pool?.members.length !== 0 && (
-        <Alert color="yellow">{t("请核对成员数量和挂载点")}</Alert>
-      )}
+
       <Group justify="end" key={token || "form"}>
         <Button
           data-autofocus={token || danger ? true : undefined}
