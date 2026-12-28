@@ -1,8 +1,8 @@
 import { AppModal, Capacity, LoadingState, notify, Notice } from "./feedback";
 import { Components, status } from "./Components";
-import { usePools, useServices, memberPaths } from "./spaces";
+import { type Services, usePools, useServices, memberPaths } from "./spaces";
 import { useLocale, LanguagePicker, LanguageProvider } from "./locale";
-import { Drafts, useWorkspace, useLeavePrompt } from "./draft";
+import { requestLeave, Drafts, useWorkspace, useLeavePrompt } from "./draft";
 import { memo, useCallback, lazy, Suspense } from "react";
 import { size } from "./size";
 import { useEffect, useState } from "react";
@@ -29,6 +29,7 @@ import { useForm } from "@mantine/form";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import {
   IconMenu2,
+  IconListCheck,
   IconLayoutDashboard,
   IconSettings,
   IconServer,
@@ -202,7 +203,7 @@ function serviceSource(unit: string) {
   if (/^hd-idle/.test(unit)) return "idle";
   return unit.startsWith("barenas") ? "barenas" : "system";
 }
-type Navigate = (
+export type Navigate = (
   page: Page,
   section?: string,
   source?: ReturnType<typeof serviceSource>,
@@ -210,10 +211,10 @@ type Navigate = (
 
 function ChecklistView({
   navigate,
-  mounted,
+  services,
 }: {
   navigate: Navigate;
-  mounted: boolean;
+  services?: Services;
 }) {
   const { t } = useLocale();
   const [{ visible, checked }, set] = useState(checklist);
@@ -225,6 +226,7 @@ function ChecklistView({
     queryKey: ["components"],
     queryFn: status,
     enabled: visible,
+    staleTime: 0,
   });
   if (!visible) return null;
   const installed = data?.Groups.some(
@@ -232,18 +234,21 @@ function ChecklistView({
   );
   const rows = [
     ["settings", t("系统组件"), !!installed],
-    ["storage", t("存储管理"), mounted],
-    ["shares", t("文件共享")],
-    ["docker", "Docker"],
-    ["power", t("电源管理")],
+    ["storage", t("存储管理"), !!services?.Volumes.length],
+    ["shares", t("文件共享"), !!services?.Samba],
+    ["docker", "Docker", !!services?.Docker],
+    ["power", t("电源管理"), !!services?.Power],
   ] as const;
   const nextStep = rows.find(
-    ([key, , done]) => !(done ?? checked.includes(key)),
+    ([key, , done]) => !(done || checked.includes(key)),
   )?.[0];
   return (
-    <Paper mb="md">
+    <Paper className="checklist" mb="md">
       <div className="card-head">
-        <b>{t("初始化清单")}</b>
+        <b>
+          <IconListCheck className="module-icon" />
+          {t("初始化清单")}
+        </b>
         <CloseButton
           aria-label={t("关闭引导")}
           onClick={() => {
@@ -256,8 +261,8 @@ function ChecklistView({
         <Group key={key} gap="xs" my={4}>
           <Checkbox
             aria-label={label}
-            checked={done ?? checked.includes(key)}
-            disabled={done !== undefined}
+            checked={done || checked.includes(key)}
+            disabled={done}
             onChange={(e) => {
               const next = e.currentTarget.checked
                 ? [...checked, key]
@@ -297,7 +302,7 @@ function Overview({ navigate }: { navigate: Navigate }) {
   const seconds = x.uptimeSeconds;
   return (
     <>
-      <Checklist navigate={navigate} mounted={!!services?.Volumes.length} />
+      <Checklist navigate={navigate} services={services} />
       {services && services.Failed.length > 0 && (
         <Button
           mb="sm"
@@ -346,7 +351,8 @@ function Overview({ navigate }: { navigate: Navigate }) {
             CPU
           </h3>
           <strong className="metric-value">
-            {cpu === null ? "—" : cpu.toFixed(1) + "%"}
+            {cpu === null ? "—" : cpu.toFixed(1)}
+            {cpu !== null && <span>%</span>}
           </strong>
           <Progress aria-label="CPU" value={cpu ?? 0} />
           <small>
@@ -359,7 +365,8 @@ function Overview({ navigate }: { navigate: Navigate }) {
             {t("内存")}
           </h3>
           <strong className="metric-value">
-            {m ? ratio(m.usedBytes, m.totalBytes).toFixed(1) + "%" : "—"}
+            {m ? ratio(m.usedBytes, m.totalBytes).toFixed(1) : "—"}
+            {m && <span>%</span>}
           </strong>
           <Progress
             aria-label={t("内存")}
@@ -375,9 +382,9 @@ function Overview({ navigate }: { navigate: Navigate }) {
           </h3>
           <strong className="metric-value">
             {d
-              ? ratio(d.usedBytes, d.usedBytes + d.availableBytes).toFixed(1) +
-                "%"
+              ? ratio(d.usedBytes, d.usedBytes + d.availableBytes).toFixed(1)
               : "—"}
+            {d && <span>%</span>}
           </strong>
           {d && <Capacity {...d} />}
         </Paper>
@@ -519,22 +526,17 @@ function Dashboard({ user }: { user: string }) {
       )
         return;
       if (
-        !window.dispatchEvent(
-          new CustomEvent("barenas:leave", {
-            cancelable: true,
-            detail: () => {
-              if (next.index !== index) history.go(next.index - index);
-              else {
-                history.pushState(
-                  { index: index + 1, source: next.logSource },
-                  "",
-                  destination,
-                );
-                show(currentRoute());
-              }
-            },
-          }),
-        )
+        !requestLeave(() => {
+          if (next.index !== index) history.go(next.index - index);
+          else {
+            history.pushState(
+              { index: index + 1, source: next.logSource },
+              "",
+              destination,
+            );
+            show(currentRoute());
+          }
+        })
       ) {
         if (next.index !== index) history.go(index - next.index);
         else history.replaceState({ index, source: logSource }, "", routeURL);
@@ -691,7 +693,7 @@ function Dashboard({ user }: { user: string }) {
           </ActionIcon>
           <Brand />
           <div className={online ? "online" : "offline"} role="status">
-            {online ? t("● 已连接") : t("○ 连接中")}
+            {online ? t("已连接") : t("○ 连接中")}
           </div>
           <Menu position="bottom-end">
             <Menu.Target>
@@ -734,61 +736,6 @@ function Dashboard({ user }: { user: string }) {
         </Drawer>
         <main>
           <div className="content">
-            <Group className="page-toolbar" gap="xs">
-              <h1>{msg(title)}</h1>
-              <div id="service-status" />
-              <ActionIcon
-                aria-label={t("刷新")}
-                loading={
-                  busy || (page === "settings" && tab === "logs" && logsLoading)
-                }
-                variant="subtle"
-                onClick={() =>
-                  perform(async () => {
-                    if (page === "settings" && tab === "logs") {
-                      refreshLogs((v) => v + 1);
-                      return;
-                    }
-                    if (page === "settings")
-                      await queries.invalidateQueries({
-                        queryKey: [
-                          tab === "general" ? "components" : "maintenance",
-                        ],
-                      });
-                    if (page !== "settings" && page !== "overview") {
-                      await queries.invalidateQueries({
-                        queryKey: ["storage"],
-                      });
-                      return;
-                    }
-                    if (page === "overview") {
-                      await Promise.all([
-                        refreshStorage(),
-                        queries.invalidateQueries({ queryKey: ["interfaces"] }),
-                      ]);
-                      if (checklist.visible)
-                        await queries.invalidateQueries({
-                          queryKey: ["components"],
-                        });
-                    }
-                    const v = snapshot(
-                      await call("overview", "GET", undefined, true),
-                    );
-                    queries.setQueryData<Snapshot>(["overview"], (old) =>
-                      old && Date.parse(old.sampledAt) > Date.parse(v.sampledAt)
-                        ? old
-                        : v,
-                    );
-                  })
-                }
-              >
-                <IconRefresh size={20} />
-              </ActionIcon>
-            </Group>
-            {err && !dialog && <Alert color="red">{msg(err)}</Alert>}
-            {!online && version && (
-              <Alert color="yellow">{t("连接中，显示上次采样")}</Alert>
-            )}
             <Tabs
               key={page}
               value={tab ?? null}
@@ -798,26 +745,88 @@ function Dashboard({ user }: { user: string }) {
               keepMounted={false}
               activateTabWithKeyboard={false}
             >
-              {tabs.length > 0 && (
-                <Tabs.List
-                  className="sections"
-                  mb="md"
-                  style={{
-                    "--tab-count": tabs.length,
-                    "--tab-index": tabs.findIndex(([key]) => key === tab),
-                  }}
-                >
-                  {tabs.map(([key, label]) => (
-                    <Tabs.Tab
-                      data-dirty={marked(page + "/" + key)}
-                      key={key}
-                      value={key}
-                    >
-                      {msg(label)}
-                    </Tabs.Tab>
-                  ))}
-                </Tabs.List>
+              <div className="page-heading">
+                {" "}
+                <Group className="page-toolbar" gap="xs">
+                  <h1>{msg(title)}</h1>
+                  <div id="service-status" />
+                  <ActionIcon
+                    aria-label={t("刷新")}
+                    loading={
+                      busy ||
+                      (page === "settings" && tab === "logs" && logsLoading)
+                    }
+                    variant="subtle"
+                    onClick={() =>
+                      perform(async () => {
+                        if (page === "settings" && tab === "logs") {
+                          refreshLogs((v) => v + 1);
+                          return;
+                        }
+                        if (page === "settings")
+                          await queries.invalidateQueries({
+                            queryKey: [
+                              tab === "general" ? "components" : "maintenance",
+                            ],
+                          });
+                        if (page !== "settings" && page !== "overview") {
+                          await queries.invalidateQueries({
+                            queryKey: ["storage"],
+                          });
+                          return;
+                        }
+                        if (page === "overview") {
+                          await Promise.all([
+                            refreshStorage(),
+                            queries.invalidateQueries({
+                              queryKey: ["interfaces"],
+                            }),
+                          ]);
+                          if (checklist.visible)
+                            await queries.invalidateQueries({
+                              queryKey: ["components"],
+                            });
+                        }
+                        const v = snapshot(
+                          await call("overview", "GET", undefined, true),
+                        );
+                        queries.setQueryData<Snapshot>(["overview"], (old) =>
+                          old &&
+                          Date.parse(old.sampledAt) > Date.parse(v.sampledAt)
+                            ? old
+                            : v,
+                        );
+                      })
+                    }
+                  >
+                    <IconRefresh size={20} />
+                  </ActionIcon>
+                </Group>
+                {tabs.length > 0 && (
+                  <Tabs.List
+                    className="sections"
+                    style={{
+                      "--tab-count": tabs.length,
+                      "--tab-index": tabs.findIndex(([key]) => key === tab),
+                    }}
+                  >
+                    {tabs.map(([key, label]) => (
+                      <Tabs.Tab
+                        data-dirty={marked(page + "/" + key)}
+                        key={key}
+                        value={key}
+                      >
+                        {msg(label)}
+                      </Tabs.Tab>
+                    ))}
+                  </Tabs.List>
+                )}
+              </div>
+              {err && !dialog && <Alert color="red">{msg(err)}</Alert>}
+              {!online && version && (
+                <Alert color="yellow">{t("连接中，显示上次采样")}</Alert>
               )}
+
               {!version ? (
                 <LoadingState />
               ) : page === "settings" && tab === "logs" ? (
@@ -842,11 +851,15 @@ function Dashboard({ user }: { user: string }) {
                 </Suspense>
               ) : page === "docker" ? (
                 <Suspense fallback={<LoadingState />}>
-                  <Docker online={online} stage={dockerStage} />
+                  <Docker
+                    navigate={navigate}
+                    online={online}
+                    stage={dockerStage}
+                  />
                 </Suspense>
               ) : page === "shares" ? (
                 <Suspense fallback={<LoadingState />}>
-                  <Shares online={online} />
+                  <Shares navigate={navigate} online={online} />
                 </Suspense>
               ) : page === "storage" ? (
                 <Suspense fallback={<LoadingState />}>
@@ -861,7 +874,10 @@ function Dashboard({ user }: { user: string }) {
                 <>
                   <Tabs.Panel value="general">
                     <Paper>
-                      <b>{t("常规设置")}</b>
+                      <b>
+                        <IconSettings className="module-icon" />
+                        {t("常规设置")}
+                      </b>
                       <LanguagePicker />
                       <div className="kv-row">
                         <span>{t("版本")}</span>

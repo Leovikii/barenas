@@ -40,6 +40,10 @@
 | 休眠中 | In standby | 物理磁盘测得已停转待机时的独立状态徽章（运转中省略） |
 | 空闲 {minutes} 分钟休眠 | Standby after {minutes} min | 物理磁盘已启用休眠规则时的策略徽章（未启用省略） |
 | 开始自检 | Start self-test | UPS 电池短测确认弹窗的确认按钮动词 |
+| 前往创建用户 | Go to create user | 文件共享缺少共享用户时的直达引导按钮 |
+| 尚未创建共享用户 | No share users yet | 共享权限引导 |
+| 尚未挂载数据盘 | No mounted data disks | qBittorrent 下载目录引导 |
+| 前往物理磁盘 | Go to physical disks | 缺少已挂载数据卷时的直达引导按钮 |
 | 重映射扇区 / 待处理扇区 / 不可校正扇区 | Reallocated sectors / Pending sectors / Uncorrectable sectors | SATA SMART 05、C5、C6 |
 | 挂载点 / 挂载 / 卸载 | Mount point / Mount / Unmount | 卸载卷不删除文件 |
 | 已挂载 / 未挂载 | Mounted / Unmounted | 按实际挂载显示 |

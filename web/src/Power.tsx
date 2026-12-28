@@ -1,3 +1,4 @@
+import { IconNetwork, IconClock, IconPower } from "@tabler/icons-react";
 import { LoadingState, EmptyState } from "./feedback";
 import { useAction } from "./Components";
 import { useLocale } from "./locale";
@@ -183,7 +184,10 @@ export default function Power({ online }: { online: boolean }) {
         <Stack>
           <Paper>
             <Group justify="space-between">
-              <b>{t("网络唤醒")}</b>
+              <b>
+                <IconNetwork className="module-icon" />
+                {t("网络唤醒")}
+              </b>
               {!s.Ethtool && (
                 <Button
                   disabled={disabled}
@@ -308,7 +312,12 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
         <Stack>
           <Group justify="space-between">
             <Switch
-              label={t("自动关机")}
+              label={
+                <>
+                  <IconPower className="module-icon" />
+                  {t("自动关机")}
+                </>
+              }
               disabled={disabled}
               checked={enabled}
               onChange={() => edit({ ...draft, enabled: !enabled })}
@@ -396,7 +405,10 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
       </Paper>
       <Paper>
         <Stack>
-          <b>{t("定时唤醒（RTC）")}</b>
+          <b>
+            <IconClock className="module-icon" />
+            {t("定时唤醒（RTC）")}
+          </b>
           <fieldset className="schedule" disabled={disabled || !enabled}>
             <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
               <TextInput

@@ -532,6 +532,24 @@ async function main() {
             Result: "success",
             Finished: "2026-12-28T11:58:00Z",
           },
+          {
+            Name: "xfs_scrub_all",
+            Enabled: "enabled",
+            Last: "",
+            Next: "",
+            State: "activating",
+            Result: "",
+            Finished: "",
+          },
+          {
+            Name: "fixture",
+            Enabled: "disabled",
+            Last: "",
+            Next: "",
+            State: "failed",
+            Result: "exit-code",
+            Finished: "",
+          },
         ],
       }),
     );
@@ -541,6 +559,15 @@ async function main() {
       page.getByRole("tab", { name, selected: true }).waitFor();
     await selected("系统维护");
     await page.getByText("SSD TRIM").waitFor();
+    await page.getByTitle("exit-code").filter({ hasText: "失败" }).waitFor();
+    await page
+      .locator("tbody .mantine-Badge-root")
+      .filter({ hasText: "运行中" })
+      .waitFor();
+    await page
+      .locator("tbody .mantine-Badge-root")
+      .filter({ hasText: "成功" })
+      .waitFor();
     assert(
       await page
         .locator("table")
@@ -600,7 +627,15 @@ async function main() {
       healthReads = 0;
     await page.route("**/api/v1/services", (route) =>
       route.fulfill({
-        json: { Volumes: [], Failed: [], UPS: "", Charge: "" },
+        json: {
+          Samba: false,
+          Docker: false,
+          Power: false,
+          Volumes: [],
+          Failed: [],
+          UPS: "",
+          Charge: "",
+        },
       }),
     );
     await page.route("**/api/v1/health*", async (route) => {
@@ -656,8 +691,10 @@ async function main() {
       await page
         .getByText("已挂载", { exact: true })
         .first()
-        .evaluate((el) =>
-          el.closest(".mantine-Badge-root").style.cssText.includes("green"),
+        .evaluate(
+          (el) =>
+            getComputedStyle(el.closest(".mantine-Badge-root")).color ===
+            "rgb(166, 227, 161)",
         ),
     );
     await button("SMART").click();
@@ -697,6 +734,9 @@ async function main() {
     await page.getByRole("dialog").waitFor({ state: "hidden" });
     await page.locator('[data-device="sda"]').waitFor();
     assert(await button("格式化").first().isDisabled());
+    await tab("合并存储").click();
+    await button("前往物理磁盘").click();
+    await page.waitForURL("**/#storage/disks");
     await page.unroute("**/api/v1/storage");
     await page
       .locator("[role=tabpanel]:visible")
@@ -749,6 +789,29 @@ async function main() {
         const sections = await page.getByRole("tab").all();
         if (sections.length > 1) {
           await sections[1].hover();
+          if (name === "系统设置") {
+            await page
+              .locator(".content")
+              .evaluate((el) => (el.style.paddingBottom = "1200px"));
+            await page.evaluate(() => window.scrollTo(0, 180));
+            assert(
+              await page.locator(".page-heading").evaluate((el) => {
+                const rect = el.getBoundingClientRect();
+                return (
+                  rect.top ===
+                    document.querySelector("header").getBoundingClientRect()
+                      .bottom &&
+                  el.querySelector(".sections").getBoundingClientRect()
+                    .bottom <= rect.bottom &&
+                  getComputedStyle(el).backdropFilter === "blur(12px)"
+                );
+              }),
+            );
+            await page.evaluate(() => window.scrollTo(0, 0));
+            await page
+              .locator(".content")
+              .evaluate((el) => (el.style.paddingBottom = ""));
+          }
           assert.deepEqual(
             await page
               .locator(".sections")
@@ -757,7 +820,7 @@ async function main() {
                   (p) => getComputedStyle(el, p).zIndex,
                 ),
               ),
-            ["1", "2"],
+            ["2", "3"],
           );
         }
         for (const t of sections) {
@@ -942,6 +1005,9 @@ async function main() {
     await oneDialog.getByRole("combobox").click();
     await page.getByRole("option", { name: /sdc2/ }).click();
     await oneDialog.getByText("part2", { exact: true }).waitFor();
+    await oneDialog.getByLabel("Mount folder").fill("/srv/sda");
+    await oneDialog.getByText("Mount directory in use.").waitFor();
+    assert(await button("Save").isDisabled());
     await button("Cancel").click();
     await oneDialog.waitFor({ state: "hidden" });
     await button("Standby settings").first().click();
@@ -990,6 +1056,13 @@ async function main() {
     const times = page.locator("input[type=time]");
     await times.first().waitFor();
     assert.equal(await times.count(), 3);
+    assert.equal(
+      await page
+        .locator(".weekdays label")
+        .first()
+        .evaluate((el) => getComputedStyle(el).color),
+      "rgb(245, 194, 231)",
+    );
     await times.evaluateAll((inputs) =>
       inputs.forEach((el) => {
         const open = el.showPicker.bind(el);
@@ -1096,7 +1169,12 @@ async function main() {
       source: i ? "UUID=" + i : "media",
     }));
     await page.route("**/api/v1/storage/pools", (route) =>
-      route.fulfill({ json: [merged] }),
+      route.fulfill({
+        json: [
+          merged,
+          { ...merged, target: "/srv/pool", members: ["/srv/c", "/srv/d"] },
+        ],
+      }),
     );
     await page.route("**/api/v1/services", (route) =>
       route.fulfill({
@@ -1106,13 +1184,17 @@ async function main() {
             usedBytes: 1024,
             availableBytes: 2048,
           })),
-          Failed: ["smbd"],
+          Samba: sharing,
+          Docker: true,
+          Power: true,
+          Failed: sharing ? [] : ["smbd"],
           UPS: "OB",
           Charge: "50",
         },
       }),
     );
-    let membersOnly = true;
+    let membersOnly = true,
+      sharing = false;
     await visit("总览");
     await button("刷新").click();
     await page.waitForSelector(".page-toolbar button:not(:disabled)");
@@ -1135,6 +1217,14 @@ async function main() {
     await button("UPS 电池供电 50%").click();
     await page.waitForURL("**/#power/ups");
     await page.goBack();
+    testVolumes.push(
+      ...["c", "d"].map((name) => ({
+        ...testVolumes[0],
+        name,
+        uuid: name,
+        mountpoints: ["/srv/" + name],
+      })),
+    );
     await button(merged.target).click();
     await page.waitForURL("**/#storage/merged");
     await page.getByText(merged.target, { exact: true }).waitFor();
@@ -1154,6 +1244,11 @@ async function main() {
     const dialog21 = page.getByRole("dialog");
     await page.waitForTimeout(240);
     const top = (await dialog21.boundingBox()).y;
+    assert.equal(
+      await dialog21.getByLabel("挂载目录").inputValue(),
+      "/srv/pool2",
+    );
+    assert.equal(await dialog21.getByLabel("/srv/c").count(), 0);
     await dialog21.getByLabel("/srv/sda").check();
     assert.equal(await dialog21.getByRole("alert").count(), 0);
     assert(await button("保存").isDisabled());
@@ -1164,6 +1259,9 @@ async function main() {
     await dialog21.getByText("挂载目录不能与成员路径相同").waitFor();
     assert(await button("保存").isDisabled());
     await dialog21.getByLabel("挂载目录").fill("/srv/pool");
+    await dialog21.getByText("挂载目录已占用").waitFor();
+    assert(await button("保存").isDisabled());
+    await dialog21.getByLabel("挂载目录").fill("/srv/pool2");
     await page.waitForTimeout(250);
     assert(Math.abs((await dialog21.boundingBox()).y - top) <= 1);
     await page.screenshot({ path: "build/create30.png" });
@@ -1281,6 +1379,13 @@ async function main() {
     }
     {
       let writes = 0;
+      fixture.Targets = [];
+      await visit("Docker");
+      await button("部署").nth(1).click();
+      await button("前往物理磁盘").click();
+      await page.waitForURL("**/#storage/disks");
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
+      fixture.Targets = targets;
       let beeper = "enabled";
       await page.route("**/api/v1/ups", (route) => {
         if (route.request().method() === "POST") {
@@ -1307,6 +1412,10 @@ async function main() {
               "ups.status": "OL",
               "battery.charge": "50",
               "ups.beeper.status": beeper,
+              "ups.test.result": "Done and passed",
+              "driver.name": "usbhid-ups",
+              "battery.runtime": "1800",
+              "ups.load": "21",
             },
           },
         });
@@ -1331,6 +1440,23 @@ async function main() {
         await button("复位").click();
       }
       assert.equal(writes, 0);
+      await page
+        .locator(".mantine-Badge-root")
+        .filter({ hasText: "成功" })
+        .waitFor();
+      await page.screenshot({ path: "build/ups35.png" });
+      await page.setViewportSize({ width: 375, height: 760 });
+      await page.screenshot({ path: "build/ups35-mobile.png" });
+      assert(
+        await page
+          .locator(".ups-metrics")
+          .evaluate(
+            (el) =>
+              new Set([...el.children].map((x) => x.offsetTop)).size === 1 &&
+              document.documentElement.scrollWidth <= innerWidth,
+          ),
+      );
+      await page.setViewportSize({ width: 1280, height: 760 });
       const buzzer = page.getByRole("switch", { name: "蜂鸣器" });
       assert(await buzzer.isChecked());
       await buzzer.press("Space");
@@ -1555,10 +1681,26 @@ async function main() {
     await ready();
     await page.locator(".online").waitFor({ timeout: 12000 });
     await visit("Settings");
+    sharing = true;
     await button("Show setup checklist").click();
     await page.getByText("Setup checklist", { exact: true }).waitFor();
     assert(await page.getByRole("checkbox", { name: "Docker" }).isChecked());
+    for (const name of ["Docker", "Power", "Storage", "File sharing"]) {
+      const item = page.getByRole("checkbox", { name, checked: true });
+      await item.waitFor();
+      assert(await item.isDisabled());
+    }
+    await page.screenshot({ path: "build/checklist35.png" });
+    sharing = false;
+    await button("Refresh").click();
+    const stopped = page.getByRole("checkbox", {
+      name: "File sharing",
+      checked: false,
+    });
+    await stopped.waitFor();
+    assert(await stopped.isEnabled());
     await button("Dismiss checklist").click();
+    let populated = false;
     let saves = 0;
     await page.route("**/api/v1/shares", (route) => {
       if (route.request().method() === "GET")
@@ -1567,13 +1709,26 @@ async function main() {
             installed: true,
             running: true,
             failed: false,
-            targets: [
-              saves === 2
-                ? { path: "/srv/homes", source: "UUID=test" }
-                : targets[0],
-            ],
-            users: [],
-            shares: [],
+            targets: populated
+              ? [targets[0], { path: "/srv/archive", source: "UUID=archive" }]
+              : [
+                  saves === 2
+                    ? { path: "/srv/homes", source: "UUID=test" }
+                    : targets[0],
+                ],
+            users: populated ? ["alice"] : [],
+            shares: populated
+              ? [
+                  {
+                    ...targets[0],
+                    name: "Media",
+                    subpath: "",
+                    guest: true,
+                    readers: [],
+                    writers: [],
+                  },
+                ]
+              : [],
             revision: "test",
           },
         });
@@ -1583,6 +1738,36 @@ async function main() {
         : route.fulfill({ status: 204 });
     });
     await visit("File sharing");
+    await button("Go to create user").click();
+    await page.waitForURL("**/#shares/users");
+    await tab("Shares").click();
+    assert.equal(
+      await button("＋ New share").getAttribute("data-variant"),
+      "light",
+    );
+    const guideDialog = page.getByRole("dialog");
+    for (const dirty of [false, true]) {
+      await button("＋ New share").click();
+      if (dirty) await guideDialog.getByLabel("Subfolder").fill("TV Show");
+      await guideDialog
+        .getByRole("button", { name: "Go to create user" })
+        .click();
+      if (dirty) {
+        assert.equal(await guideDialog.count(), 1);
+        await button("Back").click();
+        assert.equal(
+          await guideDialog.getByLabel("Subfolder").inputValue(),
+          "TV Show",
+        );
+        await guideDialog
+          .getByRole("button", { name: "Go to create user" })
+          .click();
+        await button("Discard changes and leave").click();
+      }
+      await page.waitForURL("**/#shares/users");
+      await guideDialog.waitFor({ state: "hidden" });
+      await tab("Shares").click();
+    }
     await page.setViewportSize({ width: 375, height: 760 });
     for (const width of [375, 1280]) {
       await page.setViewportSize({ width, height: 760 });
@@ -1717,11 +1902,58 @@ async function main() {
     assert.equal(await editor.getByLabel("Share name").inputValue(), "photos");
     await button("Cancel").click();
     await editor.waitFor({ state: "hidden" });
+    populated = true;
+    await button("Refresh").click();
+    await page.getByText("Media", { exact: true }).waitFor();
+    assert.equal(
+      await button("＋ New share").getAttribute("data-variant"),
+      "filled",
+    );
+    await button("＋ New share").click();
+    const selectSpace = async (path) => {
+      await editor.getByRole("combobox", { name: "Storage spaces" }).click();
+      await page.getByRole("option", { name: new RegExp(path) }).click();
+    };
+    await selectSpace("/srv/media");
+    await editor.getByLabel("Subfolder").fill("备份");
+    await editor.getByText("Share name in use.").waitFor();
+    assert(await button("Save").isDisabled());
+    await selectSpace("/srv/archive");
+    assert.equal(await editor.getByLabel("Share name").inputValue(), "archive");
+    await editor.getByLabel("Share name").fill("custom");
+    await selectSpace("/srv/media");
+    assert.equal(await editor.getByLabel("Share name").inputValue(), "custom");
+    await button("Cancel").click();
+    await tab("Users").click();
+    await button("＋ New user").click();
+    await editor.getByLabel("Username").fill("alice");
+    await editor.getByText("Username already exists.").waitFor();
+    assert(await button("Save").isDisabled());
+    await button("Cancel").click();
+    await editor.waitFor({ state: "hidden" });
+    await page.route("**/api/v1/shares", (r) =>
+      r.fulfill({
+        json: {
+          installed: true,
+          running: true,
+          failed: false,
+          targets: [],
+          users: [],
+          shares: [],
+          revision: "empty",
+        },
+      }),
+    );
+    await tab("Shares").click();
+    await button("Refresh").click();
+    await button("Go to physical disks").click();
+    await page.waitForURL("**/#storage/disks");
     await page.unroute("**/api/v1/shares");
     await page.setViewportSize({ width: 1280, height: 760 });
     await visit("Settings");
     console.log("PASS English checklist, share validation, save and retry");
     await page.locator("#language").selectOption("zh-CN");
+    await page.unroute("**/api/v1/services");
     await page.unroute("**/api/v1/docker*");
     await page.unroute("**/api/v1/components");
     await other.evaluate(() => window.dispatchEvent(new Event("offline")));

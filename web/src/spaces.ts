@@ -36,7 +36,10 @@ export function usePools() {
     },
   });
 }
-type Services = {
+export type Services = {
+  Samba: boolean;
+  Docker: boolean;
+  Power: boolean;
   Volumes: { Path: string; availableBytes: number; usedBytes: number }[];
   Failed: string[];
   UPS: string;
@@ -54,6 +57,9 @@ async function readServices(): Promise<Services> {
     ) ||
     !Array.isArray(v.Failed) ||
     !v.Failed.every((u: unknown) => typeof u === "string") ||
+    typeof v.Samba !== "boolean" ||
+    typeof v.Docker !== "boolean" ||
+    typeof v.Power !== "boolean" ||
     typeof v.UPS !== "string" ||
     typeof v.Charge !== "string"
   )
@@ -65,7 +71,7 @@ export function useServices(live = false) {
   return useQuery({
     queryKey: ["storage", "services"],
     queryFn: readServices,
-    staleTime: 30000,
+    staleTime: live ? 0 : 30000,
     refetchInterval: live ? 60000 : false,
   });
 }

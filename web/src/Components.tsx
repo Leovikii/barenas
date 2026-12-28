@@ -12,7 +12,7 @@ import {
   Text,
 } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
-import { IconChevronDown } from "@tabler/icons-react";
+import { IconPackages, IconChevronDown } from "@tabler/icons-react";
 import { useField, ActionBar } from "./draft";
 import { useId, useEffect, useState } from "react";
 import { call, queries, refreshStorage } from "./api";
@@ -312,7 +312,10 @@ export function Components({ online }: { online: boolean }) {
   return (
     <Paper mt="md">
       <Stack>
-        <b>{t("系统组件")}</b>
+        <b>
+          <IconPackages className="module-icon" />
+          {t("系统组件")}
+        </b>
         {error ? (
           <Alert color="red">{msg(error.message)}</Alert>
         ) : !s ? (

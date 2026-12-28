@@ -1,4 +1,4 @@
-import { IconBattery, IconVolume } from "@tabler/icons-react";
+import { IconShield, IconBattery, IconVolume } from "@tabler/icons-react";
 import { LoadingState } from "./feedback";
 import { useAction } from "./Components";
 import { useLocale } from "./locale";
@@ -128,28 +128,6 @@ function Settings({
       s.Values[k === "Charge" ? "battery.charge" : "battery.runtime"] ?? "",
     );
 
-  function reading(key: string, value: string) {
-    if (!value) return "—";
-    if (key === "battery.runtime" && Number.isFinite(Number(value)))
-      return +(Number(value) / 60).toFixed(1) + t(" 分钟");
-    if (key === "ups.load" || key === "battery.charge") return value + "%";
-    if (key === "ups.beeper.status" || key === "ups.test.result") {
-      const states: Record<string, string> = {
-        enabled: "已启用",
-        disabled: "已禁用",
-        muted: "已静音",
-        passed: "成功",
-        "done and passed": "成功",
-        failed: "失败",
-        "in progress": "进行中",
-        "no test initiated": "未自检",
-        "test in progress": "进行中",
-      };
-      const state = value.toLowerCase();
-      if (Object.hasOwn(states, state)) return msg(states[state]);
-    }
-    return value;
-  }
   const disabled = !online || review.busy;
   const v = s.Values,
     status = v["ups.status"]?.split(" ") ?? [];
@@ -158,9 +136,43 @@ function Settings({
     ["enabled", "disabled", "muted"].includes(beeper) &&
     s.Commands?.includes("beeper.enable") &&
     s.Commands.includes("beeper.disable");
-  const buttons = s.Commands?.filter(
-    (k) => !toggle || !k.startsWith("beeper."),
-  );
+  const test = v["ups.test.result"] || "no test initiated";
+  const results: Record<string, [string, string]> = {
+    passed: ["成功", "green"],
+    "done and passed": ["成功", "green"],
+    failed: ["失败", "red"],
+    "in progress": ["进行中", "blue"],
+    "test in progress": ["进行中", "blue"],
+    "no test initiated": ["未自检", "gray"],
+  };
+  const result = Object.hasOwn(results, test.toLowerCase())
+    ? results[test.toLowerCase()]
+    : undefined;
+  const beepers: Record<string, string> = {
+    enabled: "已启用",
+    disabled: "已禁用",
+    muted: "已静音",
+  };
+  function command(k: Control) {
+    return (
+      s.Commands?.includes(k) && (
+        <Button
+          variant="subtle"
+          leftSection={
+            k.startsWith("beeper.") ? (
+              <IconVolume size={15} />
+            ) : (
+              <IconBattery size={15} />
+            )
+          }
+          disabled={disabled}
+          onClick={() => open(k)}
+        >
+          {msg(controls[k])}
+        </Button>
+      )
+    );
+  }
   async function open(Action: Action) {
     const body =
       Action === "apply" || Action === "disable"
@@ -199,7 +211,15 @@ function Settings({
       {message && <Alert color="red">{msg(message)}</Alert>}
       <Paper>
         <Group justify="space-between">
-          <b>{v["ups.model"] || s.Device || "NUT"}</b>
+          <Group gap="xs">
+            <b>
+              <IconBattery className="module-icon" />
+              {v["ups.model"] || s.Device || "NUT"}
+            </b>
+            <Text c="dimmed" size="sm">
+              {v["driver.name"]}
+            </Text>
+          </Group>
           <Badge
             color={
               status.includes("OB")
@@ -218,62 +238,79 @@ function Settings({
                   : t("未连接")}
           </Badge>
         </Group>
-        <div className="readings">
+        <div className="ups-metrics">
           {Object.entries({
-            "driver.name": "驱动",
             "battery.charge": "电量",
             "battery.runtime": "续航",
             "ups.load": "负载",
-            "ups.beeper.status": "蜂鸣器",
-            "ups.test.result": "自检结果",
-          }).map(([k, label]) => (
-            <div className="kv-row" key={k}>
-              <span>{msg(label)}</span>
-              {toggle && k === "ups.beeper.status" ? (
-                <Switch
-                  aria-label={msg(label)}
-                  checked={beeper === "enabled"}
-                  disabled={disabled}
-                  onChange={(e) =>
-                    open(
-                      e.currentTarget.checked
-                        ? "beeper.enable"
-                        : "beeper.disable",
-                    )
-                  }
-                />
-              ) : (
-                reading(k, v[k])
-              )}
-            </div>
-          ))}
-        </div>
-        {buttons?.length ? (
-          <Group mt="sm" justify="end">
-            {buttons.map((k) => (
-              <Button
-                key={k}
-                variant="subtle"
-                leftSection={
-                  k.startsWith("beeper.") ? (
-                    <IconVolume size={15} />
+          }).map(([k, label]) => {
+            const value = v[k],
+              runtime = k === "battery.runtime";
+            return (
+              <div key={k}>
+                <Text c="dimmed" size="sm">
+                  {msg(label)}
+                </Text>
+                <strong>
+                  {value && Number.isFinite(Number(value)) ? (
+                    <>
+                      {runtime ? +(Number(value) / 60).toFixed(1) : value}
+                      <span>{runtime ? t(" 分钟") : "%"}</span>
+                    </>
                   ) : (
-                    <IconBattery size={15} />
-                  )
-                }
-                disabled={disabled}
-                onClick={() => open(k)}
-              >
-                {msg(controls[k])}
-              </Button>
-            ))}
+                    "—"
+                  )}
+                </strong>
+              </div>
+            );
+          })}
+        </div>
+        <Group justify="space-between" gap="xs" my="sm">
+          <Group gap="xs">
+            {t("蜂鸣器")}
+            {!toggle && (
+              <Text size="sm" c="dimmed">
+                {Object.hasOwn(beepers, beeper)
+                  ? msg(beepers[beeper])
+                  : beeper || "—"}
+              </Text>
+            )}
           </Group>
-        ) : null}
+          {toggle ? (
+            <Switch
+              aria-label={t("蜂鸣器")}
+              checked={beeper === "enabled"}
+              disabled={disabled}
+              onChange={(e) =>
+                open(
+                  e.currentTarget.checked ? "beeper.enable" : "beeper.disable",
+                )
+              }
+            />
+          ) : (
+            <Group gap="xs">
+              {command("beeper.enable")}
+              {command("beeper.disable")}
+            </Group>
+          )}
+        </Group>
+        <Group justify="space-between" gap="xs">
+          <Group gap="xs">
+            {t("自检结果")}
+            <Badge color={result?.[1] ?? "gray"}>
+              {result ? msg(result[0]) : test}
+            </Badge>
+          </Group>
+          {command("test.battery.start.quick")}
+        </Group>
       </Paper>
       <Paper>
         <Stack>
           <div className="card-head">
-            <b>{t("断电保护")}</b>
+            <b>
+              <IconShield className="module-icon" />
+              {t("断电保护")}
+            </b>
             <Badge color={s.Monitor ? "green" : "gray"}>
               {s.Monitor ? t("监控中") : t("监控未就绪")}
             </Badge>

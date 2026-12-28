@@ -2,6 +2,19 @@ package monitor
 
 import "testing"
 
+func TestUnitStates(t *testing.T) {
+	var s Services
+	s.unitStates("Id=barenas-auto.timer\nActiveState=active\n\nId=docker.service\nActiveState=inactive\n\nId=smbd.service\nActiveState=active\n")
+	if !s.Power || !s.Samba || s.Docker {
+		t.Fatal(s)
+	}
+	var docker Services
+	docker.unitStates("Id=docker.service\nActiveState=active\n")
+	if !docker.Docker || docker.Power || docker.Samba {
+		t.Fatal(docker)
+	}
+}
+
 func TestCounters(t *testing.T) {
 	var s Sampler
 	if s.cpu("cpu 1 0 0 1 0 0 0 0") != nil {

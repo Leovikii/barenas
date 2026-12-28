@@ -136,6 +136,12 @@ export function useUnloadWarning(dirty: boolean) {
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
 }
+export function requestLeave(detail: () => void) {
+  return window.dispatchEvent(
+    new CustomEvent("barenas:leave", { cancelable: true, detail }),
+  );
+}
+
 export function useLeavePrompt(dirty: boolean, close: () => void) {
   const { t } = useLocale();
   const [leave, set] = useState<() => void>();

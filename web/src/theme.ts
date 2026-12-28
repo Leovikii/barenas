@@ -1,5 +1,7 @@
 import {
   createTheme,
+  defaultVariantColorsResolver,
+  rgba,
   DEFAULT_THEME,
   type MantineColorsTuple,
 } from "@mantine/core";
@@ -17,7 +19,27 @@ export const theme = createTheme({
   autoContrast: true,
   defaultRadius: "md",
   respectReducedMotion: true,
+  variantColorResolver(input) {
+    const base = defaultVariantColorsResolver(input);
+    const { variant, color, theme } = input;
+    if (
+      !color ||
+      variant !== "light" ||
+      !["rose", "blue", "yellow", "green", "red", "gray"].includes(color)
+    )
+      return base;
+    const tint =
+      color === "gray" ? theme.colors.dark[2] : theme.colors[color][5];
+    return {
+      ...base,
+      background: rgba(tint, 0.14),
+      hover: rgba(tint, 0.22),
+      color: color === "gray" ? theme.colors.dark[1] : tint,
+    };
+  },
   components: {
+    Chip: { defaultProps: { variant: "light" } },
+    Alert: { defaultProps: { variant: "light" } },
     Paper: { defaultProps: { withBorder: true, radius: "md" } },
     Modal: {
       defaultProps: {

@@ -1,14 +1,17 @@
+import type { Navigate } from "./main";
 import {
   IconEdit,
+  IconFolderShare,
+  IconUser,
   IconKey,
   IconUnlink,
   IconUserMinus,
 } from "@tabler/icons-react";
-import { LoadingState, EmptyState } from "./feedback";
+import { LoadingState, Guide, EmptyState } from "./feedback";
 import { useAction } from "./Components";
 import { useLocations, useServices, type Target } from "./spaces";
 import { useLocale } from "./locale";
-import { useDraft, useLeavePrompt, ServiceHeader } from "./draft";
+import { requestLeave, useDraft, useLeavePrompt, ServiceHeader } from "./draft";
 import { useState } from "react";
 import {
   SimpleGrid,
@@ -75,9 +78,9 @@ function validShareName(name: string) {
 function suggestedName(share: Share) {
   const candidate = fullPath(share).split("/").at(-1) ?? "";
   if (validShareName(candidate)) return candidate;
-  if (validShareName(share.name)) return share.name;
   const root = share.path.split("/").at(-1) ?? "";
-  return validShareName(root) ? root : "";
+  if (validShareName(root)) return root;
+  return validShareName(share.name) ? share.name : "";
 }
 function validPath(path: string) {
   return (
@@ -124,7 +127,13 @@ async function read(): Promise<State> {
     throw Error("共享配置无效");
   return v;
 }
-export default function Shares({ online }: { online: boolean }) {
+export default function Shares({
+  online,
+  navigate,
+}: {
+  online: boolean;
+  navigate: Navigate;
+}) {
   const { t, msg } = useLocale();
   const {
     data: s,
@@ -249,12 +258,22 @@ export default function Shares({ online }: { online: boolean }) {
   }
   const resource = a === "create" || a === "edit";
   const name = resource ? share.name : (draft?.user ?? "");
+  const needUser = !!s.targets.length && !s.users.length && !s.shares.length;
+  const users = () => navigate("shares", "users");
+  const duplicate =
+    a === "create" &&
+    s.shares.some((sh) => sh.name.toLowerCase() === name.toLowerCase())
+      ? t("共享名已占用")
+      : a === "add-user" && s.users.includes(name)
+        ? t("用户名已存在")
+        : undefined;
   const invalid =
-    !!name &&
-    (resource
-      ? !validShareName(name)
-      : !/^[a-z_][a-z0-9_-]{0,31}$/.test(name) ||
-        /^(root|nobody|barenas)$/.test(name));
+    !!duplicate ||
+    (!!name &&
+      (resource
+        ? !validShareName(name)
+        : !/^[a-z_][a-z0-9_-]{0,31}$/.test(name) ||
+          /^(root|nobody|barenas)$/.test(name)));
   const valid = validPath(share.subpath);
   const bytes = new TextEncoder().encode(password).length;
   const ready = resource
@@ -307,21 +326,37 @@ export default function Shares({ online }: { online: boolean }) {
             <TextInput
               label={t("共享名")}
               error={
-                invalid
+                duplicate ??
+                (invalid
                   ? t(
                       "共享名限 1–32 位英文字母、数字、下划线或短横线，以字母或数字开头，不能用 global、homes、printers",
                     )
-                  : undefined
+                  : undefined)
               }
               value={share.name}
               disabled={busy || a === "edit"}
               onChange={(e) => edit({ name: e.currentTarget.value })}
             />
-            <Text size="sm" c="dimmed">
-              {s.users.length
-                ? t("请至少选择一项权限")
-                : t("请先创建用户或启用访客只读")}
-            </Text>
+            <Group justify="space-between" gap="xs">
+              <Text size="sm" c="dimmed">
+                {s.users.length
+                  ? t("请至少选择一项权限")
+                  : t("尚未创建共享用户")}
+              </Text>
+              {!s.users.length && (
+                <Guide
+                  users
+                  compact
+                  disabled={busy || review.busy}
+                  onClick={() => {
+                    if (requestLeave(users)) {
+                      cancel();
+                      users();
+                    }
+                  }}
+                />
+              )}
+            </Group>
             <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
               {s.users.map((user) => (
                 <Select
@@ -373,11 +408,12 @@ export default function Shares({ online }: { online: boolean }) {
                   : undefined
               }
               error={
-                invalid
+                duplicate ??
+                (invalid
                   ? t(
                       "用户名限 1–32 位小写英文字母、数字、下划线或短横线，以小写字母或下划线开头，不能用 root、nobody、barenas",
                     )
-                  : undefined
+                  : undefined)
               }
               disabled={busy || a === "password"}
               value={draft.user}
@@ -443,6 +479,7 @@ export default function Shares({ online }: { online: boolean }) {
         <Stack>
           <Group justify="end">
             <Button
+              variant={needUser ? "light" : "filled"}
               disabled={disabled || !s.targets.length}
               onClick={() =>
                 open("create", {
@@ -454,12 +491,26 @@ export default function Shares({ online }: { online: boolean }) {
               ＋ {t("新建共享")}
             </Button>
           </Group>
-          {!s.targets.length && <Alert>{t("请先挂载数据卷")}</Alert>}
-          {!s.shares.length && s.targets.length > 0 && <EmptyState />}
+          {!s.targets.length ? (
+            <EmptyState
+              action={<Guide onClick={() => navigate("storage", "disks")} />}
+            >
+              {t("请先挂载数据卷")}
+            </EmptyState>
+          ) : (
+            !s.shares.length && (
+              <EmptyState
+                action={needUser && <Guide users onClick={users} />}
+              />
+            )
+          )}
           {s.shares.map((sh) => (
             <Paper key={sh.name}>
               <div className="card-head">
-                <b>{sh.name}</b>
+                <b>
+                  <IconFolderShare className="module-icon" />
+                  {sh.name}
+                </b>
                 {fullPath(sh)}
               </div>
               {!s.targets.some(
@@ -509,7 +560,10 @@ export default function Shares({ online }: { online: boolean }) {
           {s.users.map((user) => (
             <Paper key={user}>
               <div className="card-head">
-                <b>{user}</b>
+                <b>
+                  <IconUser className="module-icon" />
+                  {user}
+                </b>
                 <Group justify="end">
                   <Button
                     variant="subtle"

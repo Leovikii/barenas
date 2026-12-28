@@ -1,4 +1,5 @@
-import { LoadingState, EmptyState } from "./feedback";
+import type { Navigate } from "./main";
+import { LoadingState, Guide, EmptyState } from "./feedback";
 import {
   Alert,
   Button,
@@ -15,6 +16,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import {
   IconEdit,
+  IconBrandDocker,
   IconArrowRight,
   IconExternalLink,
 } from "@tabler/icons-react";
@@ -150,7 +152,10 @@ export function Apps({ manage }: { manage: () => void }) {
   return (
     <Stack gap="xs" mb="md">
       <Group justify="space-between">
-        <b>{t("应用列表")}</b>
+        <b>
+          <IconBrandDocker className="module-icon" />
+          {t("应用列表")}
+        </b>
         <Button
           variant="default"
           size="xs"
@@ -192,11 +197,13 @@ export function Apps({ manage }: { manage: () => void }) {
   );
 }
 export default function Docker({
+  navigate,
   online,
   stage,
 }: {
   online: boolean;
   stage: string;
+  navigate: Navigate;
 }) {
   const { t, msg } = useLocale();
   const {
@@ -281,7 +288,10 @@ export default function Docker({
       )}
       {s.ListError && <Alert color="red">{t("无法读取容器列表")}</Alert>}
 
-      <b>{t("内置应用")}</b>
+      <b>
+        <IconBrandDocker className="module-icon" />
+        {t("内置应用")}
+      </b>
       <SimpleGrid cols={{ base: 1, sm: 2 }}>
         {Object.entries(apps).map(([key, name]) => {
           const state = s.Presets[key],
@@ -351,7 +361,10 @@ export default function Docker({
           );
         })}
       </SimpleGrid>
-      <b>{t("其他容器")}</b>
+      <b>
+        <IconBrandDocker className="module-icon" />
+        {t("其他容器")}
+      </b>
 
       {s.ListError ? null : !s.Running ? (
         <EmptyState>{t("请在页顶开启 Docker")}</EmptyState>
@@ -407,6 +420,7 @@ export default function Docker({
               },
               form: (
                 <Paths
+                  navigate={navigate}
                   s={s}
                   template={template}
                   disabled={
@@ -431,6 +445,7 @@ export default function Docker({
   );
 }
 function Paths({
+  navigate,
   s,
   template,
   disabled,
@@ -438,6 +453,7 @@ function Paths({
   cancel,
   submit,
 }: {
+  navigate: Navigate;
   s: State;
   template: string;
   disabled: boolean;
@@ -473,7 +489,9 @@ function Paths({
         label={label}
         required={!fallback}
         allowDeselect={false}
-        placeholder={paths.length ? t("选择挂载点") : t("请先挂载数据盘")}
+        placeholder={
+          paths.length || !fallback ? t("选择挂载点") : t("请先挂载数据盘")
+        }
         data={
           fallback ? [{ value: "default", label: fallback }, ...paths] : paths
         }
@@ -503,6 +521,21 @@ function Paths({
         </Alert>
       )}
       {q && mount(t("下载目录"), disk, setDownload, "/Downloads")}
+      {q && !paths.length && (
+        <Group justify="space-between" gap="xs">
+          <Text size="sm" c="dimmed">
+            {t("尚未挂载数据盘")}
+          </Text>
+          <Guide
+            compact
+            disabled={disabled}
+            onClick={() => {
+              cancel();
+              navigate("storage", "disks");
+            }}
+          />
+        </Group>
+      )}
       {q &&
         mount(
           t("下载缓存"),

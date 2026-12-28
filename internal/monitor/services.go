@@ -15,9 +15,10 @@ type Volume struct {
 	Root
 }
 type Services struct {
-	Volumes     []Volume
-	Failed      []string
-	UPS, Charge string
+	Volumes              []Volume
+	Failed               []string
+	UPS, Charge          string
+	Samba, Docker, Power bool
 }
 
 func Capacity(path string) *Root {
@@ -38,6 +39,23 @@ func mount(line string) string {
 	}
 	return ""
 }
+func (s *Services) unitStates(output string) {
+	for _, unit := range strings.Split(strings.TrimSpace(output), "\n\n") {
+		id, state, _ := strings.Cut(unit, "\n")
+		if state != "ActiveState=active" {
+			continue
+		}
+		switch id {
+		case "Id=smbd.service":
+			s.Samba = true
+		case "Id=docker.service":
+			s.Docker = true
+		case "Id=barenas-auto.timer":
+			s.Power = true
+		}
+	}
+}
+
 func Summary(ctx context.Context) Services {
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
@@ -51,6 +69,9 @@ func Summary(ctx context.Context) Services {
 		}
 	}
 	if _, e := os.Stat("/run/systemd/system"); e == nil {
+		if states, err := exec.CommandContext(ctx, "/usr/bin/systemctl", "show", "--no-pager", "--property=Id,ActiveState", "smbd.service", "docker.service", "barenas-auto.timer").Output(); err == nil {
+			s.unitStates(string(states))
+		}
 		b, e := exec.CommandContext(ctx, "/usr/bin/systemctl", "list-units", "--type=service", "--failed", "--no-legend", "--plain", "--no-pager").Output()
 		if e == nil {
 			for _, line := range strings.Split(string(b), "\n") {
@@ -83,6 +104,7 @@ func Summary(ctx context.Context) Services {
 		switch k {
 		case "ups.status":
 			s.UPS = v
+			s.Power = s.Power || v != ""
 		case "battery.charge":
 			s.Charge = v
 		}

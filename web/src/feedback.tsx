@@ -1,5 +1,7 @@
+import { IconArrowRight } from "@tabler/icons-react";
 import {
   Center,
+  Button,
   Modal,
   type ModalProps,
   Loader,
@@ -68,13 +70,44 @@ export function LoadingState() {
     </Center>
   );
 }
-export function EmptyState({ children }: { children?: ReactNode }) {
+export function Guide({
+  users = false,
+  onClick,
+  compact = false,
+  disabled,
+}: {
+  users?: boolean;
+  onClick: () => void;
+  compact?: boolean;
+  disabled?: boolean;
+}) {
+  const { t } = useLocale();
+  return (
+    <Button
+      disabled={disabled}
+      variant={compact ? "light" : "filled"}
+      size={compact ? "xs" : "sm"}
+      rightSection={<IconArrowRight size={15} />}
+      onClick={onClick}
+    >
+      {users ? t("前往创建用户") : t("前往物理磁盘")}
+    </Button>
+  );
+}
+export function EmptyState({
+  children,
+  action,
+}: {
+  children?: ReactNode;
+  action?: ReactNode;
+}) {
   const { t } = useLocale();
   return (
     <Stack align="center" p="lg">
       <Text c="dimmed" ta="center">
         {children ?? t("暂无数据")}
       </Text>
+      {action}
     </Stack>
   );
 }

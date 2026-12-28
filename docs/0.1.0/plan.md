@@ -86,6 +86,8 @@ WebUI 提交结构化业务动作。后端模块校验权限、参数和当前�
 
 ### 页内配置
 
+[dev.35 前置引导与统一界面](dev.35.md)在共享、合并存储和 qBittorrent 缺少前置条件时提供直达按钮。共享表单有修改时在原窗内确认放弃。新建时就地检查共享名、用户名和挂载目录，合并成员排除所有已有池成员。标题和标签共用连续的吸顶磨砂背景。UPS 核心指标分栏，诊断和维护结果统一用语义徽章。
+
 [dev.34 交互与磁盘温度](dev.34.md)按状态区分主操作、辅助操作与危险入口。挂载使用柔和粉底，SMART 与温度共用健康查询。系统维护由后端将 systemd 的 UTC 时间转为 RFC 3339，浏览器按当前语言和本地时区显示。定时唤醒仍按 NAS 本地时间设置。
 
 [dev.33 信息架构收束与 SMB 原生升级](dev.33.md)基于 [dev.32](dev.32.md)，将侧栏收敛为 6 个无分组一级页面，统一「存储管理」物理磁盘与合并存储三段式卡片及单层弹窗，并将 SMB 回归 Debian 原生 `users` 组。常规表单直接保存，策略直接应用。停服、删除、卸载、安装及部署在同一弹窗列明后果并确认一次。格式化保留单次计划，展示 WWN 后点击确认，无需输入。操作受阻时指明关联对象、原因和有效的解除步骤。以下至第四版的交互记录均为历史方案。
@@ -170,7 +172,7 @@ Web 通过 `GET /setup` 查询是否需要初始化，`POST /setup` 提交用户
 | --- | --- |
 | GET /overview | 最近一次采样快照。读取不触发新探测 |
 | GET /events | SSE 流，事件名为 `overview.updated`、`storage.updated`、`docker.progress` |
-| GET /services | 总览的挂载容量、UPS 供电状态与异常服务 |
+| GET /services | 总览的挂载容量、UPS 供电状态与异常服务。一次 systemctl show 批量读取三个单元的 ActiveState。Samba、Docker 分别表示 smbd.service、docker.service 活跃，Power 表示 UPS 有状态或 barenas-auto.timer 活跃。清单自动勾选并锁定就绪项，允许手动跳过未就绪项 |
 | GET、POST /components | 查询组件与功能包清单，按白名单安装确认的缺失包 |
 | GET、POST /storage | 查询设备或执行独立挂载、卸载和合并空间增删改 |
 | GET /health | 只读单盘健康状态与原生自检记录 |
@@ -186,7 +188,7 @@ Web 通过 `GET /setup` 查询是否需要初始化，`POST /setup` 提交用户
   "sampledAt": "2026-01-01T00:00:00Z",
   "hostname": "nas",
   "os": "Debian 13",
-  "version": "0.1.0-dev.34",
+  "version": "0.1.0-dev.35",
   "uptimeSeconds": 3600,
   "cpuPercent": 12,
   "cpuTempC": null,

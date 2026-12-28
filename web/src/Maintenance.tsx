@@ -84,13 +84,15 @@ export default function Maintenance() {
                 <Table.Td>{local(timer.Next) || "—"}</Table.Td>
                 <Table.Td>
                   {["active", "activating"].includes(timer.State) ? (
-                    t("运行中")
+                    <Badge color="blue">{t("运行中")}</Badge>
                   ) : timer.Result === "success" ? (
-                    t("成功")
+                    <Badge color="green">{t("成功")}</Badge>
                   ) : timer.Result ? (
-                    <Badge color="red">{timer.Result}</Badge>
+                    <Badge color="red" title={timer.Result}>
+                      {t("失败")}
+                    </Badge>
                   ) : (
-                    t("暂无记录")
+                    <span className="stamp">{t("暂无记录")}</span>
                   )}
                 </Table.Td>
               </Table.Tr>

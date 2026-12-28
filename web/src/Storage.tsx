@@ -1,6 +1,8 @@
 import {
   IconArrowRight,
   IconActivity,
+  IconDatabase,
+  IconServer,
   IconMoon,
   IconPlug,
   IconPlugOff,
@@ -11,6 +13,7 @@ import {
 import {
   AppModal,
   LoadingState,
+  Guide,
   EmptyState,
   Capacity,
   notify,
@@ -177,8 +180,16 @@ export default function Storage({ page, online, navigate }: Props) {
     .map(asVolume);
   const parent = (name: string) =>
     data.find((d) => d.name === name)?.pkname || name;
+  const occupied = new Set([
+    ...data.flatMap((d) => d.mountpoints),
+    ...(pools ?? []).map((p) => p.target),
+    ...(services?.Volumes ?? []).map((v) => v.Path),
+  ]);
   const members = memberPaths(
-    (pools ?? []).filter((p) => p.target !== selected?.pool?.target),
+    (pools ?? []).filter(
+      (p) =>
+        selected?.action !== "update" || p.target !== selected.pool?.target,
+    ),
   );
   const single = options.filter(
     (v) => v.action === "unmount" && !members.has(v.target),
@@ -187,6 +198,7 @@ export default function Storage({ page, online, navigate }: Props) {
     options.filter((v) => parent(v.name) === name);
   const editor = (
     <VolumeEditor
+      occupied={occupied}
       page={page}
       navigate={navigate}
       model={disks.find((d) => d.name === parent(selected?.name ?? ""))?.model}
@@ -209,6 +221,8 @@ export default function Storage({ page, online, navigate }: Props) {
             <LoadingState />
           ) : (
             <Spaces
+              occupied={occupied}
+              navigate={navigate}
               options={options}
               pools={pools}
               services={services}
@@ -291,7 +305,10 @@ export default function Storage({ page, online, navigate }: Props) {
                 >
                   <Group justify="space-between" gap="xs">
                     <Group gap="xs">
-                      <b>{d.model}</b>
+                      <b>
+                        <IconServer className="module-icon" />
+                        {d.model}
+                      </b>
                       <Text size="sm" c="dimmed">
                         /dev/{d.name}
                       </Text>
@@ -730,12 +747,16 @@ function policyName(policy: string) {
       : policy;
 }
 function Spaces({
+  occupied,
+  navigate,
   pools,
   services,
   options,
   select,
   online,
 }: {
+  occupied: Set<string>;
+  navigate: Props["navigate"];
   pools: Pool[];
   services: ReturnType<typeof useServices>["data"];
   options: Volume[];
@@ -747,6 +768,8 @@ function Spaces({
   const members = memberPaths(pools);
   const mounted = options.filter((v) => v.action === "unmount");
   const single = mounted.filter((v) => !members.has(v.target));
+  let target = "/srv/pool";
+  for (let n = 2; occupied.has(target); n++) target = "/srv/pool" + n;
   function capacity(path: string) {
     const c = services?.Volumes.find((d) => d.Path === path);
     return c && <Capacity {...c} />;
@@ -759,7 +782,7 @@ function Spaces({
           onClick={() =>
             select(
               merged("create", {
-                target: "/srv/pool",
+                target,
                 members: [],
                 policy: "epmfs",
                 minimum: 4,
@@ -773,7 +796,13 @@ function Spaces({
         </Button>
       </Group>
       {!pools.length && (
-        <EmptyState>
+        <EmptyState
+          action={
+            single.length < 2 && (
+              <Guide onClick={() => navigate("storage", "disks")} />
+            )
+          }
+        >
           {single.length < 2
             ? t("至少需要 2 个已挂载存储卷，请先在物理磁盘中挂载")
             : t("暂无数据")}
@@ -782,7 +811,10 @@ function Spaces({
       {pools.map((p) => (
         <Paper key={p.target} style={{ overflowWrap: "anywhere" }}>
           <div className="card-head">
-            <b>{p.target}</b>
+            <b>
+              <IconDatabase className="module-icon" />
+              {p.target}
+            </b>
             <Group gap="xs">
               <Badge color={p.mounted ? "green" : "yellow"}>
                 {p.mounted ? t("已挂载") : t("未挂载")}
@@ -839,6 +871,7 @@ function Spaces({
   );
 }
 function VolumeEditor({
+  occupied,
   page,
   navigate,
   model,
@@ -848,6 +881,7 @@ function VolumeEditor({
   online,
 }: {
   options: Volume[];
+  occupied: Set<string>;
   page: Props["page"];
   volume?: Volume;
   navigate: Props["navigate"];
@@ -949,6 +983,13 @@ function VolumeEditor({
 
   const valid = (path: string) =>
     /^\/srv\/[a-zA-Z0-9][a-zA-Z0-9_]{0,47}$/.test(path);
+  const targetError = pool?.members.includes(plan.target)
+    ? t("挂载目录不能与成员路径相同")
+    : (creating || plan.action === "mount") && occupied.has(plan.target)
+      ? t("挂载目录已占用")
+      : plan.target !== "/srv/" && !valid(plan.target)
+        ? t("/srv/ 后接 1–48 位字母、数字或下划线，以字母或数字开头")
+        : undefined;
   const invalidPool =
     pool &&
     (pool.members.length < (creating ? 2 : 1) ||
@@ -1004,15 +1045,7 @@ function VolumeEditor({
             <>
               <TextInput
                 label={t("挂载目录")}
-                error={
-                  pool.members.includes(pool.target)
-                    ? t("挂载目录不能与成员路径相同")
-                    : plan.target !== "/srv/" && !valid(plan.target)
-                      ? t(
-                          "/srv/ 后接 1–48 位字母、数字或下划线，以字母或数字开头",
-                        )
-                      : undefined
-                }
+                error={targetError}
                 description={t("/srv/ 后接字母、数字或下划线")}
                 value={pool.target}
                 disabled={busy || plan.action !== "create"}
@@ -1133,11 +1166,7 @@ function VolumeEditor({
           ) : (
             <TextInput
               label={t("挂载目录")}
-              error={
-                plan.target !== "/srv/" && !valid(plan.target)
-                  ? t("/srv/ 后接 1–48 位字母、数字或下划线，以字母或数字开头")
-                  : undefined
-              }
+              error={targetError}
               description={t("/srv/ 后接字母、数字或下划线")}
               value={plan.target}
               disabled={busy}
@@ -1258,7 +1287,9 @@ function VolumeEditor({
               ((!dirty && plan.action !== "mount") ||
                 (format
                   ? !plan.fs
-                  : !valid(plan.target) || (pool ? invalidPool : !plan.name))))
+                  : !!targetError ||
+                    !valid(plan.target) ||
+                    (pool ? invalidPool : !plan.name))))
           }
           onClick={submit}
         >

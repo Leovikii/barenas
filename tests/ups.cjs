@@ -57,7 +57,7 @@ async function main() {
       await click("系统设置");
       await page.getByRole("tab", { name: "系统维护" }).click();
       console.log("maintenance", await (await timers).json());
-      await page.locator("tbody tr").filter({ hasText: "exit-code" }).waitFor();
+      await page.getByTitle("exit-code").filter({ hasText: "失败" }).waitFor();
       await page.getByText("未安装", { exact: true }).first().waitFor();
       await page.getByRole("tab", { name: "系统日志" }).click();
       await page
