@@ -127,10 +127,8 @@ nav {
   gap: 4px;
   overflow-y: auto;
 }
-nav .group {
-  font-size: 12px;
-  color: var(--overlay);
-  margin: 16px 0 2px 16px;
+nav .links button:first-child {
+  margin-bottom: 12px;
 }
 nav button {
   padding: 0 16px;
@@ -348,7 +346,7 @@ nav small {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr));
   gap: 12px;
-  align-items: end;
+  align-items: start;
 }
 .page-toolbar {
   position: sticky;
@@ -362,12 +360,10 @@ nav small {
 .page-toolbar h1 {
   margin: 0 auto 0 0;
 }
-#service-status:empty,
-#page-actions:empty {
+#service-status:empty {
   display: none;
 }
-.action-bar,
-#page-actions > button {
+.action-bar {
   animation: enter 0.16s ease-out;
 }
 html {
@@ -420,9 +416,6 @@ html {
   .page-toolbar .mantine-Button-root {
     padding-inline: 10px;
   }
-  #page-actions {
-    margin-left: auto;
-  }
   .action-bar {
     justify-content: flex-end;
   }
@@ -467,8 +460,7 @@ html {
   min-width: 0;
 }
 .package-row,
-.member-row,
-.idle-row {
+.member-row {
   display: grid;
   align-items: center;
   gap: 12px;
@@ -484,59 +476,9 @@ html {
   margin-top: 8px;
   font-size: 14px;
 }
-.idle-row small {
-  margin-top: 3px;
-}
-.idle-row {
-  grid-template-columns:
-    minmax(0, 2fr) minmax(88px, 1fr) minmax(150px, 1fr)
-    145px;
-  border-top: 1px solid var(--mantine-color-dark-5);
-  padding: 14px 0;
-}
-.idle-row:last-child {
-  padding-bottom: 0;
-}
-.idle-head {
-  color: var(--muted);
-  font-size: 14px;
-  margin-top: 12px;
-  padding-block: 10px;
-}
-.idle-row > :nth-child(3) {
-  justify-self: center;
-}
-.idle-head > :last-child {
-  text-align: right;
-}
-.idle-row input {
-  text-align: right;
-}
-@media (min-width: 701px) {
-  .idle-row .mantine-Switch-label {
-    display: none;
-  }
-}
 @media (max-width: 700px) {
-  .idle-row,
   .member-row {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  }
-  .idle-row input {
-    text-align: left;
-  }
-  .idle-row > :nth-child(3) {
-    justify-self: start;
-  }
-  .idle-row > :nth-child(2) {
-    text-align: right;
-  }
-
-  .idle-head {
-    display: none;
-  }
-  .idle-row {
-    margin-top: 12px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 .readings {

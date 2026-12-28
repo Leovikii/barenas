@@ -109,7 +109,7 @@ function Settings({
   const keys = Object.keys(fields) as Key[];
   const active = keys.filter((k) => s[k] > 0);
   const combined = active.length > 1;
-  const [draft, edit, reset, dirty] = useField("ups", {
+  const [draft, edit, reset, dirty] = useField("power/ups", {
     mode: combined ? "" : s.Active ? (active[0] ?? "native") : "native",
     value: s.Active && active.length === 1 ? s[active[0]] : 0,
     Revision: s.Revision,

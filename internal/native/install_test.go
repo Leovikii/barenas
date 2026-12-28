@@ -1,8 +1,17 @@
 package native
 
 import (
+	"slices"
 	"testing"
 )
+
+func TestIdleGroup(t *testing.T) {
+	for _, g := range groups {
+		if slices.Contains(g.Packages, "hd-idle") != (g.ID == "storage") {
+			t.Fatal(g)
+		}
+	}
+}
 
 func TestShareFeatures(t *testing.T) {
 	f := catalog("").Features

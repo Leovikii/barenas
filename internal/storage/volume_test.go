@@ -138,6 +138,11 @@ func TestPoolConfig(t *testing.T) {
 	if err != nil || !strings.Contains(data, "x-systemd.requires=/srv/b") {
 		t.Fatal(data, err)
 	}
+	other := p
+	other.Target = "/srv/other"
+	if _, err := editTable(data, Volume{Pool: &other, Action: "create", ID: other.Target, Target: other.Target, FS: "mergerfs"}); err == nil {
+		t.Fatal("member reused by another pool")
+	}
 	pools := parsePools(data)
 	if len(pools) != 1 || pools[0].line() != p.line() {
 		t.Fatal(pools)
@@ -155,25 +160,9 @@ func TestPoolConfig(t *testing.T) {
 		t.Fatal("duplicate member")
 	}
 }
-func TestPendingMembers(t *testing.T) {
-	m := Volume{Action: "mount", Name: "sdb1", ID: "12345678-abcd-1234-abcd-123456789abc", FS: "ext4", Target: "/srv/b", Size: 1 << 30}
-	p := Pool{Target: "/srv/pool", Policy: "epmfs", Members: []string{"/srv/a", m.Target}, Mounts: []Volume{m}}
-	v := Volume{Action: "create", Pool: &p, ID: p.Target, Target: p.Target, FS: "mergerfs"}
-	table, err := editTable("# existing\n", v)
-	if err != nil || table != "# existing\n"+line(m)+"\n"+p.line()+"\n" {
-		t.Fatal(table, err)
-	}
-	if _, err = editTable(table, v); err == nil {
-		t.Fatal("duplicate")
-	}
-	for _, bad := range []Volume{{Action: "format", Target: m.Target}, {Action: "mount", Target: "/srv/other"}, {Action: "mount", Target: m.Target, Pool: &p}} {
-		p.Mounts = []Volume{bad}
-		if _, err = editTable("", v); err == nil {
-			t.Fatal("unsafe member accepted")
-		}
-	}
-	p.Mounts = []Volume{m, m}
-	if _, err = editTable("", v); err == nil {
-		t.Fatal("duplicate pending member")
+func TestMountedMembers(t *testing.T) {
+	m := Volume{Name: "sdb1", ID: "12345678-abcd-1234-abcd-123456789abc", FS: "ext4", Target: "/srv/b"}
+	if checkMembers(t.Context(), []Device{{Name: m.Name, UUID: m.ID, FileSystem: m.FS}}, line(m), []string{m.Target}) == nil {
+		t.Fatal("accepted unmounted member")
 	}
 }

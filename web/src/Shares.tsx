@@ -23,6 +23,7 @@ import { call } from "./api";
 
 type Share = Target & {
   name: string;
+  subpath: string;
   guest: boolean;
   readers: string[];
   writers: string[];
@@ -48,12 +49,31 @@ const titles = {
 type Action = keyof typeof titles;
 const empty: Share = {
   name: "",
+  subpath: "",
   path: "",
   source: "",
   guest: false,
   readers: [],
   writers: [],
 };
+function fullPath(s: Share) {
+  return s.subpath ? s.path + "/" + s.subpath : s.path;
+}
+function validPath(path: string) {
+  return (
+    !path ||
+    path
+      .split("/")
+      .every(
+        (p) =>
+          p &&
+          p !== "." &&
+          p !== ".." &&
+          p.trim() === p &&
+          !/[\\%\p{Cc}]/u.test(p),
+      )
+  );
+}
 const names = (v: unknown) =>
   Array.isArray(v) && v.every((x) => typeof x === "string");
 const target = (v: Target) =>
@@ -73,6 +93,8 @@ async function read(): Promise<State> {
     !v.shares.every(
       (s: Share) =>
         target(s) &&
+        typeof s.subpath === "string" &&
+        validPath(s.subpath) &&
         typeof s.name === "string" &&
         typeof s.guest === "boolean" &&
         names(s.readers) &&
@@ -110,6 +132,7 @@ export default function Shares({ online }: { online: boolean }) {
       }
     | undefined
   >(undefined);
+  const [named, setNamed] = useState(false);
   const [password, change] = useState("");
   const [busy, pending] = useState(false);
   const [message, report] = useState("");
@@ -119,6 +142,7 @@ export default function Shares({ online }: { online: boolean }) {
     report("");
   }
   function open(action: Action, share = empty, user = "", enabled = false) {
+    setNamed(action !== "create");
     const value = { action, share, user, enabled, revision: s!.revision };
     if (
       action === "service" ||
@@ -149,7 +173,15 @@ export default function Shares({ online }: { online: boolean }) {
   const share = draft?.share ?? empty;
   const conflict = !!draft && draft.revision !== s.revision;
   function edit(patch: Partial<Share>) {
-    if (draft) modify({ ...draft, share: { ...share, ...patch } });
+    if (!draft) return;
+    const next = { ...share, ...patch };
+    if (patch.name !== undefined) setNamed(true);
+    else if (
+      !named &&
+      (patch.path !== undefined || patch.subpath !== undefined)
+    )
+      next.name = fullPath(next).split("/").at(-1) ?? "";
+    modify({ ...draft, share: next });
   }
   async function save(value = draft) {
     const draft = value;
@@ -172,9 +204,7 @@ export default function Shares({ online }: { online: boolean }) {
         ) : a === "delete" || a === "remove-user" ? (
           <Stack gap="xs">
             <b>{msg(titles[draft.action])}</b>
-            <Text>
-              {draft.user || draft.share.path + "/" + draft.share.name}
-            </Text>
+            <Text>{draft.user || fullPath(draft.share)}</Text>
             {!draft.user && <Text c="dimmed">{t("保留目录和文件")}</Text>}
           </Stack>
         ) : undefined,
@@ -197,10 +227,18 @@ export default function Shares({ online }: { online: boolean }) {
   }
   const resource = a === "create" || a === "edit";
   const name = resource ? share.name : (draft?.user ?? "");
-  const invalid = !!name && !/^[a-z][a-z0-9_]{0,29}$/.test(name);
+  const invalid =
+    !!name &&
+    (resource
+      ? !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(name) ||
+        /^(homes|global|printers)$/i.test(name)
+      : !/^[a-z_][a-z0-9_-]{0,31}$/.test(name) ||
+        /^(root|nobody|barenas)$/.test(name));
+  const valid = validPath(share.subpath);
   const bytes = new TextEncoder().encode(password).length;
   const ready = resource
     ? dirty &&
+      valid &&
       share.path &&
       (share.guest || share.readers.length || share.writers.length)
     : bytes >= 8 && bytes <= 128;
@@ -217,66 +255,104 @@ export default function Shares({ online }: { online: boolean }) {
         )}
         {message && <Alert color="red">{msg(message)}</Alert>}
         {a === "create" || a === "edit" ? (
-          <div className="settings-grid">
-            <TextInput
-              label={t("共享名")}
-              error={invalid ? t("名称格式无效") : undefined}
-              value={share.name}
-              disabled={busy || a === "edit"}
-              onChange={(e) => edit({ name: e.currentTarget.value })}
-            />
-            <Select
-              label={t("存储空间")}
-              data={paths}
-              value={share.path || null}
-              allowDeselect={false}
-              disabled={busy}
-              onChange={(path) => edit(s.targets.find((t) => t.path === path)!)}
-            />
-
-            {s.users.map((user) => (
+          <>
+            <div className="settings-grid">
+              <TextInput
+                label={t("共享名")}
+                error={
+                  invalid
+                    ? t(
+                        "共享名限 1–32 位英文字母、数字、下划线或短横线，以字母或数字开头，不能用 global、homes、printers",
+                      )
+                    : undefined
+                }
+                value={share.name}
+                disabled={busy || a === "edit"}
+                onChange={(e) => edit({ name: e.currentTarget.value })}
+              />
               <Select
-                key={user}
-                label={user}
+                label={t("存储空间")}
+                data={paths}
+                value={share.path || null}
                 allowDeselect={false}
                 disabled={busy}
-                data={["禁止", "只读", "读写"].map((value) => ({
-                  value,
-                  label: msg(value),
-                }))}
-                value={
-                  share.readers.includes(user)
-                    ? "只读"
-                    : share.writers.includes(user)
-                      ? "读写"
-                      : "禁止"
-                }
-                onChange={(v) =>
-                  edit({
-                    readers: [
-                      ...share.readers.filter((n) => n !== user),
-                      ...(v === "只读" ? [user] : []),
-                    ],
-                    writers: [
-                      ...share.writers.filter((n) => n !== user),
-                      ...(v === "读写" ? [user] : []),
-                    ],
-                  })
+                onChange={(path) =>
+                  edit(s.targets.find((t) => t.path === path)!)
                 }
               />
-            ))}
+
+              <TextInput
+                label={t("子目录（选填）")}
+                value={share.subpath}
+                disabled={busy}
+                error={
+                  valid
+                    ? undefined
+                    : t(
+                        "请用相对路径，不能含空段、点路径、首尾空格、控制字符、百分号或反斜杠",
+                      )
+                }
+                onChange={(e) => edit({ subpath: e.currentTarget.value })}
+              />
+            </div>
+            {valid && share.path && <code>{fullPath(share)}</code>}
+            <div className="settings-grid">
+              {s.users.map((user) => (
+                <Select
+                  key={user}
+                  label={user}
+                  allowDeselect={false}
+                  disabled={busy}
+                  data={["禁止", "只读", "读写"].map((value) => ({
+                    value,
+                    label: msg(value),
+                  }))}
+                  value={
+                    share.readers.includes(user)
+                      ? "只读"
+                      : share.writers.includes(user)
+                        ? "读写"
+                        : "禁止"
+                  }
+                  onChange={(v) =>
+                    edit({
+                      readers: [
+                        ...share.readers.filter((n) => n !== user),
+                        ...(v === "只读" ? [user] : []),
+                      ],
+                      writers: [
+                        ...share.writers.filter((n) => n !== user),
+                        ...(v === "读写" ? [user] : []),
+                      ],
+                    })
+                  }
+                />
+              ))}
+            </div>
             <Switch
               label={t("访客只读")}
               checked={share.guest}
               disabled={busy}
               onChange={(e) => edit({ guest: e.currentTarget.checked })}
             />
-          </div>
+          </>
         ) : a === "add-user" || a === "password" ? (
           <div className="settings-grid">
             <TextInput
               label={t("用户名")}
-              error={invalid ? t("名称格式无效") : undefined}
+              inputWrapperOrder={["label", "input", "description", "error"]}
+              description={
+                a === "add-user"
+                  ? t("可复用本机普通用户，新用户仅用于文件共享")
+                  : undefined
+              }
+              error={
+                invalid
+                  ? t(
+                      "用户名限 1–32 位小写英文字母、数字、下划线或短横线，以小写字母或下划线开头，不能用 root、nobody、barenas",
+                    )
+                  : undefined
+              }
               disabled={busy || a === "password"}
               value={draft.user}
               onChange={(e) =>
@@ -288,6 +364,7 @@ export default function Shares({ online }: { online: boolean }) {
               visibilityToggleButtonProps={{
                 "aria-label": t("显示或隐藏密码"),
               }}
+              inputWrapperOrder={["label", "input", "description", "error"]}
               description={t("至少 8 位")}
               autoComplete="new-password"
               disabled={busy}
@@ -296,16 +373,13 @@ export default function Shares({ online }: { online: boolean }) {
             />
           </div>
         ) : null}
-        {resource && share.path && share.name && (
-          <code>
-            {share.path}/{share.name}
-          </code>
-        )}
+
         {resource && !s.users.length && (
           <Alert>{t("请先创建用户或启用访客只读")}</Alert>
         )}
         <Group justify="end">
           {resource &&
+            dirty &&
             !share.guest &&
             !share.readers.length &&
             !share.writers.length && (
@@ -333,8 +407,8 @@ export default function Shares({ online }: { online: boolean }) {
         a
           ? {
               title: msg(titles[a]),
-              anchored: resource,
-              size: resource ? "lg" : "sm",
+              anchored: true,
+              size: "lg",
               form,
               close: cancel,
               prompt,
@@ -351,12 +425,18 @@ export default function Shares({ online }: { online: boolean }) {
         disabled={disabled}
         toggle={() => open("service", empty, "", !s.running)}
       />
-      <Tabs.Panel value="shares">
+      <Tabs.Panel value="dirs">
         <Stack>
           <Group justify="end">
             <Button
               disabled={disabled || !s.targets.length}
-              onClick={() => open("create", { ...empty, ...only })}
+              onClick={() =>
+                open("create", {
+                  ...empty,
+                  ...only,
+                  name: only?.path.slice(5) ?? "",
+                })
+              }
             >
               ＋ {t("新建共享")}
             </Button>
@@ -367,7 +447,7 @@ export default function Shares({ online }: { online: boolean }) {
             <Paper key={sh.name}>
               <div className="card-head">
                 <b>{sh.name}</b>
-                {sh.path}/{sh.name}
+                {fullPath(sh)}
               </div>
               {!s.targets.some(
                 (t) => t.path === sh.path && t.source === sh.source,

@@ -45,6 +45,7 @@ var unsafeDisk = errors.New("设备已变化、正在使用或无法确认安全
 func (d Device) canFormat(devices []Device) bool {
 	return d.formatBlock(devices) == ""
 }
+func (d Device) SystemDisk(devices []Device) bool { return d.formatBlock(devices) == "system" }
 func (d Device) formatBlock(devices []Device) string {
 	if d.Type != "disk" || d.Parent != "" || !diskName.MatchString(d.Name) {
 		return "unsupported"

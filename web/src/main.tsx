@@ -3,7 +3,7 @@ import { Components, status } from "./Components";
 import { usePools, useServices, memberPaths } from "./spaces";
 import { useLocale, LanguagePicker, LanguageProvider } from "./locale";
 import { Drafts, useWorkspace, useLeavePrompt } from "./draft";
-import { memo, useCallback, Fragment, lazy, Suspense } from "react";
+import { memo, useCallback, lazy, Suspense } from "react";
 import { size } from "./size";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -32,7 +32,6 @@ import {
   IconLayoutDashboard,
   IconSettings,
   IconServer,
-  IconListDetails,
   IconPower,
   IconBatteryCharging,
   IconBrandDocker,
@@ -196,7 +195,19 @@ function saveChecklist(value: typeof checklist) {
     /* Use tab memory. */
   }
 }
-type Navigate = (page: Page, section?: string) => void;
+function serviceSource(unit: string) {
+  if (/^(smbd|wsdd2)/.test(unit)) return "samba";
+  if (/^(docker|containerd)/.test(unit)) return "docker";
+  if (/^nut-/.test(unit)) return "ups";
+  if (/^hd-idle/.test(unit)) return "idle";
+  return unit.startsWith("barenas") ? "barenas" : "system";
+}
+type Navigate = (
+  page: Page,
+  section?: string,
+  source?: ReturnType<typeof serviceSource>,
+) => void;
+
 function ChecklistView({
   navigate,
   mounted,
@@ -221,10 +232,10 @@ function ChecklistView({
   );
   const rows = [
     ["settings", t("系统组件"), !!installed],
-    ["spaces", t("存储空间"), mounted],
+    ["storage", t("存储管理"), mounted],
     ["shares", t("文件共享")],
     ["docker", "Docker"],
-    ["power", t("电源与 UPS")],
+    ["power", t("电源管理")],
   ] as const;
   return (
     <Paper mb="md">
@@ -258,26 +269,6 @@ function ChecklistView({
           >
             {label}
           </Button>
-          {key === "spaces" && (
-            <Button
-              ml="auto"
-              variant="default"
-              rightSection={<IconArrowRight size={15} />}
-              onClick={() => navigate("storage")}
-            >
-              {t("磁盘管理")}
-            </Button>
-          )}
-          {key === "power" && (
-            <Button
-              ml="auto"
-              variant="default"
-              rightSection={<IconArrowRight size={15} />}
-              onClick={() => navigate("ups")}
-            >
-              UPS
-            </Button>
-          )}
         </Group>
       ))}
     </Paper>
@@ -310,7 +301,9 @@ function Overview({ navigate }: { navigate: Navigate }) {
           color="red"
           variant="light"
           rightSection={<IconArrowRight size={16} />}
-          onClick={() => navigate("logs")}
+          onClick={() =>
+            navigate("settings", "logs", serviceSource(services.Failed[0]))
+          }
         >
           {t("服务异常")} {services.Failed.join(t("、"))}
         </Button>
@@ -331,7 +324,7 @@ function Overview({ navigate }: { navigate: Navigate }) {
             color={services.UPS.includes("OB") ? "yellow" : "green"}
             leftSection={<IconBatteryCharging size={16} />}
             rightSection={<IconArrowRight size={16} />}
-            onClick={() => navigate("ups")}
+            onClick={() => navigate("power", "ups")}
           >
             UPS{" "}
             {services.UPS.includes("OB")
@@ -421,7 +414,14 @@ function Overview({ navigate }: { navigate: Navigate }) {
                   size="compact-sm"
                   variant="default"
                   rightSection={<IconArrowRight size={15} />}
-                  onClick={() => navigate("spaces")}
+                  onClick={() =>
+                    navigate(
+                      "storage",
+                      pools.some((p) => p.target === d.Path)
+                        ? "merged"
+                        : "disks",
+                    )
+                  }
                 >
                   {d.Path}
                 </Button>
@@ -446,22 +446,19 @@ import Interfaces from "./Interfaces";
 const Shares = lazy(() => import("./Shares"));
 const Storage = lazy(() => import("./Storage"));
 const pages = {
-  overview: ["总览", IconLayoutDashboard, ""],
-  storage: ["磁盘管理", IconServer, "存储"],
-  spaces: ["存储空间", IconDatabase, ""],
-  shares: ["文件共享", IconFolderShare, "服务"],
-  docker: ["Docker", IconBrandDocker, ""],
-  power: ["电源策略", IconPower, "电源"],
-  ups: ["UPS", IconBatteryCharging, ""],
-  settings: ["系统设置", IconSettings, "系统"],
-  logs: ["系统日志", IconListDetails, ""],
+  overview: ["总览", IconLayoutDashboard],
+  storage: ["存储管理", IconServer],
+  shares: ["文件共享", IconFolderShare],
+  docker: ["Docker", IconBrandDocker],
+  power: ["电源管理", IconPower],
+  settings: ["系统设置", IconSettings],
 } as const;
 type Page = keyof typeof pages;
 const sections: Partial<Record<Page, Record<string, string>>> = {
-  storage: { disks: "物理磁盘", smart: "SMART" },
-  shares: { shares: "共享目录", users: "用户" },
-  power: { idle: "硬盘休眠", auto: "定时开关机", wol: "网络唤醒" },
-  settings: { general: "常规设置", maintenance: "系统维护" },
+  storage: { disks: "物理磁盘", merged: "合并存储" },
+  shares: { dirs: "共享目录", users: "用户" },
+  power: { ups: "UPS", auto: "定时开关机", wol: "网络唤醒" },
+  settings: { general: "常规设置", maintenance: "系统维护", logs: "系统日志" },
 };
 function currentRoute() {
   const hash = location.hash.slice(1);
@@ -474,7 +471,7 @@ function currentRoute() {
     page,
     tab,
     index: history.state?.index ?? 0,
-    idleLogs: page === "logs" && section === "idle",
+    logSource: history.state?.source ?? "barenas",
   };
 }
 function Dashboard({ user }: { user: string }) {
@@ -482,7 +479,7 @@ function Dashboard({ user }: { user: string }) {
   const [logRevision, refreshLogs] = useState(0);
   const [online, connect] = useState(false);
   const [drawer, setDrawer] = useState(false);
-  const [{ page, tab, index, idleLogs }, show] = useState(currentRoute);
+  const [{ page, tab, index, logSource }, show] = useState(currentRoute);
   const [dockerStage, setDockerStage] = useState("");
   const [busy, saving] = useState(false),
     [err, error] = useState(""),
@@ -507,7 +504,7 @@ function Dashboard({ user }: { user: string }) {
     return () => wide.removeEventListener("change", resize);
   }, []);
   useEffect(() => {
-    history.replaceState({ index }, "");
+    history.replaceState({ index, source: logSource }, "");
     function restore() {
       const next = currentRoute(),
         destination = location.href;
@@ -515,7 +512,7 @@ function Dashboard({ user }: { user: string }) {
         next.index === index &&
         next.page === page &&
         next.tab === tab &&
-        next.idleLogs === idleLogs
+        next.logSource === logSource
       )
         return;
       if (
@@ -525,7 +522,11 @@ function Dashboard({ user }: { user: string }) {
             detail: () => {
               if (next.index !== index) history.go(next.index - index);
               else {
-                history.pushState({ index: index + 1 }, "", destination);
+                history.pushState(
+                  { index: index + 1, source: next.logSource },
+                  "",
+                  destination,
+                );
                 show(currentRoute());
               }
             },
@@ -533,7 +534,7 @@ function Dashboard({ user }: { user: string }) {
         )
       ) {
         if (next.index !== index) history.go(index - next.index);
-        else history.replaceState({ index }, "", routeURL);
+        else history.replaceState({ index, source: logSource }, "", routeURL);
         return;
       }
       close();
@@ -543,7 +544,7 @@ function Dashboard({ user }: { user: string }) {
     const routeURL = location.href;
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
-  }, [index, page, tab, idleLogs]);
+  }, [index, page, tab, logSource]);
   useEffect(() => {
     let closed = false;
     const events = new EventSource("/api/v1/events");
@@ -611,18 +612,17 @@ function Dashboard({ user }: { user: string }) {
       saving(false);
     }
   }
-  function navigate(to: Page, section?: string) {
+  function navigate(
+    to: Page,
+    section?: string,
+    source: ReturnType<typeof serviceSource> = "barenas",
+  ) {
     setDrawer(false);
-    if (
-      page === to &&
-      (to === "logs"
-        ? idleLogs === (section === "idle")
-        : !section || section === tab)
-    )
-      return;
+    section ??= Object.keys(sections[to] ?? {})[0];
+    if (page === to && tab === section) return;
     error("");
     history.pushState(
-      { index: index + 1 },
+      { index: index + 1, source },
       "",
       "#" + to + (section ? "/" + section : ""),
     );
@@ -640,35 +640,33 @@ function Dashboard({ user }: { user: string }) {
     <nav aria-label={t("主导航")}>
       <div className="links">
         {(Object.keys(pages) as Page[]).map((key) => {
-          const [label, Icon, group] = pages[key];
+          const [label, Icon] = pages[key];
           return (
-            <Fragment key={key}>
-              {group && <div className="group">{msg(group)}</div>}
-              <button
-                data-dirty={marked(key)}
-                aria-current={page === key ? "page" : undefined}
-                onKeyDown={(e) => {
-                  const step = ["ArrowRight", "ArrowDown"].includes(e.key)
-                    ? 1
-                    : ["ArrowLeft", "ArrowUp"].includes(e.key)
-                      ? -1
-                      : 0;
-                  if (!step || e.altKey || e.ctrlKey || e.metaKey) return;
-                  e.preventDefault();
-                  const buttons = Array.from(
-                    e.currentTarget.parentElement!.querySelectorAll("button"),
-                  );
-                  buttons[
-                    (buttons.indexOf(e.currentTarget) + step + buttons.length) %
-                      buttons.length
-                  ].focus();
-                }}
-                onClick={() => navigate(key)}
-              >
-                <Icon size={20} stroke={1.75} />
-                {msg(label)}
-              </button>
-            </Fragment>
+            <button
+              key={key}
+              data-dirty={marked(key)}
+              aria-current={page === key ? "page" : undefined}
+              onKeyDown={(e) => {
+                const step = ["ArrowRight", "ArrowDown"].includes(e.key)
+                  ? 1
+                  : ["ArrowLeft", "ArrowUp"].includes(e.key)
+                    ? -1
+                    : 0;
+                if (!step || e.altKey || e.ctrlKey || e.metaKey) return;
+                e.preventDefault();
+                const buttons = Array.from(
+                  e.currentTarget.parentElement!.querySelectorAll("button"),
+                );
+                buttons[
+                  (buttons.indexOf(e.currentTarget) + step + buttons.length) %
+                    buttons.length
+                ].focus();
+              }}
+              onClick={() => navigate(key)}
+            >
+              <Icon size={20} stroke={1.75} />
+              {msg(label)}
+            </button>
           );
         })}
       </div>
@@ -736,14 +734,15 @@ function Dashboard({ user }: { user: string }) {
             <Group className="page-toolbar" gap="xs">
               <h1>{msg(title)}</h1>
               <div id="service-status" />
-              <div id="page-actions" />
               <ActionIcon
                 aria-label={t("刷新")}
-                loading={busy || (page === "logs" && logsLoading)}
+                loading={
+                  busy || (page === "settings" && tab === "logs" && logsLoading)
+                }
                 variant="subtle"
                 onClick={() =>
                   perform(async () => {
-                    if (page === "logs") {
+                    if (page === "settings" && tab === "logs") {
                       refreshLogs((v) => v + 1);
                       return;
                     }
@@ -752,10 +751,6 @@ function Dashboard({ user }: { user: string }) {
                         queryKey: [
                           tab === "general" ? "components" : "maintenance",
                         ],
-                      });
-                    if (page === "storage" && tab === "smart")
-                      await queries.invalidateQueries({
-                        queryKey: ["components"],
                       });
                     if (page !== "settings" && page !== "overview") {
                       await queries.invalidateQueries({
@@ -822,24 +817,25 @@ function Dashboard({ user }: { user: string }) {
               )}
               {!version ? (
                 <LoadingState />
-              ) : page === "logs" ? (
+              ) : page === "settings" && tab === "logs" ? (
                 <Suspense fallback={<LoadingState />}>
-                  <Logs
-                    loading={setLogsLoading}
-                    revision={logRevision}
-                    initialSource={idleLogs ? "idle" : "barenas"}
-                  />
+                  <Tabs.Panel value="logs">
+                    <Logs
+                      loading={setLogsLoading}
+                      revision={logRevision}
+                      initialSource={logSource}
+                    />
+                  </Tabs.Panel>
                 </Suspense>
               ) : page === "power" ? (
                 <Suspense fallback={<LoadingState />}>
-                  <Power
-                    online={online}
-                    viewLogs={() => navigate("logs", "idle")}
-                  />
-                </Suspense>
-              ) : page === "ups" ? (
-                <Suspense fallback={<LoadingState />}>
-                  <UPS online={online} />
+                  {tab === "ups" ? (
+                    <Tabs.Panel value="ups">
+                      <UPS online={online} />
+                    </Tabs.Panel>
+                  ) : (
+                    <Power online={online} />
+                  )}
                 </Suspense>
               ) : page === "docker" ? (
                 <Suspense fallback={<LoadingState />}>
@@ -849,12 +845,12 @@ function Dashboard({ user }: { user: string }) {
                 <Suspense fallback={<LoadingState />}>
                   <Shares online={online} />
                 </Suspense>
-              ) : page === "storage" || page === "spaces" ? (
+              ) : page === "storage" ? (
                 <Suspense fallback={<LoadingState />}>
                   <Storage
-                    key={page}
+                    key={tab}
                     navigate={navigate}
-                    page={page}
+                    page={tab === "merged" ? "merged" : "disks"}
                     online={online}
                   />
                 </Suspense>

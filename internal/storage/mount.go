@@ -124,10 +124,6 @@ func prepareMount(ctx context.Context, v Volume) error {
 func changeMount(ctx context.Context, before, after string, v Volume) error {
 	var err error
 	unit := mountUnit(v.Target)
-	var pending []Volume
-	if v.Pool != nil {
-		pending = v.Pool.Mounts
-	}
 	stop := v.Action == "unmount" || v.Action == "delete" || v.Action == "update"
 	start := v.Action == "mount" || v.Action == "create" || v.Action == "update"
 	if stop {
@@ -140,11 +136,6 @@ func changeMount(ctx context.Context, before, after string, v Volume) error {
 		if err = prepareMount(ctx, v); err != nil {
 			return err
 		}
-		for _, m := range pending {
-			if err = prepareMount(ctx, m); err != nil {
-				return err
-			}
-		}
 	}
 	if err = replaceTable(ctx, before, after); err != nil {
 		rollback, cancel := native.Rollback()
@@ -155,15 +146,6 @@ func changeMount(ctx context.Context, before, after string, v Volume) error {
 		return err
 	}
 	ready := native.Systemctl(ctx, "daemon-reload")
-	attempted := 0
-	for _, m := range pending {
-		if !ready || verifyUUID(ctx, m) != nil {
-			ready = false
-			break
-		}
-		attempted++
-		ready = native.Systemctl(ctx, "start", mountUnit(m.Target)) && mounted(m)
-	}
 	if ready && (!start || native.Systemctl(ctx, "start", unit)) && mountMatches(v) {
 		return nil
 	}
@@ -171,16 +153,6 @@ func changeMount(ctx context.Context, before, after string, v Volume) error {
 	defer cancel()
 	if start && mountMatches(v) {
 		if !native.Systemctl(rollback, "stop", unit) {
-			return errors.New("挂载状态异常，无法安全回滚")
-		}
-	}
-	for i := attempted - 1; i >= 0; i-- {
-		m := pending[i]
-		if mounted(m) && !native.Systemctl(rollback, "stop", mountUnit(m.Target)) {
-			return errors.New("挂载状态异常，无法安全回滚")
-		}
-		m.Action = "unmount"
-		if !mountMatches(m) {
 			return errors.New("挂载状态异常，无法安全回滚")
 		}
 	}

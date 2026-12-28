@@ -1,6 +1,7 @@
 package samba
 
 import (
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -8,7 +9,7 @@ import (
 
 func TestNativeConfig(t *testing.T) {
 	source := "UUID=11111111-1111-1111-1111-111111111111"
-	share := Share{"media", "/srv/data", source, []string{"reader"}, []string{"writer"}, true}
+	share := Share{"media", "/srv/data", "", source, []string{"reader"}, []string{"writer"}, true}
 	if err := share.validate([]string{"reader", "writer"}); err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +25,7 @@ func TestNativeConfig(t *testing.T) {
 	if err = share.validate([]string{"writer"}); err == nil {
 		t.Fatal("unknown user")
 	}
-	for _, bad := range []string{"root", "../outside", "bad\n[section]", "@group", "-flag", "%U"} {
+	for _, bad := range []string{"GLOBAL", "Homes", "printers", "../outside", "bad\n[section]", "@group", "-flag", "%U"} {
 		share.Name = bad
 		if share.validate([]string{"reader", "writer"}) == nil {
 			t.Fatal(bad)
@@ -36,15 +37,54 @@ func TestNativeConfig(t *testing.T) {
 		t.Fatal(parsed, err)
 	}
 }
-func TestManagedUsers(t *testing.T) {
-	users := `bnsfiles:x:900:911::/nonexistent:/usr/sbin/nologin
-writer:x:901:911::/nonexistent:/usr/sbin/nologin
-other:x:902:913::/nonexistent:/usr/sbin/nologin
-shell:x:903:911::/home/shell:/bin/bash`
-	if got := managedUsers("bnsfiles:x:911:", users); len(got) != 2 || got["writer"].uid != 901 {
-		t.Fatal(got)
+func TestAccounts(t *testing.T) {
+	for _, name := range []string{"a-b", "_writer"} {
+		if !validUser(name) {
+			t.Fatal(name)
+		}
 	}
-	if len(managedUsers("users:x:911:", users)) != 0 {
-		t.Fatal("unrelated local accounts")
+	for _, name := range []string{"root", "nobody", "barenas", "8", "-option", "Writer"} {
+		if validUser(name) {
+			t.Fatal(name)
+		}
+	}
+	for _, uid := range []int{0, 999, 1000, 65533, 65534} {
+		if ordinary(uid) != (uid == 1000 || uid == 65533) {
+			t.Fatal(uid)
+		}
+	}
+}
+func TestSharePaths(t *testing.T) {
+	for _, name := range []string{"8", "Media", "4T-Disk"} {
+		for _, sub := range []string{"", "photos/2026", "备份"} {
+			s := Share{Name: name, Path: "/srv/data", Source: "data", Subpath: sub, Guest: true}
+			data := render([]Share{s})
+			_, got, err := parse(data)
+			if err != nil || len(got) != 1 || got[0].Subpath != sub || got[0].Path != s.Path {
+				t.Fatal(data, err)
+			}
+			for _, key := range []string{"force group = +users", "force create mode = 0060", "force directory mode = 0070", "-M /srv/data -S data"} {
+				if !strings.Contains(data, key) {
+					t.Fatal(key)
+				}
+			}
+		}
+	}
+	for _, bad := range []string{".", "..", "/a", "a/../b", "a//b", "a/", "%U", "x\npath = x", "a\\b"} {
+		if validSubpath(bad) {
+			t.Fatal(bad)
+		}
+	}
+	path := t.TempDir()
+	if err := os.Symlink(t.TempDir(), path+"/link"); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	if subdirectory(dir, "link/photos") == nil {
+		t.Fatal("symlink followed")
 	}
 }

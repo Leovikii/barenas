@@ -59,7 +59,7 @@ async function main() {
       console.log("maintenance", await (await timers).json());
       await page.locator("tbody tr").filter({ hasText: "exit-code" }).waitFor();
       await page.getByText("未安装", { exact: true }).first().waitFor();
-      await click("系统日志");
+      await page.getByRole("tab", { name: "系统日志" }).click();
       await page
         .getByLabel("日志来源")
         .filter({ visible: true })
@@ -140,7 +140,7 @@ async function main() {
       );
       return;
     }
-    await click("UPS");
+    await click("电源管理");
     if (create) {
       await click("连接 USB UPS");
       await click("确认安装");
@@ -190,27 +190,29 @@ async function main() {
       await page.getByRole("tab", { name: "系统维护" }).click();
       await page.getByText("SSD TRIM", { exact: true }).waitFor();
       await page.getByText("XFS 检查", { exact: true }).waitFor();
-      await click("系统日志");
+      await page.getByRole("tab", { name: "系统日志" }).click();
       await page.getByLabel("日志记录").waitFor();
       await page.getByRole("switch", { name: "实时跟随" }).click();
       await page.getByLabel("日志记录").waitFor();
       await page.getByRole("switch", { name: "实时跟随" }).click();
       console.log("PASS timers and journal");
-      await click("电源策略");
-
-      const switches = page.getByRole("switch", { name: /自动休眠/ });
-      await switches.first().waitFor();
-      const count = await switches.count();
-      if (count < 2) throw Error("expected two test disks");
-      for (let i = 0; i < count; i++) await switches.nth(i).press("Space");
-      const fields = page.getByLabel(/空闲时间（分钟）/);
-      await fields.first().fill("30");
-      await require("./draft.cjs")(page, fields.first());
+      await click("存储管理");
+      const buttons = page.getByRole("button", { name: "休眠", exact: true });
+      await buttons.nth(1).waitFor();
+      const count = await buttons.count();
+      async function setIdle(i) {
+        await buttons.nth(i).click();
+        await page.getByRole("switch", { name: "自动休眠" }).press("Space");
+        const field = page.getByLabel("空闲时间（分钟）");
+        await field.fill("30");
+        await require("./draft.cjs")(page, field);
+      }
+      await setIdle(0);
       await click("应用");
       await click("确认安装");
       await page
-        .getByRole("dialog")
-        .waitFor({ state: "hidden", timeout: 235000 });
+        .getByRole("switch", { name: "自动休眠" })
+        .waitFor({ timeout: 235000 });
       const initial = await (
         await page.request.get("http://127.0.0.1/api/v1/power")
       ).json();
@@ -230,6 +232,10 @@ async function main() {
         throw Error("disabled hd-idle failure");
       console.log("PASS no standby timers before applying disk settings");
       await apply();
+      for (let i = 1; i < count; i++) {
+        await setIdle(i);
+        await apply();
+      }
       const powerData = await (
         await page.request.get("http://127.0.0.1/api/v1/power")
       ).json();
@@ -238,7 +244,7 @@ async function main() {
       const idleLog = page.waitForResponse(
         (r) => r.url().endsWith("logs?source=idle") && r.ok(),
       );
-      await click("查看日志");
+      await click("休眠日志");
       const logBatch = await (await idleLog).json();
       if (logBatch.Error || !Array.isArray(logBatch.Lines))
         throw Error("idle journal unavailable");
@@ -252,13 +258,16 @@ async function main() {
         throw Error("wrong log source");
       await Promise.all([
         page.waitForResponse((r) => r.url().endsWith("logs?source=barenas")),
-        click("系统日志"),
+        page
+          .getByRole("combobox", { name: "日志来源" })
+          .click()
+          .then(() => page.getByRole("option", { name: "BareNAS" }).click()),
       ]);
       console.log(
         "PASS idle journal shortcut and return",
         logBatch.Lines.length,
       );
-      await click("电源策略");
+      await click("电源管理");
       await page.getByRole("tab", { name: "网络唤醒" }).click();
       if (
         await page.getByRole("button", { name: "检测网络唤醒" }).isVisible()

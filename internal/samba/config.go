@@ -3,15 +3,17 @@ package samba
 import (
 	"errors"
 	"fmt"
-	"path/filepath"
+	"io/fs"
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 type Share struct {
 	Name    string   `json:"name"`
 	Path    string   `json:"path"`
+	Subpath string   `json:"subpath"`
 	Source  string   `json:"source"`
 	Readers []string `json:"readers"`
 	Writers []string `json:"writers"`
@@ -21,15 +23,36 @@ type Share struct {
 const begin = "# BareNAS shares\n"
 const end = "# End BareNAS shares\n"
 
-var namePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,29}$`)
+var sharePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
+var userPattern = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 var pathPattern = regexp.MustCompile(`^/srv/[a-zA-Z0-9][a-zA-Z0-9_]{0,47}$`)
 var sourcePattern = regexp.MustCompile(`^(UUID=[a-fA-F0-9-]{36}|[a-zA-Z0-9][a-zA-Z0-9_]{0,47})$`)
 
-func validName(name string) bool {
-	return namePattern.MatchString(name) && !slices.Contains([]string{"root", "nobody", "bnsfiles", "barenas", "homes", "global", "printers"}, name)
+func validUser(name string) bool {
+	return userPattern.MatchString(name) && !slices.Contains([]string{"root", "nobody", "barenas"}, name)
+}
+func (s Share) directoryPath() string {
+	if s.Subpath == "" {
+		return s.Path
+	}
+	return s.Path + "/" + s.Subpath
+}
+func validSubpath(path string) bool {
+	if path == "" {
+		return true
+	}
+	if !fs.ValidPath(path) || path == "." || strings.ContainsAny(path, "\\%") || strings.IndexFunc(path, unicode.IsControl) >= 0 {
+		return false
+	}
+	for _, part := range strings.Split(path, "/") {
+		if strings.TrimSpace(part) != part {
+			return false
+		}
+	}
+	return true
 }
 func (s Share) validate(users []string) error {
-	if !validName(s.Name) || !pathPattern.MatchString(s.Path) || !sourcePattern.MatchString(s.Source) {
+	if !sharePattern.MatchString(s.Name) || slices.Contains([]string{"global", "homes", "printers"}, strings.ToLower(s.Name)) || !validSubpath(s.Subpath) || !pathPattern.MatchString(s.Path) || !sourcePattern.MatchString(s.Source) {
 		return errors.New("共享名称或挂载来源无效")
 	}
 	if len(s.Readers)+len(s.Writers) == 0 && !s.Guest {
@@ -37,7 +60,7 @@ func (s Share) validate(users []string) error {
 	}
 	seen := map[string]bool{}
 	for _, name := range slices.Concat(s.Readers, s.Writers) {
-		if !validName(name) || !slices.Contains(users, name) || seen[name] {
+		if !validUser(name) || !slices.Contains(users, name) || seen[name] {
 			return errors.New("共享用户不存在或权限重复")
 		}
 		seen[name] = true
@@ -57,7 +80,7 @@ func render(shares []Share) string {
 			valid = append(valid, "nobody")
 			guest = "yes"
 		}
-		fmt.Fprintf(&b, "[%s]\n    path = %s/%s\n    read only = yes\n    guest ok = %s\n    valid users = %s\n    write list = %s\n    force user = bnsfiles\n    follow symlinks = no\n    root preexec = /usr/bin/findmnt -rn -M %s -S %s\n    root preexec close = yes\n", s.Name, s.Path, s.Name, guest, strings.Join(valid, " "), strings.Join(s.Writers, " "), s.Path, s.Source)
+		fmt.Fprintf(&b, "[%s]\n    path = %s\n    read only = yes\n    guest ok = %s\n    valid users = %s\n    write list = %s\n    force group = +users\n    create mask = 0664\n    directory mask = 0775\n    force create mode = 0060\n    force directory mode = 0070\n    follow symlinks = no\n    root preexec = /usr/bin/findmnt -rn -M %s -S %s\n    root preexec close = yes\n", s.Name, s.directoryPath(), guest, strings.Join(valid, " "), strings.Join(s.Writers, " "), s.Path, s.Source)
 	}
 	b.WriteString(end)
 	return b.String()
@@ -86,7 +109,8 @@ func parse(data string) (string, []Share, error) {
 		k, value, _ := strings.Cut(line, " = ")
 		switch k {
 		case "path":
-			s.Path = filepath.Dir(value)
+			root, sub, _ := strings.Cut(strings.TrimPrefix(value, "/srv/"), "/")
+			s.Path, s.Subpath = "/srv/"+root, sub
 		case "guest ok":
 			s.Guest = value == "yes"
 		case "valid users":

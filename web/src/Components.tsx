@@ -265,7 +265,12 @@ export function useAction(online: boolean) {
 }
 
 export function Components({ online }: { online: boolean }) {
-  const { t, msg } = useLocale();
+  const { t, msg, locale } = useLocale();
+  function groupName(id: string) {
+    if (locale === "en" && id === "storage") return "Storage management";
+    if (locale === "en" && id === "power") return "Power management";
+    return msg(labels[id]);
+  }
   const {
     data: s,
     error,
@@ -319,7 +324,7 @@ export function Components({ online }: { online: boolean }) {
                 <Checkbox
                   mt={3}
                   id={"pkg-" + g.ID}
-                  aria-label={msg(labels[g.ID])}
+                  aria-label={groupName(g.ID)}
                   checked={full || selected.includes(g.ID)}
                   disabled={locked || busy}
                   onChange={(e) =>
@@ -333,7 +338,7 @@ export function Components({ online }: { online: boolean }) {
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div className="package-row">
                     <label htmlFor={"pkg-" + g.ID}>
-                      {msg(labels[g.ID])}
+                      {groupName(g.ID)}
                       {g.ID === "base" && " (" + t("必需") + ")"}
                     </label>
                     <Text size="sm" c="dimmed">
@@ -341,7 +346,7 @@ export function Components({ online }: { online: boolean }) {
                       {full ? t("已安装") : count + " / " + g.Packages.length}
                     </Text>
                   </div>
-                  <More context={msg(labels[g.ID])} label={t("查看软件包")}>
+                  <More context={groupName(g.ID)} label={t("查看软件包")}>
                     {g.Packages.map((p) => (
                       <div className="kv-row" key={p}>
                         <span>{p}</span>

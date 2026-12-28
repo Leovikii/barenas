@@ -8,13 +8,7 @@ import {
   Portal,
   Switch,
 } from "@mantine/core";
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useState,
-  type ReactNode,
-} from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 
 export function useWorkspace() {
   const [values] = useState(() => new Map<string, unknown>());
@@ -51,9 +45,6 @@ export function useMemory<T>(key: string, initial: T) {
     change(value);
   }
   return [value, set] as const;
-}
-export function PageActions({ children }: { children: ReactNode }) {
-  return <Portal target="#page-actions">{children}</Portal>;
 }
 
 export function ServiceHeader({

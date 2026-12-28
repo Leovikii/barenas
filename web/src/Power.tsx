@@ -6,7 +6,6 @@ import {
   Alert,
   Button,
   Group,
-  Badge,
   NumberInput,
   Paper,
   Stack,
@@ -20,7 +19,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { call } from "./api";
 
-type Disk = {
+export type Disk = {
   Name: string;
   ID: string;
   Model: string;
@@ -51,7 +50,7 @@ type State = {
   Ethtool: boolean;
   Links: { Name: string; Supported: boolean; Enabled: boolean }[];
 };
-async function read(): Promise<State> {
+export async function readPower(): Promise<State> {
   const v = await call("power");
   if (
     typeof v?.Auto !== "boolean" ||
@@ -88,25 +87,22 @@ type Command = {
   Action: string;
   Revision: string;
   ID?: string;
-  Timers?: Record<string, number>;
   Enable?: boolean;
   Schedule?: typeof defaults;
 };
 type Change = { body: Command; summary: string; feature?: string };
 type Submit = (changes: Change[], reset: () => void) => void;
-export default function Power({
-  online,
-  viewLogs,
-}: {
-  online: boolean;
-  viewLogs: () => void;
-}) {
+export default function Power({ online }: { online: boolean }) {
   const { t, msg } = useLocale();
   const {
     data: s,
     error,
     refetch,
-  } = useQuery({ queryKey: ["storage", "power"], queryFn: read, staleTime: 0 });
+  } = useQuery({
+    queryKey: ["storage", "power"],
+    queryFn: readPower,
+    staleTime: 0,
+  });
 
   const review = useAction(online);
   const [message, report] = useState("");
@@ -127,7 +123,7 @@ export default function Power({
           try {
             for (const { body, summary } of changes) {
               if (body.Action === "hold" && changes.length > 1) {
-                const current = await read();
+                const current = await readPower();
                 const requested = changes[0].body.Schedule;
                 if (
                   !current.Auto ||
@@ -178,27 +174,7 @@ export default function Power({
       {(error || message) && (
         <Alert color="red">{msg(error?.message || message)}</Alert>
       )}
-      <Tabs.Panel value="idle">
-        <Paper>
-          <Group justify="space-between">
-            <b>hd-idle</b>
-            <Group>
-              <Badge color={s.Active ? "green" : "gray"}>
-                {!s.Installed
-                  ? t("未安装")
-                  : s.Active
-                    ? t("运行中")
-                    : t("已停止")}
-              </Badge>
-              <Button size="xs" variant="light" onClick={viewLogs}>
-                {t("查看日志")}
-              </Button>
-            </Group>
-          </Group>
-          {!s.Disks.length && <EmptyState>{t("未发现可用机械盘")}</EmptyState>}
-          <Devices s={s} disabled={disabled} submit={save} idle />
-        </Paper>
-      </Tabs.Panel>
+
       <Tabs.Panel value="auto">
         <SchedulePanel s={s} disabled={disabled} submit={save} />
       </Tabs.Panel>
@@ -236,88 +212,41 @@ export default function Power({
   );
 }
 type PanelProps = { s: State; disabled: boolean; submit: Submit };
-function Devices({
-  s,
-  disabled,
-  submit,
-  idle = false,
-}: PanelProps & { idle?: boolean }) {
+function Devices({ s, disabled, submit }: PanelProps) {
   const { t } = useLocale();
-  const [draft, edit, reset, dirty, base] = useField(
-    "power/" + (idle ? "idle" : "wol"),
-    {
-      revision: s.Installed ? s.Revision : "",
-      values: Object.fromEntries<number | boolean>(
-        idle
-          ? s.Disks.map((d) => [d.ID, d.Minutes])
-          : s.Links.map((l) => [l.Name, l.Enabled]),
-      ),
-    },
-  );
+  const [draft, edit, reset, dirty, base] = useField("power/wol", {
+    revision: s.Revision,
+    values: Object.fromEntries<boolean>(
+      s.Links.map((l) => [l.Name, l.Enabled]),
+    ),
+  });
   const { values } = draft;
   const revision = draft.revision || s.Revision;
-  function set(id: string, value: number | boolean) {
+  function set(id: string, value: boolean) {
     edit({ ...draft, values: { ...values, [id]: value } });
   }
   const changes: Change[] = [];
-  const timers: Record<string, number> = {};
-  const labels: string[] = [];
   for (const [ID, value] of Object.entries(values)) {
     if (value === base.values[ID]) continue;
-    if (typeof value === "number") {
-      const disk = s.Disks.find((d) => d.ID === ID);
-      timers[ID] = value;
-      labels.push(
-        (disk?.Name || ID) +
-          "　" +
-          base.values[ID] +
-          " → " +
-          value +
-          t(" 分钟"),
-      );
-    } else
-      changes.push({
-        body: { Action: "wol", Revision: revision, ID, Enable: value },
-        summary: ID + " — " + (value ? t("开启") : t("停用")),
-      });
-  }
-  if (labels.length)
+
     changes.push({
-      body: { Action: "idle", Revision: revision, Timers: timers },
-      summary: labels.join(", "),
-      feature: s.Installed ? "" : "idle",
+      body: { Action: "wol", Revision: revision, ID, Enable: value },
+      summary: ID + " — " + (value ? t("开启") : t("停用")),
     });
+  }
   return (
     <>
-      {idle && !!s.Disks.length && (
-        <div className="idle-row idle-head">
-          <span>{t("磁盘")}</span>
-          <span>{t("状态")}</span>
-          <span>{t("自动休眠")}</span>
-          <span>{t("空闲时间")}</span>
+      {s.Links.map((l) => (
+        <div className="setting-line" key={l.Name}>
+          {l.Name} {l.Supported ? "" : t("不支持或无法读取")}
+          <Switch
+            aria-label={l.Name + " WOL"}
+            disabled={disabled || !l.Supported}
+            checked={Boolean(values[l.Name] ?? l.Enabled)}
+            onChange={(e) => set(l.Name, e.currentTarget.checked)}
+          />
         </div>
-      )}
-      {idle
-        ? s.Disks.map((d) => (
-            <Idle
-              disabled={disabled}
-              key={d.ID}
-              d={d}
-              n={Number(values[d.ID] ?? d.Minutes)}
-              edit={(n) => set(d.ID, n)}
-            />
-          ))
-        : s.Links.map((l) => (
-            <div className="setting-line" key={l.Name}>
-              {l.Name} {l.Supported ? "" : t("不支持或无法读取")}
-              <Switch
-                aria-label={l.Name + " WOL"}
-                disabled={disabled || !l.Supported}
-                checked={Boolean(values[l.Name] ?? l.Enabled)}
-                onChange={(e) => set(l.Name, e.currentTarget.checked)}
-              />
-            </div>
-          ))}
+      ))}
       {dirty && (
         <ActionBar
           reset={reset}
@@ -326,60 +255,6 @@ function Devices({
         />
       )}
     </>
-  );
-}
-function Idle({
-  disabled,
-  d,
-  n,
-  edit,
-}: {
-  disabled: boolean;
-  d: Disk;
-  n: number;
-  edit: (n: number) => void;
-}) {
-  const { t, msg } = useLocale();
-  const [input, setInput] = useState<number | string>();
-  const [last, remember] = useState(d.Minutes || 30);
-  return (
-    <div className="idle-row">
-      <div>
-        <b>{d.Model}</b>
-        <small>/dev/{d.Name}</small>
-      </div>
-      <Badge color={d.State === "休眠" ? "blue" : "gray"}>{msg(d.State)}</Badge>
-      <Switch
-        label={t("自动休眠")}
-        aria-label={d.Name + " " + t("自动休眠")}
-        disabled={disabled}
-        checked={n > 0}
-        onChange={() => {
-          if (n) remember(n);
-          edit(n ? 0 : last);
-        }}
-      />
-      <NumberInput
-        step={10}
-        aria-label={d.Name + " " + t("空闲时间（分钟）")}
-        min={1}
-        clampBehavior="none"
-        max={1440}
-        disabled={disabled || !n}
-        suffix={t(" 分钟")}
-        value={input ?? (n || last)}
-        allowDecimal={false}
-        allowNegative={false}
-        onChange={(v) => {
-          setInput(v);
-          if (typeof v === "number" && v > 0 && v <= 1440) edit(v);
-        }}
-        onBlur={() => {
-          if (Number(input) > 1440) edit(1440);
-          setInput(undefined);
-        }}
-      />
-    </div>
   );
 }
 function SchedulePanel({ s, disabled, submit }: PanelProps) {

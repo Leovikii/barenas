@@ -128,7 +128,7 @@ func (s *State) handle(ctx context.Context, r Request) error {
 	found := 0
 	var args strings.Builder
 	for _, d := range disks {
-		if d.Type != "disk" || !idOK.MatchString(d.WWN) || strings.HasPrefix(d.Name, "nvme") || d.Transport == "sas" {
+		if d.Type != "disk" || !idOK.MatchString(d.WWN) || strings.HasPrefix(d.Name, "nvme") || d.Transport == "sas" || d.SystemDisk(disks) {
 			continue
 		}
 		rota, e := os.ReadFile("/sys/block/" + d.Name + "/queue/rotational")

@@ -19,9 +19,9 @@ async function main() {
       page.getByRole("button", { name, exact: true }).click();
     await click("创建并登录");
     await page.getByLabel("关闭引导").click();
-    await click("磁盘管理");
+    await click("存储管理");
     const observer = await page.context().newPage();
-    await observer.goto(url + "#spaces");
+    await observer.goto(url + "#storage/disks");
     const post = (path, data) =>
       page.request.post(url + "/api/v1/storage" + path, {
         headers: { Origin: url },
@@ -84,7 +84,8 @@ async function main() {
       await click("确认安装");
       const result = await r;
       assert(result.ok(), await result.text());
-      if (feature === "health") await dialog.waitFor({ state: "hidden" });
+      if (feature === "health")
+        await dialog.getByRole("button", { name: "刷新" }).waitFor();
       else
         await dialog
           .getByText(feature === "pool" ? "保存" : "预览", { exact: true })
@@ -92,8 +93,11 @@ async function main() {
       assert.deepEqual((await missing())[feature], []);
       console.log("PASS: installed", feature, packages);
     }
-    await page.getByRole("tab", { name: "SMART" }).click();
+    const smart = page.getByRole("button", { name: "SMART", exact: true });
+    await smart.first().click();
     await install("health");
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
     if (process.env.VM_NVME) {
       const nvme = (await rows()).filter(
         (d) => d.type === "disk" && d.tran === "nvme",
@@ -121,11 +125,14 @@ async function main() {
         assert.equal(h.mediaErrors, 0);
         assert.notEqual(h.temp, null);
         await page
-          .locator(".mantine-Paper-root")
-          .filter({ hasText: "/dev/" + disk.name })
-          .locator(".kv-row")
-          .filter({ hasText: expected })
+          .locator('[data-device="' + disk.name + '"]')
+          .getByText("SMART")
+          .click();
+        await dialog
+          .getByText(expected, { exact: true })
           .waitFor({ timeout: 30000 });
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({ state: "hidden" });
       }
       console.log("PASS: NVMe normal and warning");
     }
@@ -183,15 +190,12 @@ async function main() {
         part.fstype,
       );
       assert.deepEqual(part.mountpoints, []);
-      await page
-        .locator('[data-device="' + disk.name + '"]')
-        .getByRole("button", { name: "存储空间" })
-        .click();
+
       await mount(part, target);
       assert.equal(part?.fstype, i === 1 ? "xfs" : "ext4");
       assert.equal(part.pkname, disk.name);
       await observer
-        .locator('[data-device="' + part.name + '"]')
+        .locator('[data-device="' + disk.name + '"]')
         .getByText(new RegExp(target))
         .waitFor({ timeout: 15000 });
       console.log("PASS: format", part.fstype);
@@ -212,7 +216,7 @@ async function main() {
         ).status(),
         409,
       );
-      const panel = page.locator('[data-device="' + part.name + '"]');
+      const panel = page.locator('[data-device="' + disk.name + '"]');
       await panel.getByText("卸载", { exact: true }).click();
 
       await submit("确认卸载");
@@ -237,18 +241,14 @@ async function main() {
       }
       await mount(part, target);
       console.log("PASS: remount", part.fstype);
-      await click("磁盘管理");
+      await click("存储管理");
     }
     async function mount(part, target) {
-      await click("＋ 新建存储空间");
-      await editor
-        .getByLabel("磁盘", { exact: true })
-        .filter({ visible: true })
-        .first()
-        .click();
       await page
-        .getByRole("option", { name: new RegExp("/dev/" + part.name) })
+        .locator('[data-device="' + part.pkname + '"]')
+        .getByRole("button", { name: "挂载", exact: true })
         .click();
+      assert.equal(await editor.getByRole("combobox").count(), 0);
       await page.getByLabel("挂载目录").fill(target);
       await submit("保存");
       await dialog.waitFor({ state: "hidden" });
@@ -257,52 +257,24 @@ async function main() {
         part.uuid,
       );
     }
-    async function createPool(mixed = false) {
-      await click("＋ 新建存储空间");
-      await editor.getByText("合并", { exact: true }).click();
-
-      await editor.getByText("/srv/data1", { exact: true }).click();
-      if (mixed) {
-        await editor.getByText(new RegExp("/dev/" + second.name)).click();
-        await editor.getByLabel(/成员挂载点/).fill("/srv/data2");
-        await install("pool");
-        const target = "/srv/failure";
-        const failed = await post("", {
-          action: "create",
-          fs: "mergerfs",
-          id: target,
-          target,
-          pool: {
-            target,
-            policy: "epmfs",
-            minimum: 0,
-            members: ["/srv/data1", "/srv/data2"],
-            mounts: [
-              {
-                name: second.name,
-                id: second.uuid,
-                fs: second.fstype,
-                size: second.size,
-                action: "mount",
-                target: "/srv/data2",
-              },
-            ],
-          },
-        });
-
-        assert.equal(failed.status(), 409);
-        assert.match((await failed.json()).error, /已回滚/);
-        const diskRows = await rows();
-        assert(diskRows.some((d) => d.mountpoints.includes("/srv/data1")));
-        assert(!diskRows.some((d) => d.mountpoints.includes("/srv/data2")));
-        console.log("PASS: mixed merge rollback preserved existing mount");
-      } else await editor.getByText("/srv/data2", { exact: true }).click();
+    const mergedTab = page.getByRole("tab", { name: "合并存储" });
+    await mergedTab.click();
+    assert(
+      await page.getByRole("button", { name: "＋ 新建合并" }).isDisabled(),
+    );
+    await page.getByRole("tab", { name: "物理磁盘" }).click();
+    await mount(second, "/srv/data2");
+    await mergedTab.click();
+    async function createPool() {
+      await click("＋ 新建合并");
+      for (const path of ["/srv/data1", "/srv/data2"])
+        await editor.getByText(path, { exact: true }).click();
       await editor.getByLabel("最小剩余空间").fill("0");
       await install("pool");
       await submit("保存");
       await dialog.waitFor({ state: "hidden" });
     }
-    await createPool(true);
+    await createPool();
     const [pool] = await (
       await page.request.get(url + "/api/v1/storage/pools")
     ).json();
@@ -326,13 +298,21 @@ async function main() {
       },
     });
     assert.equal(res.status(), 409);
+    await page.getByRole("tab", { name: "物理磁盘" }).click();
+    const card = page.locator('[data-device="' + member.pkname + '"]');
+    await card.getByRole("progressbar").waitFor();
+    await card.getByRole("button", { name: "卸载" }).click();
+    await click("确认卸载");
+    await dialog.getByText("/srv/pool", { exact: true }).waitFor();
+    await click("前往合并存储");
+    await page.waitForURL("**/#storage/merged");
     console.log("PASS: member protected");
     console.log("PASS: pool created");
     await click("编辑");
     await editor.getByText("/srv/data2", { exact: true }).click();
     await submit("保存");
     await dialog.waitFor({ state: "hidden" });
-    await page.getByText("/srv/data2", { exact: true }).waitFor();
+    assert.equal(await page.locator(".pool-member").count(), 1);
     console.log("PASS: pool updated");
     await click("解除合并");
 

@@ -4,17 +4,16 @@
 
 ## 导航
 
-| 分组 | 页面 | English | 顶部标签 |
-| --- | --- | --- | --- |
-| — | 总览 | Overview | — |
-| 存储 Storage | 磁盘管理 | Disks | 物理磁盘 Physical disks / SMART |
-| | 存储空间 | Storage spaces | — |
-| 服务 Services | 文件共享 | File sharing | 共享目录 Shares / 用户 Users |
-| | Docker | Docker | — |
-| 电源 Power | 电源策略 | Power policy | 硬盘休眠 Disk standby / 定时开关机 Auto power / 网络唤醒 Wake-on-LAN |
-| | UPS | UPS | — |
-| 系统 System | 系统设置 | Settings | 常规设置 General / 系统维护 Maintenance |
-| | 系统日志 | System logs | — |
+侧栏无分组标题，平铺六个一级页面：
+
+| 页面 | English | 顶部标签 |
+| --- | --- | --- |
+| 总览 | Overview | — |
+| 存储管理 | Storage | 物理磁盘 Physical disks / 合并存储 Merged storage |
+| 文件共享 | File sharing | 共享目录 Shares / 用户 Users |
+| Docker | Docker | — |
+| 电源管理 | Power | UPS UPS / 定时开关机 Auto power / 网络唤醒 Wake-on-LAN |
+| 系统设置 | Settings | 常规设置 General / 系统维护 Maintenance / 系统日志 System logs |
 
 ## 控件与状态
 
@@ -35,11 +34,13 @@
 | 启动 / 停止 / 重启 | Start / Stop / Restart | 改变当前运行状态 |
 | 运行中 / 已停止 | Running / Stopped | Docker 和 Samba 服务开关联动开机启动 |
 | 独立 / 合并 / 合并成员 | Independent / Merged / Merged members | 已挂载文件系统、mergerfs 入口及底层成员 |
-| 新建存储空间 | New storage space | 选择独立挂载或挂载并合并 |
+| 新建合并 | New merged storage | 仅选择已挂载的独立卷创建 mergerfs 合并池 |
+| 休眠日志 | Standby logs | 从物理磁盘快捷跳转至系统日志并筛选 hd-idle |
 | 重映射扇区 / 待处理扇区 / 不可校正扇区 | Reallocated sectors / Pending sectors / Uncorrectable sectors | SATA SMART 05、C5、C6 |
 | 挂载点 / 挂载 / 卸载 | Mount point / Mount / Unmount | 卸载卷不删除文件 |
 | 已挂载 / 未挂载 | Mounted / Unmounted | 按实际挂载显示 |
 | Windows 网络发现 | Windows network discovery | 随 Samba 启停 |
+| 子目录（选填） | Subfolder (optional) | 留空时共享所选挂载根目录 |
 | 解除共享 | Stop sharing | 仅移除共享定义，保留目录和文件 |
 | 解除合并 | Unmerge | 保留各成员挂载和原有文件 |
 | UPS 低电量告警 | UPS low battery alert | 默认项，仅使用 NUT 原生保护 |

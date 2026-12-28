@@ -7,11 +7,11 @@ import {
   notify,
 } from "./feedback";
 import { useAction } from "./Components";
-import { status } from "./Components";
+import { readPower, type Disk } from "./Power";
 import { usePools, useServices, memberPaths, type Pool } from "./spaces";
 import { useLocale } from "./locale";
-import { useField, useMemory, PageActions } from "./draft";
-import { useEffect, useRef, useState } from "react";
+import { useField, useMemory } from "./draft";
+import { useState } from "react";
 import {
   Button,
   Checkbox,
@@ -25,9 +25,9 @@ import {
   Paper,
   Stack,
   Tabs,
-  SegmentedControl,
+  Switch,
 } from "@mantine/core";
-import { useIsFetching, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Failure, call, queries, refreshStorage } from "./api";
 import { size } from "./size";
 
@@ -97,13 +97,16 @@ function parseDevices(rows: unknown): Device[] {
 }
 
 type Props = {
-  navigate: (page: "spaces" | "shares" | "docker") => void;
-  page: "storage" | "spaces";
+  navigate: (
+    page: "storage" | "shares" | "docker" | "settings",
+    section?: string,
+    source?: "idle",
+  ) => void;
+  page: "disks" | "merged";
   online: boolean;
 };
-type PlanPool = Pool & { mounts?: Volume[] };
 type Volume = {
-  pool?: PlanPool;
+  pool?: Pool;
   action: "format" | "mount" | "unmount" | "create" | "update" | "delete";
   name: string;
   id: string;
@@ -111,46 +114,6 @@ type Volume = {
   fs: string;
   target: string;
 };
-function HealthTools({ online }: { online: boolean }) {
-  const count = useIsFetching({ queryKey: ["storage", "health"] });
-  const last = useRef(0);
-  useEffect(() => {
-    if (!count && last.current)
-      void queries.invalidateQueries({ queryKey: ["storage", "services"] });
-    last.current = count;
-  }, [count]);
-  const { t, msg } = useLocale();
-  const { data, error } = useQuery({
-    queryKey: ["components"],
-    queryFn: status,
-    staleTime: 0,
-  });
-  const [failure, report] = useState("");
-  const review = useAction(online);
-  async function check() {
-    report("");
-    try {
-      const refresh = () =>
-        queries.invalidateQueries({ queryKey: ["storage", "health"] });
-      await review.run(["health"], refresh, refresh);
-    } catch (e) {
-      report((e as Error).message);
-    }
-  }
-  return (
-    <>
-      {(error || failure) && (
-        <Alert color="red">{msg(error?.message || failure)}</Alert>
-      )}
-      {data && !data.Installed.smartmontools && (
-        <Button disabled={!online || review.busy} onClick={check}>
-          {t("安装 smartmontools")}
-        </Button>
-      )}
-      {review.modal()}
-    </>
-  );
-}
 function asVolume(d: Device): Volume {
   const path = d.mountpoints[0];
   return {
@@ -165,7 +128,7 @@ function asVolume(d: Device): Volume {
 export default function Storage({ page, online, navigate }: Props) {
   const { t, msg } = useLocale();
   const [selected, select] = useMemory<Volume | undefined>(
-    page + "/selection",
+    "storage/" + page + "/selection",
     undefined,
   );
 
@@ -174,6 +137,21 @@ export default function Storage({ page, online, navigate }: Props) {
     queryFn: devices,
     staleTime: 0,
   });
+  const { data: pools, error: poolError } = usePools();
+  const { data: services } = useServices();
+  const {
+    data: power,
+    error: powerError,
+    refetch,
+  } = useQuery({
+    queryKey: ["storage", "power"],
+    queryFn: readPower,
+    enabled: page === "disks",
+    staleTime: 0,
+  });
+  const review = useAction(online);
+  const [detail, show] = useState<{ smart: Device } | { idle: Disk }>();
+  const closeDetail = () => show(undefined);
   if (error) return <Alert color="red">{msg(error.message)}</Alert>;
   if (!data) return <LoadingState />;
   const disks = data.filter((d) => d.type === "disk");
@@ -188,12 +166,24 @@ export default function Storage({ page, online, navigate }: Props) {
           (d.mountpoints.length === 1 && d.mountpoints[0].startsWith("/srv/"))),
     )
     .map(asVolume);
+  const parent = (name: string) =>
+    data.find((d) => d.name === name)?.pkname || name;
+  const members = memberPaths(
+    (pools ?? []).filter((p) => p.target !== selected?.pool?.target),
+  );
+  const single = options.filter(
+    (v) => v.action === "unmount" && !members.has(v.target),
+  );
+  const partitions = (name: string) =>
+    options.filter((v) => parent(v.name) === name);
   const editor = (
     <VolumeEditor
       page={page}
       navigate={navigate}
-      model={disks.find((d) => d.name === selected?.name)?.model}
-      options={options}
+      model={disks.find((d) => d.name === parent(selected?.name ?? ""))?.model}
+      options={
+        page === "merged" ? single : partitions(parent(selected?.name ?? ""))
+      }
       volume={selected}
       close={() => select(undefined)}
       online={online}
@@ -201,137 +191,229 @@ export default function Storage({ page, online, navigate }: Props) {
   );
   return (
     <>
-      {editor}{" "}
-      {page === "spaces" ? (
-        <Spaces options={options} select={select} online={online} />
+      {editor}
+      {page === "merged" ? (
+        <Tabs.Panel value="merged">
+          {poolError ? (
+            <Alert color="red">{msg(poolError.message)}</Alert>
+          ) : !pools ? (
+            <LoadingState />
+          ) : (
+            <Spaces
+              options={options}
+              pools={pools}
+              services={services}
+              select={select}
+              online={online}
+            />
+          )}
+        </Tabs.Panel>
       ) : (
-        <>
-          <Tabs.Panel value="disks">
-            <Stack>
-              {!disks.length && <EmptyState>{t("未发现物理磁盘")}</EmptyState>}
-              {disks.map((d) => {
-                const partitions = data.filter((p) => p.pkname === d.name);
-                const volumes = partitions.length ? partitions : [d];
-                const paths = [
-                  ...new Set([
-                    ...d.mountpoints,
-                    ...volumes.flatMap((p) => p.mountpoints),
-                  ]),
-                ];
-                return (
-                  <Paper
-                    key={d.name}
-                    data-device={d.name}
-                    style={{ overflowWrap: "anywhere" }}
-                  >
-                    <Group justify="space-between" gap="xs">
-                      <Group gap="xs">
-                        <b>{d.model}</b>
-                        <Text size="sm" c="dimmed">
-                          /dev/{d.name}
-                        </Text>
-                      </Group>
-                      <b>{size(d.size)}</b>
-                    </Group>
-                    <Group mt="sm" gap="xs">
-                      <Badge size="md" color="blue">
-                        {volumes.length === 1
-                          ? volumes[0].fstype ||
-                            (d.canFormat ? t("空白") : t("文件系统未知"))
-                          : volumes.length + " " + t("分区")}
-                      </Badge>
-                      <Badge
-                        size="md"
-                        color={
-                          paths.length || d.blocked === "mounted"
-                            ? "green"
-                            : "gray"
-                        }
-                      >
-                        {paths.join(", ") ||
-                          (d.blocked === "mounted" ? t("已挂载") : t("未挂载"))}
-                      </Badge>
-                      {!d.canFormat && d.blocked !== "mounted" && (
-                        <Badge size="md" color="yellow">
-                          {msg(disabledReasons[d.blocked || ""] || "不支持")}
-                        </Badge>
-                      )}
-                    </Group>
-                    <Group mt="sm" justify="space-between" gap="xs">
-                      <Text size="xs" c="dimmed">
-                        WWN {d.wwn || "—"}
+        <Tabs.Panel value="disks">
+          {review.modal(
+            detail &&
+              ("smart" in detail
+                ? {
+                    title: "SMART",
+                    close: closeDetail,
+                    size: "lg",
+                    form: (
+                      <Smart
+                        disk={detail.smart}
+                        online={online}
+                        review={review}
+                      />
+                    ),
+                  }
+                : power
+                  ? {
+                      title: t("休眠"),
+                      size: "sm",
+                      close: closeDetail,
+                      form: (
+                        <Idle
+                          d={detail.idle}
+                          power={power}
+                          online={online}
+                          review={review}
+                          refresh={refetch}
+                          close={closeDetail}
+                        />
+                      ),
+                    }
+                  : undefined),
+          )}
+          {powerError && <Alert color="red">{msg(powerError.message)}</Alert>}
+          {power?.Installed && (
+            <Group justify="end" mb="md">
+              <Button
+                variant="default"
+                size="xs"
+                rightSection={<IconArrowRight size={15} />}
+                onClick={() => navigate("settings", "logs", "idle")}
+              >
+                {t("休眠日志")}
+              </Button>
+            </Group>
+          )}
+          <Stack>
+            {!disks.length && <EmptyState>{t("未发现物理磁盘")}</EmptyState>}
+            {disks.map((d) => {
+              const choices = partitions(d.name);
+              const timer = power?.Disks.find(
+                (x) => x.ID === d.wwn && x.Name === d.name,
+              );
+              const parts = data.filter((p) => p.pkname === d.name);
+              const volumes = parts.length ? parts : [d];
+              const paths = [
+                ...new Set([
+                  ...d.mountpoints,
+                  ...volumes.flatMap((p) => p.mountpoints),
+                ]),
+              ];
+              return (
+                <Paper
+                  key={d.name}
+                  data-device={d.name}
+                  style={{ overflowWrap: "anywhere" }}
+                >
+                  <Group justify="space-between" gap="xs">
+                    <Group gap="xs">
+                      <b>{d.model}</b>
+                      <Text size="sm" c="dimmed">
+                        /dev/{d.name}
                       </Text>
-                      <Group gap="xs" ml="auto">
-                        {d.blocked !== "system" &&
-                          (paths.some((p) => p.startsWith("/srv/")) ||
-                            volumes.some((p) =>
-                              options.some((o) => o.name === p.name),
-                            )) && (
-                            <Button
-                              variant="default"
-                              size="xs"
-                              rightSection={<IconArrowRight size={15} />}
-                              onClick={() => navigate("spaces")}
-                            >
-                              {t("存储空间")}
-                            </Button>
-                          )}
+                    </Group>
+                    <b>{size(d.size)}</b>
+                  </Group>
+                  <Group mt="sm" gap="xs">
+                    <Badge size="md" color="blue">
+                      {volumes.length === 1
+                        ? volumes[0].fstype ||
+                          (d.canFormat ? t("空白") : t("文件系统未知"))
+                        : volumes.length + " " + t("分区")}
+                    </Badge>
+                    <Badge
+                      size="md"
+                      color={
+                        paths.length || d.blocked === "mounted"
+                          ? "green"
+                          : "gray"
+                      }
+                    >
+                      {paths.length
+                        ? t("已挂载") + " " + paths.join(", ")
+                        : d.blocked === "mounted"
+                          ? t("已挂载")
+                          : t("未挂载")}
+                    </Badge>
+                    {timer && (
+                      <Badge color="gray">
+                        {timer.State === "休眠"
+                          ? t("待机")
+                          : timer.Minutes
+                            ? t("休眠") + " " + timer.Minutes + t(" 分钟")
+                            : t("不休眠")}
+                      </Badge>
+                    )}
+                  </Group>
+                  {services?.Volumes.filter((v) => paths.includes(v.Path)).map(
+                    (v) => (
+                      <div key={v.Path}>
+                        {paths.length > 1 && <small>{v.Path}</small>}
+                        <Capacity {...v} />
+                      </div>
+                    ),
+                  )}
+                  <Group mt="sm" justify="space-between" gap="xs">
+                    <Text size="xs" c="dimmed">
+                      WWN {d.wwn || "—"}{" "}
+                      {!d.canFormat &&
+                        d.blocked !== "mounted" &&
+                        msg(disabledReasons[d.blocked || ""] || "不支持")}
+                    </Text>
+                    <Group gap="xs" ml="auto">
+                      {d.blocked !== "system" && choices.length > 0 && (
                         <Button
                           variant="default"
                           size="xs"
-                          disabled={!online || !d.canFormat}
-                          onClick={() =>
-                            select({
-                              name: d.name,
-                              size: d.size,
-                              id: d.wwn,
-                              action: "format",
-                              fs: "",
-                              target: "",
-                            })
-                          }
+                          disabled={!online}
+                          onClick={() => select(choices[0])}
                         >
-                          {t("格式化")}
+                          {choices.some((v) => v.action !== choices[0].action)
+                            ? t("挂载或卸载")
+                            : choices[0].action === "mount"
+                              ? t("挂载")
+                              : t("卸载")}
                         </Button>
-                      </Group>
+                      )}
+                      {timer && (
+                        <Button
+                          size="xs"
+                          variant="default"
+                          onClick={() => show({ idle: timer })}
+                        >
+                          {t("休眠")}
+                        </Button>
+                      )}
+                      {d.wwn && ["sata", "nvme"].includes(d.tran) && (
+                        <Button
+                          size="xs"
+                          variant="default"
+                          disabled={!online}
+                          onClick={() => show({ smart: d })}
+                        >
+                          SMART
+                        </Button>
+                      )}
+                      <Button
+                        variant="default"
+                        size="xs"
+                        disabled={!online || !d.canFormat}
+                        onClick={() =>
+                          select({
+                            name: d.name,
+                            size: d.size,
+                            id: d.wwn,
+                            action: "format",
+                            fs: "",
+                            target: "",
+                          })
+                        }
+                      >
+                        {t("格式化")}
+                      </Button>
                     </Group>
-                    {volumes.length > 1 &&
-                      volumes.map((p) => (
-                        <div className="member-row" key={p.name}>
-                          <span>/dev/{p.name}</span>
-                          <span>{size(p.size)}</span>
-                          <span>{p.fstype || t("未知")}</span>
-                          <span>{p.mountpoints.join(", ") || t("未挂载")}</span>
-                        </div>
-                      ))}
-                  </Paper>
-                );
-              })}
-            </Stack>
-          </Tabs.Panel>
-          <Tabs.Panel value="smart">
-            <Stack>
-              <HealthTools online={online} />
-              {disks.length ? (
-                disks.map((d) => <Disk key={d.name} disk={d} />)
-              ) : (
-                <EmptyState>{t("未发现物理磁盘")}</EmptyState>
-              )}
-            </Stack>
-          </Tabs.Panel>
-        </>
+                  </Group>
+                </Paper>
+              );
+            })}
+          </Stack>
+        </Tabs.Panel>
       )}
     </>
   );
 }
-function Disk({ disk }: { disk: Device }) {
+function Smart({
+  disk,
+  online,
+  review,
+}: {
+  disk: Device;
+  online: boolean;
+  review: ReturnType<typeof useAction>;
+}) {
   const { t, msg, locale } = useLocale();
   const { name, wwn, tran } = disk;
-  const supported = !!wwn && ["sata", "nvme"].includes(tran);
-  const { data: h, error } = useQuery({
+  const [failure, report] = useState("");
+  const {
+    data: h,
+    error,
+    refetch,
+    isFetching,
+  } = useQuery({
     queryKey: ["storage", "health", name, wwn],
-    enabled: supported,
-    staleTime: 60000,
+    staleTime: 0,
     queryFn: async () => {
       const h = await call("health?" + new URLSearchParams({ name, wwn }));
       if (
@@ -358,14 +440,10 @@ function Disk({ disk }: { disk: Device }) {
       return h;
     },
   });
-  const state = !supported
-    ? "未识别"
-    : error
-      ? error.message
-      : (h?.state ?? "读取中");
+  const state = error ? error.message : (h?.state ?? "读取中");
   const temp = h?.temp == null ? "—" : h.temp + " °C";
   return (
-    <Paper>
+    <Stack>
       <div className="card-head">
         <b>
           {disk.model} /dev/{name}
@@ -438,7 +516,136 @@ function Disk({ disk }: { disk: Device }) {
           </small>
         </>
       )}
-    </Paper>
+      {failure && <Alert color="red">{msg(failure)}</Alert>}
+      <Group justify="end">
+        {state === "未安装 smartmontools" ? (
+          <Button
+            disabled={!online || review.busy}
+            onClick={async () => {
+              try {
+                const refresh = async () => {
+                  await refetch();
+                };
+                await review.run(["health"], refresh, refresh);
+              } catch (e) {
+                report((e as Error).message);
+              }
+            }}
+          >
+            {t("安装 smartmontools")}
+          </Button>
+        ) : (
+          <Button
+            disabled={!online}
+            loading={isFetching}
+            onClick={() => void refetch()}
+          >
+            {t("刷新")}
+          </Button>
+        )}
+      </Group>
+    </Stack>
+  );
+}
+function Idle({
+  review,
+  d,
+  power,
+  online,
+  refresh,
+  close,
+}: {
+  review: ReturnType<typeof useAction>;
+  d: Disk;
+  power: Awaited<ReturnType<typeof readPower>>;
+  online: boolean;
+  refresh: () => Promise<unknown>;
+  close: () => void;
+}) {
+  const { t, msg } = useLocale();
+  const [revision, setRevision] = useState(power.Revision);
+  const [enabled, toggle] = useState(d.Minutes > 0);
+  const [minutes, set] = useState<string | number>(d.Minutes || 30);
+  const [error, report] = useState("");
+  const conflict =
+    revision !== power.Revision || !power.Disks.some((x) => x.ID === d.ID);
+  const value = enabled ? minutes : 0;
+  async function apply() {
+    report("");
+    try {
+      await review.run(
+        power.Installed ? [] : ["idle"],
+        async () => {
+          const Timers = Object.fromEntries(
+            power.Disks.map((x) => [x.ID, x.ID === d.ID ? value : x.Minutes]),
+          );
+          await call(
+            "power",
+            "POST",
+            { Action: "idle", Revision: revision, Timers },
+            true,
+          );
+          await refresh();
+          close();
+        },
+        async () => {
+          const latest = queries.getQueryData<typeof power>([
+            "storage",
+            "power",
+          ]);
+          if (latest?.Installed) setRevision(latest.Revision);
+        },
+      );
+    } catch (e) {
+      report((e as Error).message);
+    }
+  }
+  return (
+    <Stack>
+      <b>
+        {d.Model} /dev/{d.Name}
+      </b>
+      <Switch
+        label={t("自动休眠")}
+        checked={enabled}
+        disabled={review.busy}
+        onChange={(e) => toggle(e.currentTarget.checked)}
+      />
+      <NumberInput
+        label={t("空闲时间（分钟）")}
+        step={10}
+        min={0}
+        max={1440}
+        allowDecimal={false}
+        allowNegative={false}
+        disabled={!enabled || review.busy}
+        value={minutes}
+        onChange={set}
+      />
+      {(conflict || error) && (
+        <Alert color="red">
+          {conflict ? t("配置已变化，请重新打开") : msg(error)}
+        </Alert>
+      )}
+      <Group justify="end">
+        <Button disabled={review.busy} variant="default" onClick={close}>
+          {t("取消")}
+        </Button>
+        <Button
+          disabled={
+            !online ||
+            conflict ||
+            value === d.Minutes ||
+            typeof value !== "number" ||
+            value > 1440
+          }
+          loading={review.busy}
+          onClick={apply}
+        >
+          {t("应用")}
+        </Button>
+      </Group>
+    </Stack>
   );
 }
 function merged(action: Volume["action"], pool: Pool): Volume {
@@ -452,14 +659,6 @@ function merged(action: Volume["action"], pool: Pool): Volume {
     size: 0,
   };
 }
-const blank: Volume = {
-  action: "mount",
-  name: "",
-  fs: "",
-  size: 0,
-  target: "/srv/",
-  id: "",
-};
 function policyName(policy: string) {
   return policy === "epmfs"
     ? "已有目录中剩余空间最多"
@@ -468,20 +667,20 @@ function policyName(policy: string) {
       : policy;
 }
 function Spaces({
+  pools,
+  services,
   options,
   select,
   online,
 }: {
+  pools: Pool[];
+  services: ReturnType<typeof useServices>["data"];
   options: Volume[];
 
   select: (v: Volume) => void;
   online: boolean;
 }) {
   const { t, msg } = useLocale();
-  const { data: pools, error } = usePools();
-  const { data: services } = useServices();
-  if (error) return <Alert color="red">{msg(error.message)}</Alert>;
-  if (!pools) return <LoadingState />;
   const members = memberPaths(pools);
   const mounted = options.filter((v) => v.action === "unmount");
   const single = mounted.filter((v) => !members.has(v.target));
@@ -491,20 +690,35 @@ function Spaces({
   }
   return (
     <Stack>
-      <PageActions>
-        <Button disabled={!online} onClick={() => select(blank)}>
-          ＋ {t("新建存储空间")}
+      <Group justify="end">
+        <Button
+          disabled={!online || single.length < 2}
+          onClick={() =>
+            select(
+              merged("create", {
+                target: "/srv/pool",
+                members: [],
+                policy: "epmfs",
+                minimum: 4,
+                revision: "",
+                mounted: false,
+              }),
+            )
+          }
+        >
+          ＋ {t("新建合并")}
         </Button>
-      </PageActions>
-      {!pools.length && !single.length && (
-        <EmptyState>{t("暂无存储空间")}</EmptyState>
+      </Group>
+      {single.length < 2 && (
+        <EmptyState>
+          {t("至少需要 2 个已挂载存储卷，请先在物理磁盘中挂载")}
+        </EmptyState>
       )}
       {pools.map((p) => (
         <Paper key={p.target} style={{ overflowWrap: "anywhere" }}>
           <div className="card-head">
             <b>{p.target}</b>
             <Group gap="xs">
-              <Badge color="blue">{t("合并")}</Badge>
               <Badge color={p.mounted ? "green" : "yellow"}>
                 {p.mounted ? t("已挂载") : t("未挂载")}
               </Badge>
@@ -516,9 +730,6 @@ function Spaces({
             <small>{t("请先恢复成员挂载和合并空间")}</small>
           )}
           <Group mt="sm" gap="xs">
-            <b>
-              {t("成员")} ({p.members.length})
-            </b>
             <Badge color="gray">{msg(policyName(p.policy))}</Badge>
             <Badge color="blue">
               {t("保留")} ≥ {p.minimum} GiB
@@ -535,6 +746,9 @@ function Spaces({
             );
           })}
           <Group mt="md">
+            <Text size="sm" c="dimmed" mr="auto">
+              {p.members.length} {t("成员")}
+            </Text>
             {(["update", "delete"] as const).map((a) => (
               <Button
                 key={a}
@@ -546,32 +760,6 @@ function Spaces({
               </Button>
             ))}
           </Group>
-        </Paper>
-      ))}
-      {single.map((v) => (
-        <Paper
-          key={v.target}
-          data-device={v.name}
-          style={{ overflowWrap: "anywhere" }}
-        >
-          <div className="card-head">
-            <b>{v.target}</b>
-            <Group gap="xs">
-              <Badge color="blue">{t("独立")}</Badge>
-              <Badge color="green">{t("已挂载")}</Badge>
-              <span>{v.fs}</span>
-              <span>/dev/{v.name}</span>
-            </Group>
-          </div>
-          {capacity(v.target)}
-          <Button
-            mt="md"
-            variant="default"
-            disabled={!online}
-            onClick={() => select(v)}
-          >
-            {t("卸载")}
-          </Button>
         </Paper>
       ))}
     </Stack>
@@ -595,10 +783,7 @@ function VolumeEditor({
   online: boolean;
 }) {
   const { t, msg } = useLocale();
-  const [draft, setPlan, reset, dirty] = useField(
-    page === "storage" ? "storage/disks" : "spaces",
-    volume,
-  );
+  const [draft, setPlan, reset, dirty] = useField("storage/" + page, volume);
   const [preview, setPreview] = useState<{ token: string; layout: Device[] }>();
   const token = preview?.token;
   const [blocks, setBlocks] = useState<Failure["blocks"]>([]);
@@ -621,17 +806,10 @@ function VolumeEditor({
 
   const format = plan.action === "format",
     unmount = plan.action === "unmount";
-  const creating = volume.action === "mount";
+  const creating = volume.action === "create";
   const pool = plan.pool;
-  const free = options.filter((v) => v.action === "mount");
-  const pending = pool?.mounts ?? [];
-  const selected = pending.map((m) => m.target);
-  const existing =
-    pool?.members.slice(0, pool.members.length - pending.length) ?? [];
-  function updateMounts(mounts: Volume[]) {
-    change({ mounts, members: [...existing, ...mounts.map((m) => m.target)] });
-  }
-  const change = (patch: Partial<PlanPool>) => {
+  const existing = pool?.members ?? [];
+  const change = (patch: Partial<Pool>) => {
     if (pool)
       setPlan({
         ...plan,
@@ -641,7 +819,7 @@ function VolumeEditor({
       });
   };
   const title = creating
-    ? t("新建存储空间")
+    ? t("新建合并")
     : plan.action === "update"
       ? t("编辑合并空间")
       : plan.action === "delete"
@@ -704,7 +882,9 @@ function VolumeEditor({
       pool.members.length > 32 ||
       pool.members.includes(pool.target) ||
       new Set(pool.members).size !== pool.members.length ||
-      pool.members.some((m) => !valid(m)) ||
+      pool.members.some(
+        (m) => !valid(m) || !options.some((v) => v.target === m),
+      ) ||
       !Number.isFinite(pool.minimum) ||
       pool.minimum < 0 ||
       pool.minimum > 1048576);
@@ -717,51 +897,33 @@ function VolumeEditor({
   }
   const form = (
     <Stack inert={busy} style={{ overflowWrap: "anywhere" }}>
-      {creating && (
-        <>
-          <SegmentedControl
-            fullWidth
-            disabled={busy}
-            value={pool ? "merged" : "single"}
-            data={[
-              { label: t("独立"), value: "single" },
-              { label: t("合并"), value: "merged" },
-            ]}
-            onChange={(mode) =>
-              setPlan(
-                mode === "single"
-                  ? blank
-                  : merged("create", {
-                      target: "/srv/pool",
-                      members: [],
-                      policy: "epmfs",
-                      minimum: 4,
-                      revision: "",
-                      mounted: false,
-                    }),
-              )
+      {!format && !pool && options.length > 1 && (
+        <Select
+          label={t("分区")}
+          disabled={busy}
+          allowDeselect={false}
+          value={plan.name}
+          data={options.map((v) => ({
+            value: v.name,
+            label:
+              "/dev/" +
+              v.name +
+              "  " +
+              v.fs +
+              "  " +
+              size(v.size) +
+              "  " +
+              (v.action === "mount" ? t("挂载") : t("卸载") + " " + v.target),
+          }))}
+          onChange={(name) => {
+            const item = options.find((v) => v.name === name);
+            if (item) {
+              setBlocks([]);
+              setError("");
+              setPlan(item);
             }
-          />
-          {!pool && (
-            <Select
-              label={t("磁盘")}
-              disabled={busy}
-              allowDeselect={false}
-              value={plan.name || null}
-              data={free.map((v) => ({
-                label: "/dev/" + v.name + " — " + v.fs + " — " + size(v.size),
-                value: v.name,
-              }))}
-              onChange={(name) => {
-                const disk = free.find((v) => v.name === name);
-                if (disk) setPlan({ ...disk, target: plan.target });
-              }}
-            />
-          )}
-          {((!pool && !free.length) || (pool && !options.length)) && (
-            <small>{t("没有可用的文件系统")}</small>
-          )}
-        </>
+          }}
+        />
       )}
       {pool ? (
         <>
@@ -784,71 +946,19 @@ function VolumeEditor({
               <Checkbox.Group
                 label={t("成员")}
                 value={existing}
-                onChange={(members) =>
-                  change({ members: [...members, ...selected] })
-                }
+                onChange={(members) => change({ members })}
               >
                 <Stack gap="xs" mt="sm">
-                  {options
-                    .filter((v) => v.action === "unmount")
-                    .map(({ target: path }) => (
-                      <Checkbox
-                        key={path}
-                        label={path}
-                        value={path}
-                        disabled={busy}
-                      />
-                    ))}
+                  {options.map(({ target: path }) => (
+                    <Checkbox
+                      key={path}
+                      label={path}
+                      value={path}
+                      disabled={busy}
+                    />
+                  ))}
                 </Stack>
               </Checkbox.Group>
-              {creating &&
-                free.map((v) => {
-                  const checked = pending.find((m) => m.name === v.name);
-                  return (
-                    <Stack gap="xs" key={v.name}>
-                      <Checkbox
-                        disabled={busy}
-                        checked={!!checked}
-                        label={
-                          "/dev/" + v.name + " — " + v.fs + " — " + size(v.size)
-                        }
-                        onChange={() =>
-                          updateMounts(
-                            checked
-                              ? pending.filter((m) => m !== checked)
-                              : [...pending, v],
-                          )
-                        }
-                      />
-                      {checked && (
-                        <TextInput
-                          label={t("成员挂载点") + " — " + v.name}
-                          error={
-                            !valid(checked.target)
-                              ? t(
-                                  "/srv/ 后接 1–48 位字母、数字或下划线，以字母或数字开头",
-                                )
-                              : undefined
-                          }
-                          disabled={busy}
-                          value={checked.target}
-                          onChange={(e) =>
-                            updateMounts(
-                              pending.map((m) =>
-                                m === checked
-                                  ? {
-                                      ...m,
-                                      target: e.currentTarget.value,
-                                    }
-                                  : m,
-                              ),
-                            )
-                          }
-                        />
-                      )}
-                    </Stack>
-                  );
-                })}
               <Select
                 label={t("创建策略")}
                 data={[
@@ -1001,6 +1111,19 @@ function VolumeEditor({
               ))}
           </Stack>
           <Group gap="xs" mt="sm">
+            {blocks.some((b) => b.code === "pool") && (
+              <Button
+                variant="default"
+                size="xs"
+                rightSection={<IconArrowRight size={15} />}
+                onClick={() => {
+                  cancel();
+                  navigate("storage", "merged");
+                }}
+              >
+                {t("前往合并存储")}
+              </Button>
+            )}
             {blocks.some((b) => b.code === "share") && (
               <Button
                 variant="default"
@@ -1056,7 +1179,7 @@ function VolumeEditor({
           disabled={
             !online ||
             (!danger &&
-              (!dirty ||
+              ((!dirty && plan.action !== "mount") ||
                 (format
                   ? !plan.fs
                   : !valid(plan.target) || (pool ? invalidPool : !plan.name))))

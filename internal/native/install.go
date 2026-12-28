@@ -18,10 +18,10 @@ type Group struct {
 
 var groups = []Group{
 	{"base", []string{"barenas", "systemd", "init-system-helpers", "util-linux"}},
-	{"storage", []string{"smartmontools", "fdisk", "xfsprogs", "e2fsprogs", "mergerfs"}},
+	{"storage", []string{"smartmontools", "fdisk", "xfsprogs", "e2fsprogs", "mergerfs", "hd-idle"}},
 	{"shares", []string{"samba", "wsdd2"}},
 	{"docker", []string{"docker-ce", "docker-ce-cli", "containerd.io", "docker-compose-plugin"}},
-	{"power", []string{"hd-idle", "ethtool", "nut-server", "nut-client", "iputils-ping"}},
+	{"power", []string{"nut-server", "nut-client", "ethtool", "iputils-ping"}},
 }
 
 type Status struct {

@@ -257,6 +257,21 @@ async function main() {
     await page.getByText("初始化清单").waitFor();
     assert(await page.getByRole("checkbox", { name: "Docker" }).isChecked());
     assert.deepEqual(probes, []);
+    for (const [name, hash] of [
+      ["系统组件", "settings/general"],
+      ["存储管理", "storage/disks"],
+      ["文件共享", "shares/dirs"],
+      ["Docker", "docker"],
+      ["电源管理", "power/ups"],
+    ]) {
+      await page
+        .locator(".content")
+        .getByRole("button", { name, exact: true })
+        .click();
+      await page.waitForURL("**/#" + hash);
+      await page.goBack();
+      await page.getByText("初始化清单").waitFor();
+    }
     await page.getByLabel("关闭引导").click();
     await page.getByRole("button", { name: "系统设置", exact: true }).click();
     const choices = page.getByRole("checkbox");
@@ -369,13 +384,11 @@ async function main() {
     await en.getByRole("dialog").waitFor({ state: "hidden" });
     await en.getByRole("button", { name: "Reset", exact: true }).click();
     for (const title of [
-      "Disks",
-      "Storage spaces",
+      "Storage",
       "File sharing",
       "Docker",
-      "Power policy",
-      "UPS",
-      "System logs",
+      "Power",
+      "Settings",
     ]) {
       await en.getByRole("button", { name: "Open navigation" }).click();
       await en
@@ -395,7 +408,7 @@ async function main() {
         true,
         title,
       );
-      if (title === "Power policy")
+      if (title === "Power")
         await en.screenshot({ path: "build/en-power.png" });
     }
     await english.close();
@@ -439,7 +452,7 @@ async function main() {
     console.log("PASS shared samples at 256 Kibit/s", common.length);
     console.log(browser.version());
     const cdp = networks[0];
-    for (const name of ["系统日志", "总览"]) {
+    for (const name of ["系统设置", "总览"]) {
       await page.getByRole("button", { name, exact: true }).click();
       await page
         .getByRole("heading", { name, exact: true, level: 1 })
@@ -579,7 +592,7 @@ async function main() {
         },
       });
     });
-    await visit("磁盘管理");
+    await visit("存储管理");
     await page.locator('[data-device="sda"]').waitFor();
     assert.equal(await page.locator(".device-head, .device-row").count(), 0);
     assert.equal(
@@ -587,16 +600,19 @@ async function main() {
       0,
     );
     assert.equal(healthReads, 0);
-    await tab("SMART").click();
+    await button("SMART").click();
+    await page.getByRole("dialog").waitFor();
     await page.getByText("上次采样", { exact: false }).waitFor();
     assert.equal(await page.locator("details").count(), 0);
     await page.getByText("待处理扇区").waitFor();
     assert.equal(await page.getByText("不可校正扇区").count(), 0);
     await page.getByText("30 °C").waitFor();
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
     await visit("总览");
     assert.equal(await page.getByText(/上次检测休眠|挂载卷/).count(), 0);
     indirect = true;
-    await visit("磁盘管理");
+    await visit("存储管理");
     await page.getByText("已挂载", { exact: true }).waitFor();
     assert(
       await page
@@ -606,15 +622,20 @@ async function main() {
           el.closest(".mantine-Badge-root").style.cssText.includes("green"),
         ),
     );
-    await tab("SMART").click();
+    await button("SMART").click();
+    await page.getByRole("dialog").waitFor();
     await page.getByText("30 °C").waitFor();
-    assert.equal(healthReads, 1);
+    await page.waitForTimeout(200);
+    assert.equal(healthReads, 2);
     for (const [value, display] of [
       [0, "0 °C"],
       [null, "—"],
     ]) {
       temp = value;
-      await button("刷新").click();
+      await page
+        .getByRole("dialog")
+        .getByRole("button", { name: "刷新" })
+        .click();
       await page.waitForFunction(
         (text) =>
           Array.from(document.querySelectorAll(".kv-row")).some(
@@ -623,7 +644,7 @@ async function main() {
         display,
       );
     }
-    assert.equal(healthReads, 3);
+    assert.equal(healthReads, 4);
     await page.unroute("**/api/v1/services");
     console.log(
       "PASS Celsius, zero, missing value, standby cache and explicit refresh",
@@ -633,11 +654,11 @@ async function main() {
       0,
     );
     assert.equal(selftests, 0);
-    await tab("物理磁盘").click();
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
     await page.locator('[data-device="sda"]').waitFor();
     assert(await button("格式化").first().isDisabled());
     await page.unroute("**/api/v1/storage");
-    await tab("SMART").click();
     await page
       .locator("[role=tabpanel]:visible")
       .getByText(/\/dev\/|未发现/)
@@ -652,14 +673,11 @@ async function main() {
     const buttons = page.getByRole("navigation").getByRole("button");
     const names = [
       "总览",
-      "磁盘管理",
-      "存储空间",
+      "存储管理",
       "文件共享",
       "Docker",
-      "电源策略",
-      "UPS",
+      "电源管理",
       "系统设置",
-      "系统日志",
     ];
     for (const width of [375, 1280]) {
       await page.setViewportSize({ width, height: 760 });
@@ -673,12 +691,7 @@ async function main() {
         await page.waitForSelector(".menu-toggle:focus");
       } else {
         assert.deepEqual(await buttons.allInnerTexts(), names);
-        assert.deepEqual(await page.locator(".group").allInnerTexts(), [
-          "存储",
-          "服务",
-          "电源",
-          "系统",
-        ]);
+        assert.equal(await page.locator("nav .group").count(), 0);
         await buttons.first().focus();
       }
       for (const name of names) {
@@ -742,7 +755,7 @@ async function main() {
           name,
         );
       }
-      console.log("PASS nine pages and tabs", width);
+      console.log("PASS six pages and tabs", width);
     }
     const power = {
       Auto: true,
@@ -798,63 +811,98 @@ async function main() {
       }
       return route.fulfill({ status: 204 });
     });
-    await visit("电源策略");
+    await visit("电源管理");
     await visit("系统设置");
     await page.locator("#language").selectOption("en");
-    await visit("Power policy");
-    await page.setViewportSize({ width: 375, height: 760 });
-    const firstDisk = page.getByRole("switch", {
-      name: "sda Automatic standby",
-    });
-    await firstDisk.press("Space");
-    await button("Reset").waitFor();
-    assert(
-      await button("Reset").evaluate(
-        (b) =>
-          b.getBoundingClientRect().bottom <= innerHeight &&
-          b.getBoundingClientRect().bottom > innerHeight - 100,
-      ),
+    const testVolumes = power.Disks.map((d) => ({
+      type: "disk",
+      name: d.Name,
+      wwn: d.ID,
+      model: d.Model,
+      tran: "sata",
+      pkname: "",
+      ro: false,
+      uuid: d.Name,
+      mountpoints: ["/srv/" + d.Name],
+      fstype: "ext4",
+      size: 4096,
+      canFormat: false,
+      blocked: "mounted",
+    }));
+    await page.route("**/api/v1/storage", (r) =>
+      r.fulfill({ json: testVolumes }),
     );
+    await visit("Storage");
+    await page.setViewportSize({ width: 375, height: 760 });
+    await page.waitForURL("**/#storage/disks");
+    const multi = {
+      ...testVolumes[0],
+      name: "sdc",
+      wwn: "multi",
+      uuid: "",
+      fstype: "",
+      mountpoints: [],
+      tran: "usb",
+    };
+    testVolumes.push(
+      multi,
+      ...[1, 2].map((i) => ({
+        ...multi,
+        type: "part",
+        name: "sdc" + i,
+        pkname: "sdc",
+        uuid: "part" + i,
+        fstype: "ext4",
+      })),
+    );
+    await button("Refresh").click();
+    const multiCard = page.locator('[data-device="sdc"]');
+    assert.equal(await multiCard.getByText("SMART").count(), 0);
+    await multiCard.getByRole("button", { name: "Mount", exact: true }).click();
+    const oneDialog = page.getByRole("dialog");
+    await oneDialog.waitFor();
+    assert.equal(await oneDialog.count(), 1);
+    await oneDialog.getByRole("combobox").click();
+    await page.getByRole("option", { name: /sdc2/ }).click();
+    await oneDialog.getByText("part2", { exact: true }).waitFor();
+    await button("Cancel").click();
+    await oneDialog.waitFor({ state: "hidden" });
+    await button("Standby").first().click();
+    const standby = page.getByRole("switch", { name: "Automatic standby" });
+    await standby.press("Space");
+    assert.equal(await standby.isChecked(), false);
     assert(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     );
-    await button("Reset").click();
-    assert(await firstDisk.isChecked());
+    await button("Cancel").click();
     await page.setViewportSize({ width: 1280, height: 760 });
     await visit("Settings");
     await page.locator("#language").selectOption("zh-CN");
-    await visit("电源策略");
-    const idle = page.getByRole("switch", { name: /自动休眠/ });
-    await idle.nth(1).waitFor();
-    const boxes = await idle.evaluateAll((items) =>
-      items.map((i) => i.getBoundingClientRect().x),
-    );
-    assert.equal(boxes[0], boxes[1]);
-    const minutes = page.getByLabel(/sda 空闲时间/);
-    await minutes.fill("");
-    assert(await minutes.evaluate((el) => el === document.activeElement));
-    await minutes.fill("0");
-    assert(await idle.first().isChecked());
-    await minutes.fill("35");
-    await minutes.blur();
-    await button("复位").click();
-    await idle.first().press("Space");
-    await idle.nth(1).press("Space");
+    await visit("存储管理");
+    await button("休眠").first().click();
+    await page.getByLabel("空闲时间（分钟）").fill("35");
+    await button("应用").click();
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    assert.deepEqual(writes.pop(), {
+      Action: "idle",
+      Revision: "d",
+      Timers: { sda: 35, sdb: 30 },
+    });
+    await button("休眠日志").click();
+    await page.waitForURL("**/#settings/logs");
     assert.equal(
-      await page
-        .locator("#policy-actions")
-        .getByRole("button", { name: "复位" })
-        .count(),
-      1,
+      await page.getByRole("combobox", { name: "日志来源" }).inputValue(),
+      "休眠与关机",
     );
-    await visit("总览");
-    await visit("电源策略");
-    await button("复位").click();
-    assert(await idle.first().isChecked());
-    assert(await idle.nth(1).isChecked());
-    assert.equal(writes.length, 0);
+    await page.reload();
+    await selected("系统日志");
+    assert.equal(
+      await page.getByRole("combobox", { name: "日志来源" }).inputValue(),
+      "休眠与关机",
+    );
+    await visit("电源管理");
     await tab("定时开关机").click();
     await page.getByLabel("连续空闲（分钟）").fill("45");
     await page.getByRole("switch", { name: "保持开机至重启" }).press("Space");
@@ -886,7 +934,8 @@ async function main() {
       await sleep(400);
       await route.fulfill({ json: { Lines: ["first", "second"], Error: "" } });
     });
-    await visit("系统日志");
+    await visit("系统设置");
+    await tab("系统日志").click();
     await page.getByLabel("日志记录").waitFor();
     await button("刷新").click();
     await page.getByText("加载中", { exact: true }).waitFor();
@@ -911,9 +960,9 @@ async function main() {
     await page.getByLabel("当前密码").fill("draft");
     await page.goBack();
     await button("放弃修改并离开").waitFor();
-    await page.waitForURL("**/#settings");
+    await page.waitForURL("**/#settings/general");
     await button("放弃修改并离开").click();
-    await page.getByRole("heading", { name: "系统日志", level: 1 }).waitFor();
+    await selected("系统日志");
     await page.getByRole("dialog").waitFor({ state: "hidden" });
     console.log(
       "PASS log loading, refresh, filter, copy, clear and sensitive draft exit",
@@ -941,9 +990,9 @@ async function main() {
             usedBytes: 1024,
             availableBytes: 2048,
           })),
-          Failed: [],
-          UPS: "",
-          Charge: "",
+          Failed: ["smbd"],
+          UPS: "OB",
+          Charge: "50",
         },
       }),
     );
@@ -960,7 +1009,18 @@ async function main() {
     await button("刷新").click();
     await button(merged.target).waitFor();
     assert.equal(await button("/srv/a").count(), 0);
+    await button("服务异常 smbd").click();
+    await page.waitForURL("**/#settings/logs");
+    assert.equal(
+      await page.getByRole("combobox", { name: "日志来源" }).inputValue(),
+      "文件共享",
+    );
+    await page.goBack();
+    await button("UPS 电池供电 50%").click();
+    await page.waitForURL("**/#power/ups");
+    await page.goBack();
     await button(merged.target).click();
+    await page.waitForURL("**/#storage/merged");
     await page.getByText(merged.target, { exact: true }).waitFor();
     assert.equal(
       await page
@@ -971,20 +1031,23 @@ async function main() {
         ),
       3,
     );
-    await button("＋ 新建存储空间").click();
+    await page
+      .getByRole("tabpanel", { name: "合并存储" })
+      .getByRole("button", { name: "＋ 新建合并" })
+      .click();
     const dialog21 = page.getByRole("dialog");
     await page.waitForTimeout(240);
     const top = (await dialog21.boundingBox()).y;
-    await dialog21.getByText("合并", { exact: true }).click();
+    await dialog21.getByLabel("/srv/sda").check();
     await page.waitForTimeout(250);
     assert(Math.abs((await dialog21.boundingBox()).y - top) <= 1);
     await page.screenshot({ path: "build/create30.png" });
     await checkModal(page, 620, true);
     await page.emulateMedia({ reducedMotion: "reduce" });
     await dialog21.waitFor({ state: "hidden" });
-    await page.waitForSelector("#page-actions button:focus");
+    await page.waitForSelector("[role=tabpanel] button:focus");
     assert.equal(await page.locator("nav [data-dirty=true]").count(), 0);
-    await button("＋ 新建存储空间").click();
+    await button("＋ 新建合并").click();
     await dialog21.waitFor();
     await page.keyboard.press("Escape");
     await dialog21.waitFor({ state: "hidden" });
@@ -1110,7 +1173,7 @@ async function main() {
           },
         });
       });
-      await visit("UPS");
+      await visit("电源管理");
       await page.getByText("配置不受支持，请重新选择").waitFor();
       const condition = page.getByRole("combobox", { name: "关机条件" });
       for (const [mode, label, start, next] of [
@@ -1369,11 +1432,48 @@ async function main() {
           .getByRole("tabpanel", { name: section })
           .getByRole("button", { name: action });
         await create.waitFor();
+        if (width === 1280) {
+          await create.click();
+          const form = page.getByRole("dialog");
+          const field = form.getByLabel(
+            section === "Users" ? "Username" : "Share name",
+            { exact: true },
+          );
+          await field.fill("-bad");
+          await form.getByText(/Use 1–32/).waitFor();
+          const y = await form
+            .locator(".settings-grid")
+            .first()
+            .evaluate((el) =>
+              Array.from(el.children)
+                .slice(0, 2)
+                .map((c) => c.getBoundingClientRect().top),
+            );
+          assert.equal(y[0], y[1]);
+          const inputs = await form
+            .locator(".settings-grid")
+            .first()
+            .locator(
+              ".mantine-TextInput-input, .mantine-PasswordInput-input, .mantine-Select-input",
+            )
+            .evaluateAll((nodes) =>
+              nodes.map((n) => n.getBoundingClientRect().top),
+            );
+          assert(inputs.length >= 2);
+          assert.equal(inputs[0], inputs[1]);
+          await form.getByRole("button", { name: "Cancel" }).click();
+          await form.waitFor({ state: "hidden" });
+        }
         assert.equal(
           await page.locator("#service-status").getByRole("switch").count(),
           1,
         );
-        assert.equal(await page.locator("#page-actions button").count(), 0);
+        assert.equal(
+          await page
+            .locator(".page-toolbar button.mantine-Button-root")
+            .count(),
+          0,
+        );
         assert(
           await page.evaluate(() => {
             const head = document.querySelector(".page-toolbar");
@@ -1405,7 +1505,18 @@ async function main() {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await button("＋ New share").click();
     const editor = page.getByRole("dialog");
-    await editor.getByLabel("Share name").fill("media");
+    assert.equal(await editor.getByLabel("Share name").inputValue(), "media");
+    assert.equal(
+      await editor.getByText("Select at least one permission").count(),
+      0,
+    );
+    await editor.getByLabel("Subfolder").fill("photos/2026");
+    assert.equal(await editor.getByLabel("Share name").inputValue(), "2026");
+    await editor.getByLabel("Share name").fill("Media");
+    await editor.getByLabel("Subfolder").fill("../invalid");
+    assert.equal(await editor.locator("code").count(), 0);
+    await editor.getByLabel("Subfolder").fill("");
+    assert.equal(await editor.getByLabel("Share name").inputValue(), "Media");
     await page.locator(".notice:empty").waitFor({ state: "attached" });
     await page.waitForTimeout(600);
     const events = await page.context().newCDPSession(page);
@@ -1427,7 +1538,7 @@ async function main() {
       .press("Space");
     await button("Save").click();
     await editor.getByText("Save failed.").waitFor();
-    assert.equal(await editor.getByLabel("Share name").inputValue(), "media");
+    assert.equal(await editor.getByLabel("Share name").inputValue(), "Media");
     await button("Save").click();
     await editor.waitFor({ state: "hidden" });
     assert.equal(saves, 2);

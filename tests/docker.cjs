@@ -33,9 +33,9 @@ async function main() {
     await click("Docker");
     if (create) {
       if (pool) {
-        await click("存储空间");
-        await click("＋ 新建存储空间");
-        await page.getByText("合并", { exact: true }).click();
+        await click("存储管理");
+        await page.getByRole("tab", { name: "合并存储" }).click();
+        await click("＋ 新建合并");
 
         const dialog = page.getByRole("dialog");
         for (const name of ["/srv/data1", "/srv/data2"])

@@ -1,4 +1,29 @@
 export const en = {
+  "可复用本机普通用户，新用户仅用于文件共享":
+    "Use an existing local account or create a sharing-only user.",
+  "共享名限 1–32 位英文字母、数字、下划线或短横线，以字母或数字开头，不能用 global、homes、printers":
+    "Use 1–32 letters, digits, underscores or hyphens. Start with a letter or digit. Reserved names: global, homes, printers.",
+  "用户名限 1–32 位小写英文字母、数字、下划线或短横线，以小写字母或下划线开头，不能用 root、nobody、barenas":
+    "Use 1–32 lowercase letters, digits, underscores or hyphens. Start with a lowercase letter or underscore. Reserved names: root, nobody, barenas.",
+  "子目录（选填）": "Subfolder (optional)",
+  "请用相对路径，不能含空段、点路径、首尾空格、控制字符、百分号或反斜杠":
+    "Use a relative path without empty segments, . or .., surrounding spaces, control characters, % or backslashes.",
+  "请检查普通用户 UID 和 users 组":
+    "Check the local user UID and the users group.",
+  无法读取本机账号: "Cannot read local accounts.",
+  "请检查子目录和 users 组": "Check the subfolder and the users group.",
+  "子目录不可用，请检查符号链接或嵌套挂载":
+    "Subfolder unavailable. Check for symlinks or nested mounts.",
+  待机: "Standby",
+  挂载或卸载: "Mount or unmount",
+  合并存储: "Merged storage",
+  新建合并: "New merged storage",
+  休眠日志: "Standby logs",
+  不休眠: "Standby off",
+  "至少需要 2 个已挂载存储卷，请先在物理磁盘中挂载":
+    "Mount at least two independent volumes in Physical disks first.",
+  前往合并存储: "Go to merged storage",
+
   挂载点正在使用: "Mount point in use",
   请选择一个关机条件: "Select one shutdown condition",
   "请检查 NUT 配置和市电供电": "Check NUT configuration and mains power",
@@ -128,8 +153,8 @@ export const en = {
   自动休眠: "Automatic standby",
   系统组件: "System components",
   基础组件: "Core components",
-  存储管理: "Storage management",
-  电源管理: "Power management",
+  存储管理: "Storage",
+  电源管理: "Power",
   安装组件: "Install components",
   已安装: "Installed",
   必需: "Required",
@@ -169,16 +194,12 @@ export const en = {
   服务异常: "Failed services",
   采样于: "Sampled at",
   总览: "Overview",
-  磁盘管理: "Disks",
   存储: "Storage",
   存储空间: "Storage spaces",
   合并: "Merged",
   独立: "Independent",
   合并成员: "Merged members",
-  新建存储空间: "New storage space",
-  暂无存储空间: "No storage spaces",
   编辑合并空间: "Edit merged space",
-  成员挂载点: "Member mount point",
   磁盘: "Disk",
   空白: "Blank",
   上次采样: "Last sample",
@@ -189,7 +210,6 @@ export const en = {
   请至少选择两个成员: "Select at least two members.",
   文件共享: "File sharing",
   服务: "Services",
-  电源策略: "Power policy",
   电源: "Power",
   系统设置: "Settings",
   系统: "System",
@@ -198,7 +218,6 @@ export const en = {
   文件系统: "File systems",
   共享目录: "Shares",
   用户: "Users",
-  硬盘休眠: "Disk standby",
   自动关机: "Auto shutdown",
   常规设置: "General",
   系统维护: "Maintenance",
@@ -259,7 +278,6 @@ export const en = {
   已失效: "Dead",
   电源状态格式错误: "Invalid power status",
   查看日志: "View logs",
-  未发现可用机械盘: "No eligible hard disks",
   " 分钟": " min",
   未启用: "Off",
   "RTC 不可用，无法启用自动关机": "Auto shutdown requires an available RTC.",
@@ -531,16 +549,11 @@ export const en = {
   移除用户失败: "Cannot remove user.",
   "密码需为 8 至 128 字节，不能包含换行":
     "Use 8–128 bytes without line breaks.",
-  "无法创建专用账号，请检查系统重名":
-    "Cannot create service account. Check for a local name conflict.",
   保存共享密码失败: "Cannot save share password.",
-  共享账号不可用: "Share account unavailable.",
-  共享账号无效: "Invalid share account.",
   无法打开挂载目录: "Cannot open mount folder.",
   新目录不可用: "New folder unavailable.",
   无法设置新目录权限: "Cannot set folder permissions.",
   无法建立共享目录: "Cannot create shared folder.",
-  目录已存在且不属于共享账号: "Existing folder belongs to another account.",
   硬件助手不可用: "Hardware helper unavailable",
   "操作结果未知，请刷新后检查": "Outcome unknown. Refresh to check.",
   "操作已过期或确认不匹配，请重新预览":

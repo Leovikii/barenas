@@ -49,7 +49,7 @@ async function main() {
       await page.waitForTimeout(200);
       assert.equal(requests, 0);
       console.log("PASS no requests on share tab changes");
-      for (const username of ["writer", "reader", "outsider"]) {
+      for (const username of ["writer", "reader", "outsider", "co-writer"]) {
         await click("＋ 新建用户");
         await page.getByLabel("用户名").fill(username);
         await page.locator("input[type=password]").fill(password);
@@ -63,10 +63,11 @@ async function main() {
       await apply("应用");
       await tab("共享目录");
       await click("＋ 新建共享");
+      assert.equal(await page.getByLabel("共享名").inputValue(), "data1");
       await page.getByLabel("共享名").fill("media");
       await require("./draft.cjs")(page, page.getByLabel("共享名"));
       for (const [label, option] of [
-        ["存储空间", "/srv/data1"],
+        ["co-writer", "读写"],
         ["reader", "只读"],
         ["writer", "读写"],
       ]) {
@@ -74,9 +75,7 @@ async function main() {
           .getByLabel(label, { exact: true })
           .and(page.locator("input"))
           .click();
-        await page
-          .getByRole("option", { name: option, exact: label !== "存储空间" })
-          .click();
+        await page.getByRole("option", { name: option, exact: true }).click();
       }
       await apply("应用");
       const volume = (

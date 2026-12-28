@@ -13,7 +13,6 @@ import (
 )
 
 type Pool struct {
-	Mounts   []Volume `json:"mounts,omitempty"`
 	Target   string   `json:"target"`
 	Members  []string `json:"members"`
 	Policy   string   `json:"policy"`
@@ -87,17 +86,15 @@ func poolTable(before string, v Volume) (string, error) {
 	if v.Action == "create" && len(p.Members) < 2 {
 		return "", errors.New("请至少选择两个成员")
 	}
-	for _, m := range p.Mounts {
-		if v.Action != "create" || m.Pool != nil || m.Action != "mount" || !slices.Contains(p.Members, m.Target) || !uuid.MatchString(m.ID) || !diskName.MatchString(m.Name) || (m.FS != "ext4" && m.FS != "xfs") {
-			return "", unsafeDisk
-		}
-		var err error
-		if before, err = editTable(before, m); err != nil {
-			return "", err
-		}
-	}
 	var prev string
 	for _, old := range parsePools(before) {
+		if old.Target != p.Target && v.Action != "delete" {
+			for _, m := range p.Members {
+				if slices.Contains(old.Members, m) {
+					return "", errors.New("请先移出成员或解除合并")
+				}
+			}
+		}
 		if old.Target == p.Target && old.Revision == p.Revision {
 			prev = old.line()
 		}
@@ -140,21 +137,10 @@ func checkPool(ctx context.Context, devices []Device, table string, v Volume) er
 	if v.Action == "delete" {
 		return nil
 	}
-	for _, m := range v.Pool.Mounts {
-		if _, err := selectDevice(devices, m); err != nil {
-			return err
-		}
-		if err := emptyTarget(m.Target); err != nil {
-			return err
-		}
-		if err := verifyUUID(ctx, m); err != nil {
-			return err
-		}
-	}
-	for _, path := range v.Pool.Members {
-		if slices.ContainsFunc(v.Pool.Mounts, func(m Volume) bool { return m.Target == path }) {
-			continue
-		}
+	return checkMembers(ctx, devices, table, v.Pool.Members)
+}
+func checkMembers(ctx context.Context, devices []Device, table string, members []string) error {
+	for _, path := range members {
 		valid := false
 		for _, d := range devices {
 			if len(d.Mounts) == 0 || d.Mounts[0] != path {
