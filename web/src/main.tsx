@@ -1,4 +1,11 @@
-import { AppModal, Capacity, LoadingState, notify, Notice } from "./feedback";
+import {
+  CardGrid,
+  AppModal,
+  Capacity,
+  LoadingState,
+  notify,
+  Notice,
+} from "./feedback";
 import { Components, status } from "./Components";
 import { type Services, usePools, useServices, memberPaths } from "./spaces";
 import { useLocale, LanguagePicker, LanguageProvider } from "./locale";
@@ -52,6 +59,7 @@ import "@mantine/core/styles.css";
 import "./style.css";
 import { theme } from "./theme";
 import {
+  validPassword,
   call,
   queries,
   refreshStorage,
@@ -97,7 +105,12 @@ function Login({ setup }: { setup: boolean }) {
         <h1>{setup ? t("创建管理员") : t("登录")}</h1>
         <form
           onSubmit={form.onSubmit(async (values) => {
-            if (setup && values.confirm !== values.password) return;
+            if (
+              setup &&
+              (!validPassword(values.password) ||
+                values.confirm !== values.password)
+            )
+              return;
             error("");
             try {
               const user = await call(setup ? "setup" : "session", "POST", {
@@ -105,7 +118,7 @@ function Login({ setup }: { setup: boolean }) {
                 password: values.password,
               });
               if (setup) {
-                saveChecklist({ visible: true, checked: [] });
+                saveChecklist({ visible: true, manual: false, checked: [] });
                 history.replaceState({ index: 0 }, "", "#overview");
               }
               queries.setQueryData(["session"], user);
@@ -128,7 +141,11 @@ function Login({ setup }: { setup: boolean }) {
                 "aria-label": t("显示或隐藏密码"),
               }}
               label={t("密码")}
-              description={setup ? t("至少 4 位") : undefined}
+              description={
+                setup
+                  ? t("至少 8 位，仅限英文字母、数字和半角标点，不含空格")
+                  : undefined
+              }
               autoComplete={setup ? "new-password" : "current-password"}
               required
               {...form.getInputProps("password")}
@@ -155,7 +172,7 @@ function Login({ setup }: { setup: boolean }) {
               type="submit"
               disabled={
                 setup &&
-                (Array.from(form.values.password).length < 4 ||
+                (!validPassword(form.values.password) ||
                   form.values.password !== form.values.confirm)
               }
               loading={form.submitting}
@@ -173,14 +190,16 @@ function Login({ setup }: { setup: boolean }) {
 }
 
 const checklistKey = "barenas.setupChecklist";
-let checklist: { visible: boolean; checked: string[] } = {
+let checklist: { visible: boolean; manual: boolean; checked: string[] } = {
   visible: false,
+  manual: false,
   checked: [],
 };
 try {
   const data = JSON.parse(localStorage.getItem(checklistKey) ?? "null");
   if (
     typeof data?.visible === "boolean" &&
+    typeof data.manual === "boolean" &&
     Array.isArray(data.checked) &&
     data.checked.every((v: unknown) => typeof v === "string")
   )
@@ -212,23 +231,24 @@ export type Navigate = (
 function ChecklistView({
   navigate,
   services,
+  ready,
 }: {
   navigate: Navigate;
   services?: Services;
+  ready: boolean;
 }) {
   const { t } = useLocale();
-  const [{ visible, checked }, set] = useState(checklist);
+  const [{ visible, manual, checked }, set] = useState(checklist);
   function update(value: typeof checklist) {
     saveChecklist(value);
     set(value);
   }
-  const { data } = useQuery({
+  const { data, isSuccess, isFetching } = useQuery({
     queryKey: ["components"],
     queryFn: status,
     enabled: visible,
     staleTime: 0,
   });
-  if (!visible) return null;
   const installed = data?.Groups.some(
     (g) => g.ID !== "base" && g.Packages.every((p) => data.Installed[p]),
   );
@@ -242,6 +262,30 @@ function ChecklistView({
   const nextStep = rows.find(
     ([key, , done]) => !(done || checked.includes(key)),
   )?.[0];
+  useEffect(() => {
+    if (
+      visible &&
+      !manual &&
+      isSuccess &&
+      !isFetching &&
+      ready &&
+      services &&
+      !nextStep
+    ) {
+      update({ visible: false, manual: false, checked });
+      notify("初始化已完成，可在系统设置的常规设置中重新显示引导", "green");
+    }
+  }, [
+    visible,
+    manual,
+    isSuccess,
+    isFetching,
+    ready,
+    services,
+    nextStep,
+    checked,
+  ]);
+  if (!visible) return null;
   return (
     <Paper className="checklist" mb="md">
       <div className="card-head">
@@ -252,7 +296,7 @@ function ChecklistView({
         <CloseButton
           aria-label={t("关闭引导")}
           onClick={() => {
-            update({ visible: false, checked });
+            update({ visible: false, manual: false, checked });
             notify("可在系统设置的常规设置中重新显示引导", "blue");
           }}
         />
@@ -267,7 +311,7 @@ function ChecklistView({
               const next = e.currentTarget.checked
                 ? [...checked, key]
                 : checked.filter((k) => k !== key);
-              update({ visible: true, checked: next });
+              update({ visible: true, manual, checked: next });
             }}
           />
           <Button
@@ -292,7 +336,11 @@ function Overview({ navigate }: { navigate: Navigate }) {
     enabled: false,
   });
   const { t, locale } = useLocale();
-  const { data: services } = useServices(true);
+  const {
+    data: services,
+    isSuccess: ready,
+    isFetching: refreshing,
+  } = useServices(true);
   const { data: pools = [] } = usePools();
   if (!x) return <LoadingState />;
   const members = memberPaths(pools.filter((p) => p.mounted));
@@ -302,7 +350,11 @@ function Overview({ navigate }: { navigate: Navigate }) {
   const seconds = x.uptimeSeconds;
   return (
     <>
-      <Checklist navigate={navigate} services={services} />
+      <Checklist
+        navigate={navigate}
+        ready={ready && !refreshing}
+        services={services}
+      />
       {services && services.Failed.length > 0 && (
         <Button
           mb="sm"
@@ -483,6 +535,18 @@ function currentRoute() {
     index: history.state?.index ?? 0,
     logSource: history.state?.source ?? "barenas",
   };
+}
+function observeTop(node: HTMLDivElement | null) {
+  if (!node) return;
+  const shell = node.parentElement!;
+  const observer = new IntersectionObserver(
+    ([entry]) => {
+      shell.dataset.stuck = String(!entry.isIntersecting);
+    },
+    { threshold: 1 },
+  );
+  observer.observe(node);
+  return () => observer.disconnect();
 }
 function Dashboard({ user }: { user: string }) {
   const { t, msg } = useLocale();
@@ -681,6 +745,7 @@ function Dashboard({ user }: { user: string }) {
   return (
     <Drafts.Provider value={memory}>
       <div className="shell">
+        <div className="top-marker" ref={observeTop} aria-hidden="true" />
         <header>
           <ActionIcon
             className="menu-toggle"
@@ -746,169 +811,180 @@ function Dashboard({ user }: { user: string }) {
               activateTabWithKeyboard={false}
             >
               <div className="page-heading">
-                {" "}
-                <Group className="page-toolbar" gap="xs">
-                  <h1>{msg(title)}</h1>
-                  <div id="service-status" />
-                  <ActionIcon
-                    aria-label={t("刷新")}
-                    loading={
-                      busy ||
-                      (page === "settings" && tab === "logs" && logsLoading)
-                    }
-                    variant="subtle"
-                    onClick={() =>
-                      perform(async () => {
-                        if (page === "settings" && tab === "logs") {
-                          refreshLogs((v) => v + 1);
-                          return;
-                        }
-                        if (page === "settings")
-                          await queries.invalidateQueries({
-                            queryKey: [
-                              tab === "general" ? "components" : "maintenance",
-                            ],
-                          });
-                        if (page !== "settings" && page !== "overview") {
-                          await queries.invalidateQueries({
-                            queryKey: ["storage"],
-                          });
-                          return;
-                        }
-                        if (page === "overview") {
-                          await Promise.all([
-                            refreshStorage(),
-                            queries.invalidateQueries({
-                              queryKey: ["interfaces"],
-                            }),
-                          ]);
-                          if (checklist.visible)
+                <div className="page-width">
+                  <Group className="page-toolbar" gap="xs">
+                    <h1>{msg(title)}</h1>
+                    <div id="service-status" />
+                    <ActionIcon
+                      aria-label={t("刷新")}
+                      loading={
+                        busy ||
+                        (page === "settings" && tab === "logs" && logsLoading)
+                      }
+                      variant="subtle"
+                      onClick={() =>
+                        perform(async () => {
+                          if (page === "settings" && tab === "logs") {
+                            refreshLogs((v) => v + 1);
+                            return;
+                          }
+                          if (page === "settings")
                             await queries.invalidateQueries({
-                              queryKey: ["components"],
+                              queryKey: [
+                                tab === "general"
+                                  ? "components"
+                                  : "maintenance",
+                              ],
                             });
-                        }
-                        const v = snapshot(
-                          await call("overview", "GET", undefined, true),
-                        );
-                        queries.setQueryData<Snapshot>(["overview"], (old) =>
-                          old &&
-                          Date.parse(old.sampledAt) > Date.parse(v.sampledAt)
-                            ? old
-                            : v,
-                        );
-                      })
-                    }
-                  >
-                    <IconRefresh size={20} />
-                  </ActionIcon>
-                </Group>
-                {tabs.length > 0 && (
-                  <Tabs.List
-                    className="sections"
-                    style={{
-                      "--tab-count": tabs.length,
-                      "--tab-index": tabs.findIndex(([key]) => key === tab),
-                    }}
-                  >
-                    {tabs.map(([key, label]) => (
-                      <Tabs.Tab
-                        data-dirty={marked(page + "/" + key)}
-                        key={key}
-                        value={key}
-                      >
-                        {msg(label)}
-                      </Tabs.Tab>
-                    ))}
-                  </Tabs.List>
+                          if (page !== "settings" && page !== "overview") {
+                            await queries.invalidateQueries({
+                              queryKey: ["storage"],
+                            });
+                            return;
+                          }
+                          if (page === "overview") {
+                            await Promise.all([
+                              refreshStorage(),
+                              queries.invalidateQueries({
+                                queryKey: ["interfaces"],
+                              }),
+                            ]);
+                            if (checklist.visible)
+                              await queries.invalidateQueries({
+                                queryKey: ["components"],
+                              });
+                          }
+                          const v = snapshot(
+                            await call("overview", "GET", undefined, true),
+                          );
+                          queries.setQueryData<Snapshot>(["overview"], (old) =>
+                            old &&
+                            Date.parse(old.sampledAt) > Date.parse(v.sampledAt)
+                              ? old
+                              : v,
+                          );
+                        })
+                      }
+                    >
+                      <IconRefresh size={20} />
+                    </ActionIcon>
+                  </Group>
+                  {tabs.length > 0 && (
+                    <Tabs.List
+                      className="sections"
+                      style={{
+                        "--tab-count": tabs.length,
+                        "--tab-index": tabs.findIndex(([key]) => key === tab),
+                      }}
+                    >
+                      {tabs.map(([key, label]) => (
+                        <Tabs.Tab
+                          data-dirty={marked(page + "/" + key)}
+                          key={key}
+                          value={key}
+                        >
+                          {msg(label)}
+                        </Tabs.Tab>
+                      ))}
+                    </Tabs.List>
+                  )}
+                </div>
+              </div>
+              <div className="page-width">
+                {err && !dialog && <Alert color="red">{msg(err)}</Alert>}
+                {!online && version && (
+                  <Alert color="yellow">{t("连接中，显示上次采样")}</Alert>
+                )}
+
+                {!version ? (
+                  <LoadingState />
+                ) : page === "settings" && tab === "logs" ? (
+                  <Suspense fallback={<LoadingState />}>
+                    <Tabs.Panel value="logs">
+                      <Logs
+                        loading={setLogsLoading}
+                        revision={logRevision}
+                        initialSource={logSource}
+                      />
+                    </Tabs.Panel>
+                  </Suspense>
+                ) : page === "power" ? (
+                  <Suspense fallback={<LoadingState />}>
+                    {tab === "ups" ? (
+                      <Tabs.Panel value="ups">
+                        <UPS online={online} />
+                      </Tabs.Panel>
+                    ) : (
+                      <Power online={online} />
+                    )}
+                  </Suspense>
+                ) : page === "docker" ? (
+                  <Suspense fallback={<LoadingState />}>
+                    <Docker
+                      navigate={navigate}
+                      online={online}
+                      stage={dockerStage}
+                    />
+                  </Suspense>
+                ) : page === "shares" ? (
+                  <Suspense fallback={<LoadingState />}>
+                    <Shares navigate={navigate} online={online} />
+                  </Suspense>
+                ) : page === "storage" ? (
+                  <Suspense fallback={<LoadingState />}>
+                    <Storage
+                      key={tab}
+                      navigate={navigate}
+                      page={tab === "merged" ? "merged" : "disks"}
+                      online={online}
+                    />
+                  </Suspense>
+                ) : page === "settings" ? (
+                  <>
+                    <Tabs.Panel value="general">
+                      <CardGrid>
+                        <Paper>
+                          <b>
+                            <IconSettings className="module-icon" />
+                            {t("常规设置")}
+                          </b>
+                          <LanguagePicker />
+                          <div className="kv-row">
+                            <span>{t("版本")}</span>
+                            {version}
+                          </div>
+                          <div className="kv-row card-foot">
+                            <span>{t("初始化引导")}</span>
+                            <Button
+                              variant="default"
+                              onClick={() => {
+                                saveChecklist({
+                                  ...checklist,
+                                  visible: true,
+                                  manual: true,
+                                });
+                                navigate("overview");
+                              }}
+                            >
+                              {t("重新显示引导")}
+                            </Button>
+                          </div>
+                        </Paper>
+                        {tab === "general" && <Components online={online} />}
+                      </CardGrid>
+                    </Tabs.Panel>
+                    <Tabs.Panel value="maintenance">
+                      <Suspense fallback={<LoadingState />}>
+                        <Maintenance />
+                      </Suspense>
+                    </Tabs.Panel>
+                  </>
+                ) : (
+                  <Overview navigate={navigate} />
                 )}
               </div>
-              {err && !dialog && <Alert color="red">{msg(err)}</Alert>}
-              {!online && version && (
-                <Alert color="yellow">{t("连接中，显示上次采样")}</Alert>
-              )}
-
-              {!version ? (
-                <LoadingState />
-              ) : page === "settings" && tab === "logs" ? (
-                <Suspense fallback={<LoadingState />}>
-                  <Tabs.Panel value="logs">
-                    <Logs
-                      loading={setLogsLoading}
-                      revision={logRevision}
-                      initialSource={logSource}
-                    />
-                  </Tabs.Panel>
-                </Suspense>
-              ) : page === "power" ? (
-                <Suspense fallback={<LoadingState />}>
-                  {tab === "ups" ? (
-                    <Tabs.Panel value="ups">
-                      <UPS online={online} />
-                    </Tabs.Panel>
-                  ) : (
-                    <Power online={online} />
-                  )}
-                </Suspense>
-              ) : page === "docker" ? (
-                <Suspense fallback={<LoadingState />}>
-                  <Docker
-                    navigate={navigate}
-                    online={online}
-                    stage={dockerStage}
-                  />
-                </Suspense>
-              ) : page === "shares" ? (
-                <Suspense fallback={<LoadingState />}>
-                  <Shares navigate={navigate} online={online} />
-                </Suspense>
-              ) : page === "storage" ? (
-                <Suspense fallback={<LoadingState />}>
-                  <Storage
-                    key={tab}
-                    navigate={navigate}
-                    page={tab === "merged" ? "merged" : "disks"}
-                    online={online}
-                  />
-                </Suspense>
-              ) : page === "settings" ? (
-                <>
-                  <Tabs.Panel value="general">
-                    <Paper>
-                      <b>
-                        <IconSettings className="module-icon" />
-                        {t("常规设置")}
-                      </b>
-                      <LanguagePicker />
-                      <div className="kv-row">
-                        <span>{t("版本")}</span>
-                        {version}
-                      </div>
-                      <div className="kv-row">
-                        <span>{t("初始化引导")}</span>
-                        <Button
-                          variant="default"
-                          onClick={() => {
-                            saveChecklist({ ...checklist, visible: true });
-                            navigate("overview");
-                          }}
-                        >
-                          {t("重新显示引导")}
-                        </Button>
-                      </div>
-                    </Paper>
-                    {tab === "general" && <Components online={online} />}
-                  </Tabs.Panel>
-                  <Tabs.Panel value="maintenance">
-                    <Suspense fallback={<LoadingState />}>
-                      <Maintenance />
-                    </Suspense>
-                  </Tabs.Panel>
-                </>
-              ) : (
-                <Overview navigate={navigate} />
-              )}
             </Tabs>
-            <div id="policy-actions" />
+            <div id="policy-actions" className="page-width" />
           </div>
         </main>
         <AppModal
@@ -924,7 +1000,7 @@ function Dashboard({ user }: { user: string }) {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!busy && online)
+                if (!busy && online && validPassword(pass.values.password))
                   void perform(async () => {
                     await call("password", "PUT", pass.getValues());
                     expire();
@@ -941,7 +1017,11 @@ function Dashboard({ user }: { user: string }) {
                       k === "current" ? "current-password" : "new-password"
                     }
                     label={k === "current" ? t("当前密码") : t("新密码")}
-                    description={k === "password" ? t("至少 4 位") : undefined}
+                    description={
+                      k === "password"
+                        ? t("至少 8 位，仅限英文字母、数字和半角标点，不含空格")
+                        : undefined
+                    }
                     visibilityToggleButtonProps={{
                       "aria-label": t("显示或隐藏密码"),
                     }}
@@ -961,7 +1041,7 @@ function Dashboard({ user }: { user: string }) {
                     disabled={
                       !online ||
                       !pass.values.current ||
-                      Array.from(pass.values.password).length < 4
+                      !validPassword(pass.values.password)
                     }
                   >
                     {t("保存")}

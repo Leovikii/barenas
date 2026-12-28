@@ -48,9 +48,7 @@ export const en = {
   保留: "Reserve",
   共享: "Share",
   关机条件: "Shutdown condition",
-  "请输入有效用户名和至少 4 位的密码":
-    "Enter a valid username and a password of at least 4 characters",
-  "新密码至少 4 位": "Use at least 4 characters",
+  请输入有效用户名: "Enter a valid username",
   不支持: "Unsupported",
   容量不足: "Too small",
   缺少标识: "Missing ID",
@@ -72,8 +70,12 @@ export const en = {
   最近自检: "Latest self-test",
   "安装 smartmontools": "Install smartmontools",
   请至少选择一项权限: "Select at least one permission",
-  "至少 4 位": "At least 4 characters",
-  "至少 8 位": "At least 8 characters",
+  "至少 8 位，仅限英文字母、数字和半角标点，不含空格":
+    "At least 8 characters. Use English letters, digits or ASCII punctuation. No spaces.",
+  阈值: "Threshold",
+  自定义: "Custom",
+  "初始化已完成，可在系统设置的常规设置中重新显示引导":
+    "Setup complete. You can reopen the checklist in Settings under General.",
   请至少选择一天: "Select at least one day",
   容器缺失: "Container missing",
   请返回核对剩余组件后重试:
@@ -560,8 +562,8 @@ export const en = {
   用户名不可用: "Username unavailable.",
   请先移除共享权限: "Remove share permissions first.",
   移除用户失败: "Cannot remove user.",
-  "密码需为 8 至 128 字节，不能包含换行":
-    "Use 8–128 bytes without line breaks.",
+  "8 至 128 位，仅限英文字母、数字和半角标点，不含空格":
+    "8–128 characters. Use English letters, digits or ASCII punctuation. No spaces.",
   保存共享密码失败: "Cannot save share password.",
   无法打开挂载目录: "Cannot open mount folder.",
   新目录不可用: "New folder unavailable.",

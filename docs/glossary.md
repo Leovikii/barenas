@@ -44,6 +44,8 @@
 | 尚未创建共享用户 | No share users yet | 共享权限引导 |
 | 尚未挂载数据盘 | No mounted data disks | qBittorrent 下载目录引导 |
 | 前往物理磁盘 | Go to physical disks | 缺少已挂载数据卷时的直达引导按钮 |
+| 阈值 | Threshold | UPS 提前关机条件的触发值 |
+| 自定义 | Custom | 预设数值下拉中展开自定义整数输入的选项 |
 | 重映射扇区 / 待处理扇区 / 不可校正扇区 | Reallocated sectors / Pending sectors / Uncorrectable sectors | SATA SMART 05、C5、C6 |
 | 挂载点 / 挂载 / 卸载 | Mount point / Mount / Unmount | 卸载卷不删除文件 |
 | 已挂载 / 未挂载 | Mounted / Unmounted | 按实际挂载显示 |

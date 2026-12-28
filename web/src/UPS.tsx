@@ -1,5 +1,6 @@
+import { PresetNumber, limits } from "./PresetNumber";
 import { IconShield, IconBattery, IconVolume } from "@tabler/icons-react";
-import { LoadingState } from "./feedback";
+import { CardGrid, LoadingState } from "./feedback";
 import { useAction } from "./Components";
 import { useLocale } from "./locale";
 import { useField, ActionBar } from "./draft";
@@ -11,7 +12,6 @@ import {
   Badge,
   Select,
   Text,
-  NumberInput,
   Paper,
   Stack,
 } from "@mantine/core";
@@ -120,7 +120,8 @@ function Settings({
   useEffect(() => {
     if (dirty && draft.Device !== s.Device) reset();
   }, [dirty, draft.Device, s.Device]);
-  const [touched, setTouched] = useState(false);
+
+  const [resetId, setResetId] = useState(0);
   const key = keys.find((k) => k === draft.mode);
   const unavailable = (k: Key) =>
     k !== "Delay" &&
@@ -209,198 +210,212 @@ function Settings({
     <Stack>
       {review.modal()}
       {message && <Alert color="red">{msg(message)}</Alert>}
-      <Paper>
-        <Group justify="space-between">
-          <Group gap="xs">
-            <b>
-              <IconBattery className="module-icon" />
-              {v["ups.model"] || s.Device || "NUT"}
-            </b>
-            <Text c="dimmed" size="sm">
-              {v["driver.name"]}
-            </Text>
-          </Group>
-          <Badge
-            color={
-              status.includes("OB")
-                ? "yellow"
-                : status.includes("OL")
-                  ? "green"
-                  : "gray"
-            }
-          >
-            {!s.Installed
-              ? t("未安装")
-              : status.includes("OB")
-                ? t("电池供电")
-                : status.includes("OL")
-                  ? t("市电供电")
-                  : t("未连接")}
-          </Badge>
-        </Group>
-        <div className="ups-metrics">
-          {Object.entries({
-            "battery.charge": "电量",
-            "battery.runtime": "续航",
-            "ups.load": "负载",
-          }).map(([k, label]) => {
-            const value = v[k],
-              runtime = k === "battery.runtime";
-            return (
-              <div key={k}>
-                <Text c="dimmed" size="sm">
-                  {msg(label)}
-                </Text>
-                <strong>
-                  {value && Number.isFinite(Number(value)) ? (
-                    <>
-                      {runtime ? +(Number(value) / 60).toFixed(1) : value}
-                      <span>{runtime ? t(" 分钟") : "%"}</span>
-                    </>
-                  ) : (
-                    "—"
-                  )}
-                </strong>
-              </div>
-            );
-          })}
-        </div>
-        <Group justify="space-between" gap="xs" my="sm">
-          <Group gap="xs">
-            {t("蜂鸣器")}
-            {!toggle && (
-              <Text size="sm" c="dimmed">
-                {Object.hasOwn(beepers, beeper)
-                  ? msg(beepers[beeper])
-                  : beeper || "—"}
+      <CardGrid>
+        <Paper>
+          <Group justify="space-between">
+            <Group gap="xs">
+              <b>
+                <IconBattery className="module-icon" />
+                {v["ups.model"] || s.Device || "NUT"}
+              </b>
+              <Text c="dimmed" size="sm">
+                {v["driver.name"]}
               </Text>
+            </Group>
+            <Badge
+              color={
+                status.includes("OB")
+                  ? "yellow"
+                  : status.includes("OL")
+                    ? "green"
+                    : "gray"
+              }
+            >
+              {!s.Installed
+                ? t("未安装")
+                : status.includes("OB")
+                  ? t("电池供电")
+                  : status.includes("OL")
+                    ? t("市电供电")
+                    : t("未连接")}
+            </Badge>
+          </Group>
+          <div className="ups-metrics">
+            {Object.entries({
+              "battery.charge": "电量",
+              "battery.runtime": "续航",
+              "ups.load": "负载",
+            }).map(([k, label]) => {
+              const value = v[k],
+                runtime = k === "battery.runtime";
+              return (
+                <div key={k}>
+                  <Text c="dimmed" size="sm">
+                    {msg(label)}
+                  </Text>
+                  <strong>
+                    {value && Number.isFinite(Number(value)) ? (
+                      <>
+                        {runtime ? +(Number(value) / 60).toFixed(1) : value}
+                        <span>{runtime ? t(" 分钟") : "%"}</span>
+                      </>
+                    ) : (
+                      "—"
+                    )}
+                  </strong>
+                </div>
+              );
+            })}
+          </div>
+          <Group className="card-foot" justify="space-between" gap="xs" mb="sm">
+            <Group gap="xs">
+              {t("蜂鸣器")}
+              {!toggle && (
+                <Text size="sm" c="dimmed">
+                  {Object.hasOwn(beepers, beeper)
+                    ? msg(beepers[beeper])
+                    : beeper || "—"}
+                </Text>
+              )}
+            </Group>
+            {toggle ? (
+              <Switch
+                aria-label={t("蜂鸣器")}
+                checked={beeper === "enabled"}
+                disabled={disabled}
+                onChange={(e) =>
+                  open(
+                    e.currentTarget.checked
+                      ? "beeper.enable"
+                      : "beeper.disable",
+                  )
+                }
+              />
+            ) : (
+              <Group gap="xs">
+                {command("beeper.enable")}
+                {command("beeper.disable")}
+              </Group>
             )}
           </Group>
-          {toggle ? (
-            <Switch
-              aria-label={t("蜂鸣器")}
-              checked={beeper === "enabled"}
-              disabled={disabled}
-              onChange={(e) =>
-                open(
-                  e.currentTarget.checked ? "beeper.enable" : "beeper.disable",
-                )
-              }
-            />
-          ) : (
+          <Group justify="space-between" gap="xs">
             <Group gap="xs">
-              {command("beeper.enable")}
-              {command("beeper.disable")}
+              {t("自检结果")}
+              <Badge color={result?.[1] ?? "gray"}>
+                {result ? msg(result[0]) : test}
+              </Badge>
             </Group>
-          )}
-        </Group>
-        <Group justify="space-between" gap="xs">
-          <Group gap="xs">
-            {t("自检结果")}
-            <Badge color={result?.[1] ?? "gray"}>
-              {result ? msg(result[0]) : test}
-            </Badge>
+            {command("test.battery.start.quick")}
           </Group>
-          {command("test.battery.start.quick")}
-        </Group>
-      </Paper>
-      <Paper>
-        <Stack>
-          <div className="card-head">
-            <b>
-              <IconShield className="module-icon" />
-              {t("断电保护")}
-            </b>
-            <Badge color={s.Monitor ? "green" : "gray"}>
-              {s.Monitor ? t("监控中") : t("监控未就绪")}
-            </Badge>
-          </div>
-          {(!s.Device || !s.Monitor) && (
-            <>
-              <Text size="sm">{t("启用 NUT 低电量关机")}</Text>{" "}
-              <Button disabled={disabled} onClick={() => open("setup")}>
-                {s.Device ? t("恢复监控") : t("连接 USB UPS")}
-              </Button>
-            </>
-          )}
+        </Paper>
+        <Paper>
+          <Stack>
+            <div className="card-head">
+              <b>
+                <IconShield className="module-icon" />
+                {t("断电保护")}
+              </b>
+              <Badge color={s.Monitor ? "green" : "gray"}>
+                {s.Monitor ? t("监控中") : t("监控未就绪")}
+              </Badge>
+            </div>
+            {(!s.Device || !s.Monitor) && (
+              <>
+                <Text size="sm">{t("启用 NUT 低电量关机")}</Text>{" "}
+                <Button
+                  className="ups-policy"
+                  disabled={disabled}
+                  onClick={() => open("setup")}
+                >
+                  {s.Device ? t("恢复监控") : t("连接 USB UPS")}
+                </Button>
+              </>
+            )}
 
-          {s.Device && s.Monitor && (
-            <>
-              <Text size="sm" c="dimmed">
-                {t("低电量告警始终触发关机")}
-              </Text>
-              {!draft.mode && (
-                <Alert color="yellow">{t("配置不受支持，请重新选择")}</Alert>
-              )}
-              {(!status.includes("OL") || status.includes("OB")) && (
-                <Alert color="yellow">{t("市电异常，暂时无法应用")}</Alert>
-              )}
-              <Select
-                label={t("关机条件")}
-                allowDeselect={false}
-                value={draft.mode || null}
-                placeholder={t("请选择")}
-                disabled={disabled}
-                data={[
-                  { value: "native", label: t("UPS 低电量告警") },
-                  ...keys.map((k) => ({
-                    value: k,
-                    label: msg(
-                      {
-                        Delay: "断电时长",
-                        Charge: "剩余电量",
-                        Runtime: "剩余续航",
-                      }[k],
-                    ),
-                    disabled: unavailable(k),
-                  })),
-                ]}
-                onChange={(mode) => {
-                  if (!mode) return;
-                  const field = keys.find((k) => k === mode);
-                  setTouched(false);
-                  edit({ ...draft, mode, value: field ? s[field] : 0 });
-                }}
-              />
-              {keys.some(unavailable) && (
-                <Text size="sm">{t("缺少读数的条件不可用")}</Text>
-              )}
-              {key && (
-                <NumberInput
-                  key={key}
-                  label={msg(fields[key])}
-                  min={1}
-                  max={key === "Charge" ? 100 : 86400}
-                  step={key === "Charge" ? 10 : 60}
-                  allowNegative={false}
-                  allowDecimal={false}
-                  disabled={disabled || unavailable(key)}
-                  value={draft.value || ""}
-                  onBlur={() => setTouched(true)}
-                  error={touched && !draft.value ? t("请输入数值") : undefined}
-                  onChange={(n) => {
-                    setTouched(true);
-                    edit({ ...draft, value: Number(n) });
+            {s.Device && s.Monitor && (
+              <>
+                <Text size="sm" c="dimmed">
+                  {t("低电量告警始终触发关机")}
+                </Text>
+                {!draft.mode && (
+                  <Alert color="yellow">{t("配置不受支持，请重新选择")}</Alert>
+                )}
+                {(!status.includes("OL") || status.includes("OB")) && (
+                  <Alert color="yellow">{t("市电异常，暂时无法应用")}</Alert>
+                )}
+                <Select
+                  className="ups-policy"
+                  label={t("关机条件")}
+                  allowDeselect={false}
+                  value={draft.mode || null}
+                  placeholder={t("请选择")}
+                  disabled={disabled}
+                  data={[
+                    { value: "native", label: t("UPS 低电量告警") },
+                    ...keys.map((k) => ({
+                      value: k,
+                      label: msg(
+                        {
+                          Delay: "断电时长",
+                          Charge: "剩余电量",
+                          Runtime: "剩余续航",
+                        }[k],
+                      ),
+                      disabled: unavailable(k),
+                    })),
+                  ]}
+                  onChange={(mode) => {
+                    if (!mode) return;
+                    const field = keys.find((k) => k === mode);
+
+                    edit({
+                      ...draft,
+                      mode,
+                      value: field
+                        ? s[field] || (field === "Charge" ? 20 : 300)
+                        : 0,
+                    });
                   }}
                 />
-              )}
-            </>
-          )}
-          {dirty && s.Monitor && s.Device && (
-            <ActionBar
-              reset={reset}
-              disabled={
-                disabled ||
-                !draft.mode ||
-                !status.includes("OL") ||
-                status.includes("OB") ||
-                (!!key && (!draft.value || unavailable(key)))
-              }
-              apply={() => open(key ? "apply" : "disable")}
-            />
-          )}
-        </Stack>
-      </Paper>
+                {keys.some(unavailable) && (
+                  <Text size="sm">{t("缺少读数的条件不可用")}</Text>
+                )}
+                {key && (
+                  <PresetNumber
+                    key={key + s.Revision + ":" + resetId}
+                    kind={key}
+                    label={t("阈值")}
+                    inputLabel={msg(fields[key])}
+                    disabled={disabled || unavailable(key)}
+                    value={draft.value}
+                    onChange={(value) => edit({ ...draft, value })}
+                  />
+                )}
+              </>
+            )}
+            {dirty && s.Monitor && s.Device && (
+              <ActionBar
+                reset={() => {
+                  reset();
+                  setResetId((id) => id + 1);
+                }}
+                disabled={
+                  disabled ||
+                  !draft.mode ||
+                  !status.includes("OL") ||
+                  status.includes("OB") ||
+                  (!!key &&
+                    (!Number.isInteger(draft.value) ||
+                      draft.value < 1 ||
+                      draft.value > limits[key] ||
+                      unavailable(key)))
+                }
+                apply={() => open(key ? "apply" : "disable")}
+              />
+            )}
+          </Stack>
+        </Paper>
+      </CardGrid>
     </Stack>
   );
 }

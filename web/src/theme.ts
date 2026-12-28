@@ -38,6 +38,7 @@ export const theme = createTheme({
     };
   },
   components: {
+    Select: { defaultProps: { checkIconPosition: "right" } },
     Chip: { defaultProps: { variant: "light" } },
     Alert: { defaultProps: { variant: "light" } },
     Paper: { defaultProps: { withBorder: true, radius: "md" } },

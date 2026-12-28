@@ -7,7 +7,7 @@ import {
   IconUnlink,
   IconUserMinus,
 } from "@tabler/icons-react";
-import { LoadingState, Guide, EmptyState } from "./feedback";
+import { CardGrid, LoadingState, Guide, EmptyState } from "./feedback";
 import { useAction } from "./Components";
 import { useLocations, useServices, type Target } from "./spaces";
 import { useLocale } from "./locale";
@@ -29,7 +29,7 @@ import {
   TextInput,
 } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
-import { call } from "./api";
+import { validPassword, call } from "./api";
 
 type Share = Target & {
   name: string;
@@ -275,13 +275,13 @@ export default function Shares({
         : !/^[a-z_][a-z0-9_-]{0,31}$/.test(name) ||
           /^(root|nobody|barenas)$/.test(name)));
   const valid = validPath(share.subpath);
-  const bytes = new TextEncoder().encode(password).length;
+
   const ready = resource
     ? dirty &&
       valid &&
       share.path &&
       (share.guest || share.readers.length || share.writers.length)
-    : bytes >= 8 && bytes <= 128;
+    : validPassword(password) && password.length <= 128;
   const form = draft && (
     <form
       onSubmit={(e) => {
@@ -427,7 +427,9 @@ export default function Shares({
                 "aria-label": t("显示或隐藏密码"),
               }}
               inputWrapperOrder={["label", "input", "description", "error"]}
-              description={t("至少 8 位")}
+              description={t(
+                "8 至 128 位，仅限英文字母、数字和半角标点，不含空格",
+              )}
               autoComplete="new-password"
               disabled={busy}
               value={password}
@@ -504,49 +506,51 @@ export default function Shares({
               />
             )
           )}
-          {s.shares.map((sh) => (
-            <Paper key={sh.name}>
-              <div className="card-head">
-                <b>
-                  <IconFolderShare className="module-icon" />
-                  {sh.name}
-                </b>
-                {fullPath(sh)}
-              </div>
-              {!s.targets.some(
-                (t) => t.path === sh.path && t.source === sh.source,
-              ) && <Alert color="red">{t("挂载不可用")}</Alert>}
-              <Group mt="xs" gap="xs">
-                <Badge color="blue">{t("只读")}</Badge>
-                {[...sh.readers, ...(sh.guest ? [t("访客")] : [])].join(
-                  t("、"),
-                ) || "—"}
-              </Group>
-              <Group mt="xs" gap="xs">
-                <Badge color="green">{t("读写")}</Badge>
-                {sh.writers.join(t("、")) || "—"}
-              </Group>
-              <Group mt="md" justify="end">
-                <Button
-                  variant="subtle"
-                  leftSection={<IconEdit size={15} />}
-                  disabled={disabled}
-                  onClick={() => open("edit", sh)}
-                >
-                  {t("编辑")}
-                </Button>
-                <Button
-                  variant="light"
-                  color="red"
-                  leftSection={<IconUnlink size={15} />}
-                  disabled={disabled}
-                  onClick={() => open("delete", sh)}
-                >
-                  {t("解除共享")}
-                </Button>
-              </Group>
-            </Paper>
-          ))}
+          <CardGrid>
+            {s.shares.map((sh) => (
+              <Paper key={sh.name}>
+                <div className="card-head">
+                  <b>
+                    <IconFolderShare className="module-icon" />
+                    {sh.name}
+                  </b>
+                  {fullPath(sh)}
+                </div>
+                {!s.targets.some(
+                  (t) => t.path === sh.path && t.source === sh.source,
+                ) && <Alert color="red">{t("挂载不可用")}</Alert>}
+                <Group mt="xs" gap="xs">
+                  <Badge color="blue">{t("只读")}</Badge>
+                  {[...sh.readers, ...(sh.guest ? [t("访客")] : [])].join(
+                    t("、"),
+                  ) || "—"}
+                </Group>
+                <Group mt="xs" gap="xs">
+                  <Badge color="green">{t("读写")}</Badge>
+                  {sh.writers.join(t("、")) || "—"}
+                </Group>
+                <Group className="card-foot" justify="end">
+                  <Button
+                    variant="subtle"
+                    leftSection={<IconEdit size={15} />}
+                    disabled={disabled}
+                    onClick={() => open("edit", sh)}
+                  >
+                    {t("编辑")}
+                  </Button>
+                  <Button
+                    variant="light"
+                    color="red"
+                    leftSection={<IconUnlink size={15} />}
+                    disabled={disabled}
+                    onClick={() => open("delete", sh)}
+                  >
+                    {t("解除共享")}
+                  </Button>
+                </Group>
+              </Paper>
+            ))}
+          </CardGrid>
         </Stack>
       </Tabs.Panel>
       <Tabs.Panel value="users">
@@ -557,35 +561,37 @@ export default function Shares({
             </Button>
           </Group>
           {!s.users.length && <EmptyState />}
-          {s.users.map((user) => (
-            <Paper key={user}>
-              <div className="card-head">
-                <b>
-                  <IconUser className="module-icon" />
-                  {user}
-                </b>
-                <Group justify="end">
-                  <Button
-                    variant="subtle"
-                    leftSection={<IconKey size={15} />}
-                    disabled={disabled}
-                    onClick={() => open("password", empty, user)}
-                  >
-                    {t("修改密码")}
-                  </Button>
-                  <Button
-                    variant="light"
-                    color="red"
-                    leftSection={<IconUserMinus size={15} />}
-                    disabled={disabled}
-                    onClick={() => open("remove-user", empty, user)}
-                  >
-                    {t("移除")}
-                  </Button>
-                </Group>
-              </div>
-            </Paper>
-          ))}
+          <CardGrid>
+            {s.users.map((user) => (
+              <Paper key={user}>
+                <div className="card-head user-row">
+                  <b>
+                    <IconUser className="module-icon" />
+                    {user}
+                  </b>
+                  <Group justify="end">
+                    <Button
+                      variant="subtle"
+                      leftSection={<IconKey size={15} />}
+                      disabled={disabled}
+                      onClick={() => open("password", empty, user)}
+                    >
+                      {t("修改密码")}
+                    </Button>
+                    <Button
+                      variant="light"
+                      color="red"
+                      leftSection={<IconUserMinus size={15} />}
+                      disabled={disabled}
+                      onClick={() => open("remove-user", empty, user)}
+                    >
+                      {t("移除")}
+                    </Button>
+                  </Group>
+                </div>
+              </Paper>
+            ))}
+          </CardGrid>
         </Stack>
       </Tabs.Panel>
     </Stack>

@@ -104,3 +104,7 @@ export function snapshot(x: Snapshot): Snapshot {
     throw Error("采样格式错误");
   return x;
 }
+
+export function validPassword(value: string) {
+  return /^[!-~]{8,}$/.test(value);
+}

@@ -310,7 +310,7 @@ export function Components({ online }: { online: boolean }) {
     }
   }
   return (
-    <Paper mt="md">
+    <Paper>
       <Stack>
         <b>
           <IconPackages className="module-icon" />

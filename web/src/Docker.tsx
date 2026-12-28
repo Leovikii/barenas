@@ -1,5 +1,5 @@
 import type { Navigate } from "./main";
-import { LoadingState, Guide, EmptyState } from "./feedback";
+import { CardGrid, LoadingState, Guide, EmptyState } from "./feedback";
 import {
   Alert,
   Button,
@@ -10,7 +10,6 @@ import {
   Select,
   Stack,
   Table,
-  SimpleGrid,
   Text,
 } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
@@ -49,7 +48,12 @@ const states: Record<string, string> = {
   dead: "已失效",
 };
 type Config = { Disk: string; Cache: string; Revision: string };
-type Container = { App?: string; Name: string; State: string; Ports: string };
+type Container = {
+  App?: keyof typeof apps;
+  Name: string;
+  State: string;
+  Ports: string;
+};
 type State = {
   Installed: boolean;
   Running: boolean;
@@ -137,6 +141,15 @@ function Status({ c }: { c: Container }) {
     </Badge>
   );
 }
+function AppIcon({ app }: { app: keyof typeof apps }) {
+  return (
+    <img
+      className="app-icon"
+      src={"/apps/" + app + (app === "peerbanhelper" ? ".png" : ".svg")}
+      alt=""
+    />
+  );
+}
 export function Apps({ manage }: { manage: () => void }) {
   const { t } = useLocale();
   const { data, error } = useQuery({
@@ -147,7 +160,8 @@ export function Apps({ manage }: { manage: () => void }) {
   });
   if (error || data?.ListError)
     return <Alert color="yellow">{t("无法读取容器列表")}</Alert>;
-  const rows = data?.Containers.filter((c) => c.App) ?? [];
+  const rows =
+    data?.Containers.filter((c): c is Required<Container> => !!c.App) ?? [];
   if (!rows.length) return null;
   return (
     <Stack gap="xs" mb="md">
@@ -168,10 +182,11 @@ export function Apps({ manage }: { manage: () => void }) {
       <div className="app-grid">
         {rows.map((c) => {
           const url = link(c),
-            name = apps[c.App as keyof typeof apps];
+            name = apps[c.App];
           const content = (
             <Stack gap="xs" align="start">
               <b>
+                <AppIcon app={c.App} />
                 {name} {url && <IconExternalLink size={16} aria-hidden />}
               </b>
               <Status c={c} />
@@ -292,7 +307,7 @@ export default function Docker({
         <IconBrandDocker className="module-icon" />
         {t("内置应用")}
       </b>
-      <SimpleGrid cols={{ base: 1, sm: 2 }}>
+      <CardGrid>
         {Object.entries(apps).map(([key, name]) => {
           const state = s.Presets[key],
             c = s.Containers.find((x) => x.App === key),
@@ -302,7 +317,10 @@ export default function Docker({
             <Paper className="preset" key={key}>
               <Stack gap="sm">
                 <Group justify="space-between">
-                  <b>{name}</b>
+                  <b>
+                    <AppIcon app={key as keyof typeof apps} />
+                    {name}
+                  </b>
                   {c ? (
                     <Status c={c} />
                   ) : (
@@ -323,7 +341,7 @@ export default function Docker({
                   {c ? t("发布端口") : t("默认端口")}{" "}
                   {c ? c.Ports || "—" : info[key][1]}
                 </Text>
-                <Group justify="end">
+                <Group className="card-foot" justify="end">
                   {c &&
                     !edit &&
                     (key === "qbittorrent" || key === "openlist") && (
@@ -360,7 +378,7 @@ export default function Docker({
             </Paper>
           );
         })}
-      </SimpleGrid>
+      </CardGrid>
       <b>
         <IconBrandDocker className="module-icon" />
         {t("其他容器")}

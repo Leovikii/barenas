@@ -175,9 +175,20 @@ nav .links button:last-child {
 .disk-capacity {
   margin-top: var(--mantine-spacing-xs);
 }
-.setting-line.hold {
+.card-grid .setting-line.hold,
+.card-grid .next-run {
   border-top: 1px solid var(--mantine-color-dark-5);
-  padding-top: 12px;
+  min-height: 45px;
+  padding: 12px 0 0;
+}
+.card-grid .user-row {
+  margin-block: auto 0;
+}
+.user-row > .mantine-Group-root {
+  margin-left: auto;
+}
+.card-grid .ups-policy {
+  margin-top: auto;
 }
 nav button {
   padding: 0 16px;
@@ -256,9 +267,21 @@ nav small {
   display: flex;
   flex-direction: column;
   min-height: calc(100dvh - var(--header-size, 68px));
+  padding-bottom: 40px;
+}
+.page-width {
+  width: 100%;
   max-width: 1180px;
-  margin: auto;
-  padding: 12px clamp(18px, 4vw, 56px) 40px;
+  margin-inline: auto;
+  padding-inline: clamp(18px, 4vw, 56px);
+}
+.top-marker {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
 }
 .meta {
   display: flex;
@@ -397,10 +420,17 @@ nav small {
   top: var(--header-size, 68px);
   z-index: 4;
   margin-bottom: 16px;
-  border-bottom: 1px solid var(--edge);
+  border-bottom: 1px solid transparent;
+  transition:
+    background-color 150ms,
+    border-color 150ms,
+    backdrop-filter 150ms;
+}
+.shell[data-stuck="true"] .page-heading {
+  border-bottom-color: var(--edge);
 }
 .shell > header,
-.page-heading,
+.shell[data-stuck="true"] .page-heading,
 .action-bar {
   background: color-mix(in srgb, var(--base) 82%, transparent);
   backdrop-filter: blur(12px);
@@ -801,4 +831,49 @@ body .mantine-Input-input:focus-within:not([data-error]) {
 .metric-value span {
   font-size: 0.6em;
   opacity: 0.78;
+}
+
+.card-grid:empty {
+  display: none;
+}
+.card-grid > .mantine-Paper-root {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.card-grid > .mantine-Paper-root > .mantine-Stack-root:only-child {
+  flex: 1;
+}
+.card-grid .card-foot {
+  margin-top: auto;
+  padding-top: 12px;
+}
+.card-grid .disk-foot .mantine-Text-root {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+.card-grid .disk-foot .mantine-Group-root {
+  max-width: 100%;
+}
+.setting-line:not(.hold):hover {
+  background: #cdd6f408;
+}
+.app-icon {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  padding: 4px;
+  border-radius: 9px;
+  background: #11111b80;
+  border: 1px solid var(--edge);
+  object-fit: contain;
+}
+.preset b {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mantine-Select-option[data-checked] {
+  background: #f5c2e724;
+  color: var(--pink);
 }

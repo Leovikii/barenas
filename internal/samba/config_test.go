@@ -37,6 +37,15 @@ func TestNativeConfig(t *testing.T) {
 		t.Fatal(parsed, err)
 	}
 }
+
+func TestRejectInvalidPassword(t *testing.T) {
+	for _, password := range []string{"1234567", "1234 5678", "12345678\n", "1234567汉", strings.Repeat("x", 129)} {
+		r := Request{Action: "password", User: "alice", Password: password}
+		if err := account(t.Context(), State{Users: []string{"alice"}}, r); err == nil || !strings.Contains(err.Error(), "128") {
+			t.Fatalf("invalid password accepted or wrong error: %v", err)
+		}
+	}
+}
 func TestAccounts(t *testing.T) {
 	for _, name := range []string{"a-b", "_writer"} {
 		if !validUser(name) {

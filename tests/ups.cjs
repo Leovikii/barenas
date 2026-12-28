@@ -153,21 +153,25 @@ async function main() {
       const select = page.getByRole("combobox", { name: "关机条件" });
       await select.click();
       await page.getByRole("option", { name: "断电时长" }).click();
+      const threshold = page.getByRole("combobox", { name: "阈值" });
+      const custom = async () => {
+        await threshold.click();
+        await page.getByRole("option", { name: "自定义" }).click();
+      };
+      assert.equal(await threshold.inputValue(), "5 分钟");
+      await custom();
       const delay = page.getByLabel("断电时长（秒）");
-      await delay.waitFor();
-      assert.equal(await page.getByText("请输入数值").count(), 0);
+      await delay.fill("");
       assert(
         await page
           .getByRole("button", { name: "应用", exact: true })
           .isDisabled(),
       );
-      await delay.press("Tab");
-      await page.getByText("请输入数值").waitFor();
       await delay.fill("900");
-      console.log("PASS empty UPS condition validates on blur");
       await require("./draft.cjs")(page, page.getByLabel("断电时长（秒）"));
       await select.click();
       await page.getByRole("option", { name: "剩余电量" }).click();
+      await custom();
       await page.getByLabel("剩余电量（%）").fill("10");
       await apply();
       await page
@@ -181,6 +185,7 @@ async function main() {
         .waitFor({ state: "hidden" });
       await select.click();
       await page.getByRole("option", { name: "断电时长" }).click();
+      await custom();
       await page.getByLabel("断电时长（秒）").fill("900");
       await apply("delay only");
       await page
@@ -206,8 +211,8 @@ async function main() {
       async function setIdle(i) {
         await buttons.nth(i).click();
         await page.getByRole("switch", { name: "自动休眠" }).press("Space");
-        const field = page.getByLabel("空闲时间（分钟）");
-        await field.fill("30");
+        const field = page.getByRole("combobox", { name: "空闲时间" });
+        assert.equal(await field.inputValue(), "30 分钟");
         await require("./draft.cjs")(page, field);
       }
       await setIdle(0);

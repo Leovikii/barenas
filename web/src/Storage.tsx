@@ -1,3 +1,4 @@
+import { PresetNumber } from "./PresetNumber";
 import {
   IconArrowRight,
   IconActivity,
@@ -11,6 +12,7 @@ import {
   IconUnlink,
 } from "@tabler/icons-react";
 import {
+  CardGrid,
   AppModal,
   LoadingState,
   Guide,
@@ -188,7 +190,7 @@ export default function Storage({ page, online, navigate }: Props) {
   const members = memberPaths(
     (pools ?? []).filter(
       (p) =>
-        selected?.action !== "update" || p.target !== selected.pool?.target,
+        selected?.action === "create" || p.target !== selected?.pool?.target,
     ),
   );
   const single = options.filter(
@@ -279,7 +281,7 @@ export default function Storage({ page, online, navigate }: Props) {
               </Button>
             </Group>
           )}
-          <Stack>
+          <CardGrid>
             {!disks.length && <EmptyState>{t("未发现物理磁盘")}</EmptyState>}
             {disks.map((d) => {
               const choices = partitions(d.name);
@@ -375,7 +377,11 @@ export default function Storage({ page, online, navigate }: Props) {
                       </div>
                     ),
                   )}
-                  <Group mt="sm" justify="space-between" gap="xs">
+                  <Group
+                    className="card-foot disk-foot"
+                    justify="space-between"
+                    gap="xs"
+                  >
                     <Text size="xs" c="dimmed">
                       WWN {d.wwn || "—"}{" "}
                       {!d.canFormat &&
@@ -442,7 +448,7 @@ export default function Storage({ page, online, navigate }: Props) {
                 </Paper>
               );
             })}
-          </Stack>
+          </CardGrid>
         </Tabs.Panel>
       )}
     </>
@@ -643,7 +649,7 @@ function Idle({
   const { t, msg } = useLocale();
   const [revision, setRevision] = useState(power.Revision);
   const [enabled, toggle] = useState(d.Minutes > 0);
-  const [minutes, set] = useState<string | number>(d.Minutes || 30);
+  const [minutes, set] = useState(d.Minutes || 30);
   const [error, report] = useState("");
   const conflict =
     revision !== power.Revision || !power.Disks.some((x) => x.ID === d.ID);
@@ -689,14 +695,10 @@ function Idle({
         disabled={review.busy}
         onChange={(e) => toggle(e.currentTarget.checked)}
       />
-      <NumberInput
-        label={t("空闲时间（分钟）")}
-        step={10}
-        min={1}
-        clampBehavior="none"
-        max={1440}
-        allowDecimal={false}
-        allowNegative={false}
+      <PresetNumber
+        kind="Idle"
+        label={t("空闲时间")}
+        inputLabel={t("空闲时间（分钟）")}
         disabled={!enabled || review.busy}
         value={minutes}
         onChange={set}
@@ -715,7 +717,7 @@ function Idle({
             !online ||
             conflict ||
             value === d.Minutes ||
-            typeof value !== "number" ||
+            !Number.isInteger(value) ||
             (enabled && value < 1) ||
             value > 1440
           }
@@ -808,65 +810,67 @@ function Spaces({
             : t("暂无数据")}
         </EmptyState>
       )}
-      {pools.map((p) => (
-        <Paper key={p.target} style={{ overflowWrap: "anywhere" }}>
-          <div className="card-head">
-            <b>
-              <IconDatabase className="module-icon" />
-              {p.target}
-            </b>
-            <Group gap="xs">
-              <Badge color={p.mounted ? "green" : "yellow"}>
-                {p.mounted ? t("已挂载") : t("未挂载")}
+      <CardGrid>
+        {pools.map((p) => (
+          <Paper key={p.target} style={{ overflowWrap: "anywhere" }}>
+            <div className="card-head">
+              <b>
+                <IconDatabase className="module-icon" />
+                {p.target}
+              </b>
+              <Group gap="xs">
+                <Badge color={p.mounted ? "green" : "yellow"}>
+                  {p.mounted ? t("已挂载") : t("未挂载")}
+                </Badge>
+              </Group>
+            </div>
+            {p.mounted ? (
+              capacity(p.target)
+            ) : (
+              <small>{t("请先恢复成员挂载和合并空间")}</small>
+            )}
+            <Group mt="sm" gap="xs">
+              <Badge color="gray">{msg(policyName(p.policy))}</Badge>
+              <Badge color="blue">
+                {t("保留")} ≥ {p.minimum} GiB
               </Badge>
             </Group>
-          </div>
-          {p.mounted ? (
-            capacity(p.target)
-          ) : (
-            <small>{t("请先恢复成员挂载和合并空间")}</small>
-          )}
-          <Group mt="sm" gap="xs">
-            <Badge color="gray">{msg(policyName(p.policy))}</Badge>
-            <Badge color="blue">
-              {t("保留")} ≥ {p.minimum} GiB
-            </Badge>
-          </Group>
-          {p.members.map((path) => {
-            const disk = mounted.find((m) => m.target === path);
-            return (
-              <div key={path} className="member-row pool-member">
-                <span>{path}</span>
-                <span>{disk ? "/dev/" + disk.name : t("未挂载")}</span>
-                <span>{disk?.fs}</span>
-              </div>
-            );
-          })}
-          <Group mt="md" justify="end">
-            <Text size="sm" c="dimmed" mr="auto">
-              {p.members.length} {t("成员")}
-            </Text>
-            {(["update", "delete"] as const).map((a) => (
-              <Button
-                key={a}
-                variant={a === "update" ? "subtle" : "light"}
-                color={a === "delete" ? "red" : undefined}
-                leftSection={
-                  a === "delete" ? (
-                    <IconUnlink size={15} />
-                  ) : (
-                    <IconEdit size={15} />
-                  )
-                }
-                disabled={!online || !p.mounted}
-                onClick={() => select(merged(a, p))}
-              >
-                {a === "update" ? t("编辑") : t("解除合并")}
-              </Button>
-            ))}
-          </Group>
-        </Paper>
-      ))}
+            {p.members.map((path) => {
+              const disk = mounted.find((m) => m.target === path);
+              return (
+                <div key={path} className="member-row pool-member">
+                  <span>{path}</span>
+                  <span>{disk ? "/dev/" + disk.name : t("未挂载")}</span>
+                  <span>{disk?.fs}</span>
+                </div>
+              );
+            })}
+            <Group className="card-foot" justify="end">
+              <Text size="sm" c="dimmed" mr="auto">
+                {p.members.length} {t("成员")}
+              </Text>
+              {(["update", "delete"] as const).map((a) => (
+                <Button
+                  key={a}
+                  variant={a === "update" ? "subtle" : "light"}
+                  color={a === "delete" ? "red" : undefined}
+                  leftSection={
+                    a === "delete" ? (
+                      <IconUnlink size={15} />
+                    ) : (
+                      <IconEdit size={15} />
+                    )
+                  }
+                  disabled={!online || !p.mounted}
+                  onClick={() => select(merged(a, p))}
+                >
+                  {a === "update" ? t("编辑") : t("解除合并")}
+                </Button>
+              ))}
+            </Group>
+          </Paper>
+        ))}
+      </CardGrid>
     </Stack>
   );
 }

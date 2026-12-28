@@ -239,6 +239,11 @@ async function main() {
       if (/\/api\/v1\/(shares|power|ups|health|storage)(\?|$)/.test(r.url()))
         probes.push(r.url());
     });
+    for (const invalid of ["1234567", "bad pass", "一二三四五六七八"]) {
+      await page.locator("input[type=password]").first().fill(invalid);
+      await page.locator("input[type=password]").last().fill(invalid);
+      assert(await page.getByText("创建并登录").isDisabled());
+    }
     await page.locator("input[type=password]").first().fill(password);
     await page.locator("input[type=password]").last().fill("bad");
     assert(await page.getByText("创建并登录").isDisabled());
@@ -793,11 +798,28 @@ async function main() {
             await page
               .locator(".content")
               .evaluate((el) => (el.style.paddingBottom = "1200px"));
+            const transparent = () =>
+              page.waitForFunction(
+                () =>
+                  getComputedStyle(document.querySelector(".page-heading"))
+                    .backgroundColor === "rgba(0, 0, 0, 0)",
+              );
+            await page.evaluate(() => scrollTo(0, 0));
+            await transparent();
             await page.evaluate(() => window.scrollTo(0, 180));
+            await page.waitForFunction(
+              () =>
+                getComputedStyle(document.querySelector(".page-heading"))
+                  .backdropFilter === "blur(12px)",
+            );
             assert(
               await page.locator(".page-heading").evaluate((el) => {
                 const rect = el.getBoundingClientRect();
                 return (
+                  rect.left ===
+                    document.querySelector("main").getBoundingClientRect()
+                      .left &&
+                  rect.right === document.documentElement.clientWidth &&
                   rect.top ===
                     document.querySelector("header").getBoundingClientRect()
                       .bottom &&
@@ -808,6 +830,7 @@ async function main() {
               }),
             );
             await page.evaluate(() => window.scrollTo(0, 0));
+            await transparent();
             await page
               .locator(".content")
               .evaluate((el) => (el.style.paddingBottom = ""));
@@ -1025,6 +1048,21 @@ async function main() {
     await page.locator("#language").selectOption("zh-CN");
     await visit("存储管理");
     await button("休眠设置").first().click();
+    const idlePreset = page.getByRole("combobox", { name: "空闲时间" });
+    assert.equal(await idlePreset.inputValue(), "30 分钟");
+    await idlePreset.click();
+    const activeOption = page.getByRole("option", { name: "30 分钟" });
+    assert(
+      await activeOption.evaluate(
+        (el) =>
+          getComputedStyle(el).color === "rgb(245, 194, 231)" &&
+          el.querySelector("svg").getBoundingClientRect().left >
+            el.querySelector("span").getBoundingClientRect().left,
+      ),
+    );
+    await page.getByRole("option", { name: "自定义" }).click();
+    await page.getByLabel("空闲时间（分钟）").fill("1441");
+    assert(await button("应用").isDisabled());
     await page.getByLabel("空闲时间（分钟）").fill("0");
     assert(await button("应用").isDisabled());
     const idleSwitch = page.getByRole("switch", { name: "自动休眠" });
@@ -1237,6 +1275,15 @@ async function main() {
         ),
       3,
     );
+    await button("解除合并").last().click();
+    const removal = page.getByRole("dialog");
+    await removal.getByText("/srv/c").waitFor();
+    assert.equal(
+      await removal.getByText("4.0 KiB", { exact: true }).count(),
+      2,
+    );
+    await page.keyboard.press("Escape");
+    await removal.waitFor({ state: "hidden" });
     await page
       .getByRole("tabpanel", { name: "合并存储" })
       .getByRole("button", { name: "＋ 新建合并" })
@@ -1423,19 +1470,30 @@ async function main() {
       await visit("电源管理");
       await page.getByText("配置不受支持，请重新选择").waitFor();
       const condition = page.getByRole("combobox", { name: "关机条件" });
-      for (const [mode, label, start, next] of [
-        ["断电时长", "断电时长（秒）", 90, 150],
-        ["剩余电量", "剩余电量（%）", 15, 25],
+      for (const [mode, label, start, choice, max] of [
+        ["断电时长", "断电时长（秒）", 90, "自定义", 86400],
+        ["剩余电量", "剩余电量（%）", 15, "15%", 100],
+        ["剩余续航", "剩余续航（秒）", 300, "5 分钟", 86400],
       ]) {
         await condition.click();
         await page.getByRole("option", { name: mode }).click();
+        const threshold = page.getByRole("combobox", { name: "阈值" });
+        assert.equal(await threshold.inputValue(), choice);
+        if (choice !== "自定义") {
+          await threshold.click();
+          await page.getByRole("option", { name: "自定义" }).click();
+        }
         const input = page.getByLabel(label);
         assert.equal(await input.inputValue(), String(start));
-        await input.press("ArrowUp");
-        assert.equal(await input.inputValue(), String(next));
-        await input.fill("");
-        assert(await button("应用").isDisabled());
-        await input.fill(String(start + 1));
+        assert.equal(
+          await page.locator(".mantine-NumberInput-controls").count(),
+          0,
+        );
+        for (const value of ["", "0", String(max + 1)]) {
+          await input.fill(value);
+          assert(await button("应用").isDisabled());
+        }
+        await input.fill(String(max));
         assert(await button("应用").isEnabled());
         await button("复位").click();
       }
@@ -1478,7 +1536,7 @@ async function main() {
       await page.getByRole("dialog").waitFor({ state: "hidden" });
       await visit("Settings");
       await page.locator("#language").selectOption("zh-CN");
-      console.log("PASS invalid UPS policy, single choice, step and reset");
+      console.log("PASS UPS presets, custom limits and reset");
       await page.unroute("**/api/v1/ups");
     }
     const saved = structuredClone(fixture);
@@ -1517,6 +1575,37 @@ async function main() {
     await visit("Docker");
     const open = page.getByRole("link", { name: "打开" });
     await open.waitFor();
+    async function icons() {
+      await page.waitForFunction(
+        () =>
+          document.querySelectorAll("img.app-icon").length === 4 &&
+          [...document.querySelectorAll("img.app-icon")].every(
+            (el) => el.naturalWidth > 0,
+          ),
+      );
+      assert.deepEqual(
+        await page
+          .locator("img.app-icon")
+          .evaluateAll((nodes) =>
+            nodes
+              .map(
+                (el) =>
+                  el.alt === "" &&
+                  el.offsetWidth === 32 &&
+                  getComputedStyle(el).objectFit === "contain" &&
+                  el.getAttribute("src"),
+              )
+              .sort(),
+          ),
+        [
+          "/apps/dockge.svg",
+          "/apps/openlist.svg",
+          "/apps/peerbanhelper.png",
+          "/apps/qbittorrent.svg",
+        ],
+      );
+    }
+    await icons();
     const expected = "http://" + new URL(page.url()).hostname + ":18080/";
     assert.equal(await open.getAttribute("href"), expected);
     assert.equal(await page.locator("table a").count(), 0);
@@ -1540,6 +1629,7 @@ async function main() {
     await visit("总览");
     const app = page.locator("a.app-link");
     await app.waitFor();
+    await icons();
     assert.equal(await app.getAttribute("href"), expected);
     assert.equal(await app.getAttribute("target"), "_blank");
     assert.equal(await app.getAttribute("rel"), "noopener noreferrer");
@@ -1929,6 +2019,14 @@ async function main() {
     await editor.getByLabel("Username").fill("alice");
     await editor.getByText("Username already exists.").waitFor();
     assert(await button("Save").isDisabled());
+    await editor.getByLabel("Username").fill("testuser36");
+    const smbPassword = editor.locator('input[autocomplete="new-password"]');
+    for (const value of ["1234567", "1234567汉", "1234567 ", "a".repeat(129)]) {
+      await smbPassword.fill(value);
+      assert(await button("Save").isDisabled());
+    }
+    await smbPassword.fill("Abc1234!");
+    assert(await button("Save").isEnabled());
     await button("Cancel").click();
     await editor.waitFor({ state: "hidden" });
     await page.route("**/api/v1/shares", (r) =>
@@ -1968,6 +2066,12 @@ async function main() {
     await other.getByText("修改密码", { exact: true }).click();
     const next = crypto.randomUUID();
     await other.getByLabel("当前密码").fill(password);
+    await other.getByLabel("新密码").fill("1234567");
+    assert(
+      await other
+        .getByRole("button", { name: "保存", exact: true })
+        .isDisabled(),
+    );
     await other.getByLabel("新密码").fill(next);
     await other.getByRole("button", { name: "保存", exact: true }).click();
     await login(other, next);
@@ -1986,6 +2090,18 @@ async function main() {
     await page.getByText("创建并登录").click();
     await page.getByText("初始化清单").waitFor();
     assert(!(await page.getByRole("checkbox", { name: "Docker" }).isChecked()));
+    for (const box of await page
+      .locator(".checklist input:not(:disabled)")
+      .all())
+      await box.check();
+    await page.getByText(/初始化已完成/).waitFor();
+    await page.locator(".checklist").waitFor({ state: "hidden" });
+    await visit("系统设置");
+    await button("重新显示引导").click();
+    await page.locator(".checklist").waitFor();
+    await page.reload();
+    await page.locator(".checklist").waitFor();
+    assert.equal(await page.locator(".checklist input:checked").count(), 5);
     assert.deepEqual(errors, []);
     console.log(
       "PASS: first setup, fixed port, CLI, two browsers, password, revocation, SSE, conflict, restart, mobile, logout",

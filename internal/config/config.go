@@ -9,7 +9,16 @@ import (
 	"os"
 )
 
-const Version = "0.1.0-dev.35"
+const Version = "0.1.0-dev.36"
+
+func ValidPassword(p string) bool {
+	for i := 0; i < len(p); i++ {
+		if p[i] < '!' || p[i] > '~' {
+			return false
+		}
+	}
+	return len(p) >= 8
+}
 
 func Decode(r io.Reader, v any) error {
 	d := json.NewDecoder(r)

@@ -1,6 +1,7 @@
 package samba
 
 import (
+	settings "barenas/internal/config"
 	"barenas/internal/native"
 	"barenas/internal/storage"
 	"context"
@@ -266,8 +267,8 @@ func account(ctx context.Context, s State, r Request) error {
 		}
 		return nil
 	}
-	if len(r.Password) < 8 || len(r.Password) > 128 || strings.ContainsAny(r.Password, "\r\n\x00") {
-		return errors.New("密码需为 8 至 128 字节，不能包含换行")
+	if len(r.Password) > 128 || !settings.ValidPassword(r.Password) {
+		return errors.New("8 至 128 位，仅限英文字母、数字和半角标点，不含空格")
 	}
 	if r.Action == "add-user" && !ensureUser(ctx, r.User) {
 		return errors.New("请检查普通用户 UID 和 users 组")

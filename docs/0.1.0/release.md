@@ -1,14 +1,14 @@
-# BareNAS 0.1.0-dev.35 使用与升级说明
+# BareNAS 0.1.0-dev.36 使用与升级说明
 
-适用于 Debian 13 amd64 隔离测试机。首个 Alpha 尚未发布。[安装包摘要与验证范围](dev.35.md) · [实机验收清单](hardware.md)
+适用于 Debian 13 amd64 隔离测试机。首个 Alpha 尚未发布。[安装包摘要与验证范围](dev.36.md) · [实机验收清单](hardware.md)
 
 ## 安装与升级
 
 安装前确认 80 端口空闲，将 IPv4、IPv6 入站来源限制到可信局域网。WebUI 使用明文 HTTP。Docker 发布端口还需[限制转发流量](dev.10.md#ssh-维护与容器端口)。升级前保存草稿，备份原生配置、应用数据和管理状态，妥善保护凭据。保留本机控制台或 SSH 恢复入口。
 
 ```sh
-pkg=./barenas_0.1.0~dev.35_amd64.deb
-sha256=52be5c2dac352c1e5bd6f61e1e9e64275aca5863005fc92c284af7835e62d9ba
+pkg=./barenas_0.1.0~dev.36_amd64.deb
+sha256=2d5671bde25faf76a9013723d99ae2eab68cacf6a92481248ff4d77ce34d3aef
 echo "$sha256  $pkg" | sha256sum -c - && sudo apt install "$pkg"
 sudo barenas status
 ```

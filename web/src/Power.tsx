@@ -1,5 +1,5 @@
 import { IconNetwork, IconClock, IconPower } from "@tabler/icons-react";
-import { LoadingState, EmptyState } from "./feedback";
+import { CardGrid, LoadingState, EmptyState } from "./feedback";
 import { useAction } from "./Components";
 import { useLocale } from "./locale";
 import { useField, ActionBar } from "./draft";
@@ -307,28 +307,32 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
     edit({ ...draft, plan: { ...plan, ...p } });
   }
   return (
-    <Stack>
+    <CardGrid>
       <Paper>
         <Stack>
           <Group justify="space-between">
-            <Switch
-              label={
-                <>
-                  <IconPower className="module-icon" />
-                  {t("自动关机")}
-                </>
-              }
-              disabled={disabled}
-              checked={enabled}
-              onChange={() => edit({ ...draft, enabled: !enabled })}
-            />
-            <Text size="sm" c="dimmed">
-              {s.Hold
-                ? t("临时保持开机")
-                : s.Auto
-                  ? msg(s.Reason) || t("等待检查")
-                  : t("未启用")}
-            </Text>
+            <label htmlFor="auto-shutdown">
+              <b>
+                <IconPower className="module-icon" />
+                {t("自动关机")}
+              </b>
+            </label>
+            <Group gap="xs">
+              <Text size="sm" c="dimmed">
+                {s.Hold
+                  ? t("临时保持开机")
+                  : s.Auto
+                    ? msg(s.Reason) || t("等待检查")
+                    : t("未启用")}
+              </Text>
+              <Switch
+                id="auto-shutdown"
+                aria-label={t("自动关机")}
+                disabled={disabled}
+                checked={enabled}
+                onChange={() => edit({ ...draft, enabled: !enabled })}
+              />
+            </Group>
           </Group>
           {!s.Wake && (
             <Alert color="yellow">{t("RTC 不可用，无法启用自动关机")}</Alert>
@@ -391,7 +395,7 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
             />
           </fieldset>
           {s.Auto && enabled && (
-            <div className="setting-line hold">
+            <div className="setting-line hold card-foot">
               {t("保持开机至重启")}
               <Switch
                 aria-label={t("保持开机至重启")}
@@ -451,7 +455,7 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
               </Text>
             )}
           </fieldset>
-          <div className="kv-row">
+          <div className="kv-row card-foot">
             <span>RTC</span>
             {!s.Wake
               ? t("不可用")
@@ -459,7 +463,7 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
                 ? t("未设置")
                 : new Date(Number(s.Wake) * 1000).toLocaleString(locale)}
           </div>
-          <div className="kv-row">
+          <div className="kv-row next-run">
             <span>{t("下次计划")}</span>
             {s.Auto ? s.NextWake || t("时间无效") : t("未启用")}
           </div>
@@ -488,6 +492,6 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
           )}
         </Stack>
       </Paper>
-    </Stack>
+    </CardGrid>
   );
 }

@@ -1,5 +1,6 @@
 import { IconArrowRight } from "@tabler/icons-react";
 import {
+  SimpleGrid,
   Center,
   Button,
   Modal,
@@ -92,6 +93,13 @@ export function Guide({
     >
       {users ? t("前往创建用户") : t("前往物理磁盘")}
     </Button>
+  );
+}
+export function CardGrid({ children }: { children: ReactNode }) {
+  return (
+    <SimpleGrid className="card-grid" cols={{ base: 1, lg: 2 }} spacing="md">
+      {children}
+    </SimpleGrid>
   );
 }
 export function EmptyState({
