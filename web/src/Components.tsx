@@ -25,7 +25,65 @@ const labels: Record<string, string> = {
   docker: "Docker",
   power: "电源管理",
 };
+type Installation = {
+  Running: boolean;
+  Group: string;
+  Index: number;
+  Total: number;
+  Error: string;
+};
+function validJob(v: Installation) {
+  return (
+    typeof v?.Running === "boolean" &&
+    typeof v.Group === "string" &&
+    typeof v.Error === "string" &&
+    Number.isInteger(v.Index) &&
+    Number.isInteger(v.Total) &&
+    v.Index >= 0 &&
+    v.Total >= v.Index &&
+    v.Total <= 4
+  );
+}
+const jobKey = ["component-progress"];
+export function componentEvent(e: MessageEvent) {
+  let job: Installation;
+  try {
+    job = JSON.parse(e.data);
+  } catch {
+    return;
+  }
+  if (!validJob(job)) return;
+  queries.setQueryData(jobKey, job);
+  if (!job.Running)
+    void queries.invalidateQueries({ queryKey: ["components"] });
+}
+function useInstallation() {
+  const { data } = useQuery<Installation>({ queryKey: jobKey, enabled: false });
+  return data;
+}
+function InstallProgress({ job }: { job: Installation }) {
+  const { t, msg } = useLocale();
+  if (!job.Running)
+    return job.Error ? <Alert color="red">{msg(job.Error)}</Alert> : null;
+  return (
+    <Text role="status">
+      {job.Index
+        ? t("正在安装") +
+          " " +
+          msg(labels[job.Group]) +
+          " (" +
+          job.Index +
+          "/" +
+          job.Total +
+          ")"
+        : job.Group === "update"
+          ? t("正在更新软件包索引")
+          : t("组件正在安装")}
+    </Text>
+  );
+}
 type Status = {
+  Installation?: Installation;
   Groups: { ID: string; Packages: string[] }[];
   Installed: Record<string, boolean>;
   Features: Record<string, string[]>;
@@ -38,6 +96,7 @@ export async function status(): Promise<Status> {
   const s: Status = await call("components");
   if (
     !Array.isArray(s?.Groups) ||
+    (s.Installation !== undefined && !validJob(s.Installation)) ||
     typeof s.DockerSource !== "boolean" ||
     !s.Features ||
     !s.Groups.every(
@@ -49,6 +108,7 @@ export async function status(): Promise<Status> {
     !Object.values(s.Features).every(strings)
   )
     throw Error("组件状态无效");
+  if (s.Installation) queries.setQueryData(jobKey, s.Installation);
   return s;
 }
 function selection(s: Status, Features: string[]) {
@@ -123,6 +183,7 @@ function Packages({ plan }: { plan: Plan }) {
 }
 
 export function useAction(online: boolean) {
+  const job = useInstallation();
   const { t, msg } = useLocale();
   const [step, set] = useState<{
     summary?: ReactNode;
@@ -157,7 +218,10 @@ export function useAction(online: boolean) {
     report("");
     try {
       if (features.length) {
-        const plan = selection(await status(), features);
+        const current = await status();
+        const plan = selection(current, features);
+        if (plan.Packages.length && current.Installation?.Running)
+          throw Error("组件正在安装");
         if (plan.Packages.length) {
           set({
             plan,
@@ -207,6 +271,7 @@ export function useAction(online: boolean) {
     <Stack>
       {step.summary}
       {step.plan && <Packages plan={step.plan} />}
+      {step.plan && job?.Running && <InstallProgress job={job} />}
 
       {error && (
         <Alert color="red">
@@ -224,7 +289,7 @@ export function useAction(online: boolean) {
           {t("返回")}
         </Button>
         <Button
-          disabled={!online || !!(step.plan && error)}
+          disabled={!online || !!(step.plan && (error || job?.Running))}
           loading={busy}
           onClick={confirm}
         >
@@ -285,7 +350,9 @@ export function Components({ online }: { online: boolean }) {
     [],
   );
   const [failure, report] = useState("");
-  const { run, modal, busy } = useAction(online);
+  const { run, modal, busy: submitting } = useAction(online);
+  const job = useInstallation();
+  const busy = submitting || !!job?.Running;
   const features =
     s?.Groups.filter(
       (g) =>
@@ -316,6 +383,7 @@ export function Components({ online }: { online: boolean }) {
           <IconPackages className="module-icon" />
           {t("系统组件")}
         </b>
+        {job && !submitting && <InstallProgress job={job} />}
         {error ? (
           <Alert color="red">{msg(error.message)}</Alert>
         ) : !s ? (

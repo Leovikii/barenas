@@ -11,6 +11,7 @@ import {
   Stack,
   Table,
   Text,
+  TextInput,
 } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -20,7 +21,8 @@ import {
   IconExternalLink,
 } from "@tabler/icons-react";
 import { useState } from "react";
-import { call, queries } from "./api";
+import { Permissions } from "./Permissions";
+import { call, queries, Failure } from "./api";
 import { useAction } from "./Components";
 import { ServiceHeader, useLeavePrompt } from "./draft";
 import { useLocale } from "./locale";
@@ -47,7 +49,12 @@ const states: Record<string, string> = {
   removing: "移除中",
   dead: "已失效",
 };
-type Config = { Disk: string; Cache: string; Revision: string };
+type Config = {
+  Subpath: string;
+  Disk: string;
+  Cache: string;
+  Revision: string;
+};
 type Container = {
   App?: keyof typeof apps;
   Name: string;
@@ -80,7 +87,9 @@ async function read(presets: boolean): Promise<State> {
     ) ||
     (v.Settings != null &&
       !Object.values(v.Settings).every((x: any) =>
-        [x?.Disk, x?.Cache, x?.Revision].every((s) => typeof s === "string"),
+        [x?.Disk, x?.Cache, x?.Revision, x?.Subpath].every(
+          (s) => typeof s === "string",
+        ),
       )) ||
     (presets &&
       (!v.Space ||
@@ -239,6 +248,7 @@ export default function Docker({
     </Group>
   );
   const [message, report] = useState("");
+  const [blocks, setBlocks] = useState<Failure["blocks"]>([]);
   if (!s)
     return error ? (
       <Alert color="red">{msg(error.message)}</Alert>
@@ -252,9 +262,11 @@ export default function Docker({
     Disk = "",
     Cache = "",
     Revision = "",
+    Subpath = "",
   ) {
     if (!s) return;
     report("");
+    setBlocks([]);
     const body = Template
       ? {
           Action: Revision ? "redeploy" : "deploy",
@@ -262,6 +274,7 @@ export default function Docker({
           Disk,
           Cache,
           Revision,
+          Subpath,
         }
       : { Action: s.Running ? "disable" : "enable" };
     try {
@@ -285,6 +298,7 @@ export default function Docker({
         t("停止服务"),
       );
     } catch (e) {
+      if (e instanceof Failure) setBlocks(e.blocks);
       report((e as Error).message);
     }
   }
@@ -356,6 +370,7 @@ export default function Docker({
                       }
                       onClick={() => {
                         report("");
+                        setBlocks([]);
                         choose(key as keyof typeof apps);
                       }}
                     >
@@ -448,6 +463,8 @@ export default function Docker({
                     (!!s.Presets[template] && !s.Settings?.[template])
                   }
                   message={message}
+                  blocks={blocks}
+                  online={online}
                   cancel={() => {
                     choose(undefined);
                     report("");
@@ -468,6 +485,8 @@ function Paths({
   template,
   disabled,
   message,
+  blocks,
+  online,
   cancel,
   submit,
 }: {
@@ -476,19 +495,31 @@ function Paths({
   template: string;
   disabled: boolean;
   message: string;
+  blocks: Failure["blocks"];
+  online: boolean;
   cancel: () => void;
-  submit: (key: string, disk: string, cache: string, revision?: string) => void;
+  submit: (
+    key: string,
+    disk: string,
+    cache: string,
+    revision?: string,
+    subpath?: string,
+  ) => void;
 }) {
+  const [repair, setRepair] = useState<{ target: Target; folder: string }>();
   const [initial] = useState(s.Settings?.[template]);
   const [download, setDownload] = useState<string | undefined>(initial?.Disk);
+  const [subpath, setSubpath] = useState(initial?.Subpath ?? "");
   const [cache, setCache] = useState(initial?.Cache ?? "");
   const [local, setLocal] = useState(initial?.Disk ?? "");
   const { t, msg } = useLocale();
   const changed = initial
     ? template === "qbittorrent"
-      ? download !== initial.Disk || cache !== initial.Cache
+      ? download !== initial.Disk ||
+        cache !== initial.Cache ||
+        subpath !== initial.Subpath
       : local !== initial.Disk
-    : !!download || !!cache || !!local;
+    : !!download || !!cache || !!local || !!subpath;
   const prompt = useLeavePrompt(changed, cancel);
   const { paths, only, available } = useLocations(s.Targets, s.Space);
   const disk = download ?? only?.path ?? "";
@@ -520,6 +551,15 @@ function Paths({
       />
     );
   }
+  if (repair)
+    return (
+      <Permissions
+        target={repair.target}
+        subpath={repair.folder}
+        online={online}
+        close={() => setRepair(undefined)}
+      />
+    );
   const q = template === "qbittorrent",
     o = template === "openlist";
   return (
@@ -538,7 +578,21 @@ function Paths({
           )}
         </Alert>
       )}
-      {q && mount(t("下载目录"), disk, setDownload, "/Downloads")}
+      {q &&
+        mount(t("存储空间"), disk, setDownload, subpath ? "/" + subpath : "")}
+      {q && disk && (
+        <TextInput
+          disabled={disabled}
+          label={t("子目录（选填）")}
+          value={subpath}
+          onChange={(e) => setSubpath(e.currentTarget.value)}
+          description={
+            !subpath
+              ? t("绑定根目录后，容器可访问该卷下的全部顶层目录。")
+              : undefined
+          }
+        />
+      )}
       {q && !paths.length && (
         <Group justify="space-between" gap="xs">
           <Text size="sm" c="dimmed">
@@ -568,6 +622,9 @@ function Paths({
       {initial && changed && (
         <Alert color="yellow">
           {t("重新部署会中断服务，原文件不会自动迁移")}
+          <div>
+            {t("容器用户和组")} {q ? "911:100" : "912:100"}
+          </div>
           {(q ? disk : local) !== initial.Disk && (
             <div>
               {q ? t("下载目录") : t("本地存储")} {initial.Disk || t("不挂载")}{" "}
@@ -582,7 +639,43 @@ function Paths({
           )}
         </Alert>
       )}
-      {message && <Alert color="red">{msg(message)}</Alert>}
+      {message && (
+        <Alert color="red">
+          {msg(message)}
+          {blocks.map((b) => {
+            const target = s.Targets.find(
+              (t) => b.path === t.path || b.path.startsWith(t.path + "/"),
+            );
+            return (
+              <Stack gap="xs" key={b.path}>
+                <Text size="sm" style={{ overflowWrap: "anywhere" }}>
+                  {b.path} ({b.name})
+                </Text>
+                {target?.source.startsWith("UUID=") ? (
+                  <Button
+                    variant="subtle"
+                    disabled={disabled}
+                    onClick={() =>
+                      setRepair({
+                        target,
+                        folder: b.path.slice(target.path.length + 1),
+                      })
+                    }
+                  >
+                    {t("统一权限")}
+                  </Button>
+                ) : (
+                  <Text size="sm">
+                    {target
+                      ? t("请在物理磁盘中分别检查合并成员权限")
+                      : t("请通过 SSH 检查应用配置目录权限")}
+                  </Text>
+                )}
+              </Stack>
+            );
+          })}
+        </Alert>
+      )}
       <Group justify="end">
         <Button disabled={disabled} variant="default" onClick={cancel}>
           {t("取消")}
@@ -600,6 +693,7 @@ function Paths({
               q ? disk : local,
               q ? cache : "",
               initial?.Revision,
+              subpath,
             )
           }
         >

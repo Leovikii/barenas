@@ -17,7 +17,7 @@ import (
 )
 
 type Request struct {
-	Action, Template, Disk, Cache, Revision string
+	Action, Template, Disk, Cache, Revision, Subpath string
 }
 type Item struct {
 	Name, State, Ports     string
@@ -25,6 +25,7 @@ type Item struct {
 	App                    string `json:",omitempty"`
 }
 type State struct {
+	Blocks                                []storage.Block
 	Stage                                 string `json:",omitempty"`
 	Installed, Running, Failed, ListError bool
 	Containers                            []Item
@@ -108,6 +109,10 @@ func prepareSource(dir string) (err error) {
 func Handle(ctx context.Context, r Request, progress func(string)) State {
 	var s State
 	if err := s.handle(ctx, r, progress); err != nil {
+		var d *denied
+		if errors.As(err, &d) {
+			return State{Error: err.Error(), Blocks: d.blocks}
+		}
 		return State{Error: err.Error()}
 	}
 	return s
@@ -197,6 +202,9 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 	targets, e := storage.Targets(ctx)
 	if e != nil {
 		return e
+	}
+	if err := checkUser(appUID[r.Template]); err != nil {
+		return err
 	}
 	y, e := preset(r, targets)
 	if e != nil {

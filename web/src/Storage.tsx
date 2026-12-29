@@ -1,3 +1,4 @@
+import { Permissions, usePermissions } from "./Permissions";
 import { PresetNumber } from "./PresetNumber";
 import {
   IconArrowRight,
@@ -164,6 +165,9 @@ export default function Storage({ page, online, navigate }: Props) {
   });
   const review = useAction(online);
   const [detail, show] = useState<{ smart: Device } | { idle: Disk }>();
+  const [align, setAlign] = useState<Volume>();
+  const job = usePermissions();
+  const closeAlign = () => setAlign(undefined);
   const closeDetail = () => show(undefined);
   if (error) return <Alert color="red">{msg(error.message)}</Alert>;
   if (!data) return <LoadingState />;
@@ -214,6 +218,15 @@ export default function Storage({ page, online, navigate }: Props) {
   return (
     <>
       {editor}
+      <AppModal opened={!!align} onClose={closeAlign} title={t("统一权限")}>
+        {align && (
+          <Permissions
+            target={{ path: align.target, source: "UUID=" + align.id }}
+            online={online}
+            close={closeAlign}
+          />
+        )}
+      </AppModal>
       {page === "merged" ? (
         <Tabs.Panel value="merged">
           {poolError ? (
@@ -284,6 +297,11 @@ export default function Storage({ page, online, navigate }: Props) {
           <CardGrid>
             {disks.map((d) => {
               const choices = partitions(d.name);
+              const mounted = choices.filter((v) => v.action === "unmount");
+              const busy =
+                job &&
+                !job.Done &&
+                mounted.some((v) => job.source === "UUID=" + v.id);
               const smart = !!d.wwn && ["sata", "nvme"].includes(d.tran);
               const mount = choices.some((v) => v.action === "mount");
               const unmount = choices.some((v) => v.action === "unmount");
@@ -388,6 +406,27 @@ export default function Storage({ page, online, navigate }: Props) {
                         msg(disabledReasons[d.blocked || ""] || "不支持")}
                     </Text>
                     <Group gap="xs" ml="auto" justify="end">
+                      {busy && <Badge>{t("正在统一权限")}</Badge>}
+                      {d.blocked !== "system" &&
+                        mounted.map((v) => (
+                          <Button
+                            key={v.target}
+                            size="xs"
+                            variant="subtle"
+                            disabled={
+                              !online ||
+                              !!(
+                                job &&
+                                !job.Done &&
+                                job.source !== "UUID=" + v.id
+                              )
+                            }
+                            onClick={() => setAlign(v)}
+                          >
+                            {t("统一权限")}
+                            {mounted.length > 1 && " " + v.target}
+                          </Button>
+                        ))}
                       {d.blocked !== "system" && choices.length > 0 && (
                         <Button
                           variant={mount ? "light" : "subtle"}
@@ -399,7 +438,7 @@ export default function Storage({ page, online, navigate }: Props) {
                             )
                           }
                           size="xs"
-                          disabled={!online}
+                          disabled={!online || busy}
                           onClick={() => select(choices[0])}
                         >
                           {mount && unmount
@@ -428,7 +467,7 @@ export default function Storage({ page, online, navigate }: Props) {
                         color="red"
                         leftSection={<IconEraser size={15} />}
                         size="xs"
-                        disabled={!online || !d.canFormat}
+                        disabled={!online || busy || !d.canFormat}
                         onClick={() =>
                           select({
                             name: d.name,

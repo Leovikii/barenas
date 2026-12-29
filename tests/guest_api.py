@@ -5,7 +5,7 @@ from urllib.error import HTTPError
 from http.client import HTTPConnection
 import json
 
-def connect(send, wait, password, default):
+def connect(send, wait, password, default, *, setup=False):
     cookies = CookieJar()
     client = build_opener(HTTPCookieProcessor(cookies))
     origin = "http://127.0.0.1"
@@ -42,5 +42,5 @@ def connect(send, wait, password, default):
         send(command + "; echo fixture-ok")
         wait(b"fixture-ok")
 
-    api({"username": "test", "password": password}, "session")
+    api({"username": "test", "password": password}, "setup" if setup else "session")
     return api,guest

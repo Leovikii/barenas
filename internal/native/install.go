@@ -24,7 +24,15 @@ var groups = []Group{
 	{"power", []string{"nut-server", "nut-client", "ethtool", "iputils-ping"}},
 }
 
+type Installation struct {
+	Running      bool
+	Group        string
+	Index, Total int
+	Error        string
+}
+
 type Status struct {
+	Installation Installation
 	Groups       []Group
 	Installed    map[string]bool
 	Features     map[string][]string
@@ -94,12 +102,37 @@ func (s Status) Allows(r Selection) bool {
 	return true
 }
 
-func Install(ctx context.Context, packages []string) error {
-	for i, args := range [][]string{{"update"}, append([]string{"--no-remove", "-y", "install"}, packages...)} {
+func InstallGroups(packages []string) []Group {
+	var selected []Group
+	for _, group := range groups[1:] {
+		g := Group{ID: group.ID}
+		for _, p := range group.Packages {
+			if slices.Contains(packages, p) {
+				g.Packages = append(g.Packages, p)
+			}
+		}
+		if len(g.Packages) > 0 {
+			selected = append(selected, g)
+		}
+	}
+	return selected
+}
+
+func Install(ctx context.Context, packages []string, report func(Installation)) error {
+	selected := InstallGroups(packages)
+	for i := 0; i <= len(selected); i++ {
+		args := []string{"update"}
+		stage := "update"
+		if i > 0 {
+			g := selected[i-1]
+			stage = g.ID
+			args = append([]string{"--no-remove", "-y", "install"}, g.Packages...)
+		}
+		report(Installation{Running: true, Group: stage, Index: i, Total: len(selected)})
 		unit := "barenas-apt.service"
 		base := []string{"--quiet", "--unit=" + unit, "--property=RuntimeMaxSec=600", "--collect", "--wait", "--setenv=DEBIAN_FRONTEND=noninteractive", "/usr/bin/apt-get"}
 		if err := exec.CommandContext(ctx, "/usr/bin/systemd-run", append(base, args...)...).Run(); err != nil {
-			log.Printf("%s stage=%s: %v", unit, []string{"update", "install"}[i], err)
+			log.Printf("%s stage=%s: %v", unit, stage, err)
 			if ctx.Err() != nil {
 				stop, cancel := Rollback()
 				defer cancel()

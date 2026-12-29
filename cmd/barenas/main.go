@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"golang.org/x/sys/unix"
 	"log"
 	"net"
 	"net/http"
@@ -100,12 +101,35 @@ func control(ctx context.Context, socket, command string) error {
 		return fmt.Errorf(local("本机控制接口不可用，请检查权限及 systemctl status barenas: %w", "Local API unavailable. Check permissions and systemctl status barenas: %w"), err)
 	}
 	defer resp.Body.Close()
-	var result struct{ Message, Error string }
+	var result struct {
+		Message, Error, Version, Address string
+		Admin                            *bool
+	}
 	if err = json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return err
 	}
 	if resp.StatusCode != 200 {
 		return errors.New(result.Error)
+	}
+	if command == "status" {
+		if result.Admin == nil || result.Version == "" || result.Address == "" {
+			return errors.New(local("无法核对服务状态", "Cannot verify service status."))
+		}
+		green, yellow, reset := "", "", ""
+		_, noColor := os.LookupEnv("NO_COLOR")
+		if _, err := unix.IoctlGetTermios(int(os.Stdout.Fd()), unix.TCGETS); err == nil && !noColor {
+			green, yellow, reset = "\033[1;32m", "\033[33m", "\033[0m"
+		}
+		fmt.Println("BareNAS", result.Version)
+		fmt.Println(green + local("服务运行中", "Service running") + reset)
+		fmt.Println("WebUI", result.Address)
+		if *result.Admin {
+			fmt.Println(local("管理员已创建", "Admin configured"))
+		} else {
+			fmt.Println(local("管理员未创建", "Admin not configured"))
+			fmt.Println(yellow + local("请在可信局域网内打开 WebUI 创建管理员。", "Open the WebUI on a trusted LAN to create an admin.") + reset)
+		}
+		return nil
 	}
 	fmt.Println(result.Message)
 	return nil

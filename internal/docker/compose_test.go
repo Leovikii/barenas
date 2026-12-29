@@ -39,7 +39,7 @@ func TestPresets(t *testing.T) {
 				t.Fatal("port change must remain read only")
 			}
 		}
-		if name == "qbittorrent" && (!strings.Contains(y, "/srv/data/Downloads") || !strings.Contains(y, "/srv/ssd/qbittorrent/incomplete")) {
+		if name == "qbittorrent" && (!strings.Contains(y, "source: /srv/data\n") || !strings.Contains(y, "/srv/ssd/qbittorrent/incomplete")) {
 			t.Fatal(y)
 		}
 		if name == "openlist" {
@@ -120,5 +120,42 @@ func TestDirectories(t *testing.T) {
 	}
 	if err := checkDirectory(t.Context(), base+"/offline/d", os.Getuid(), true, base+"/offline", nil); err == nil {
 		t.Fatal("missing base")
+	}
+}
+
+func TestDownloadPaths(t *testing.T) {
+	targets := []storage.Target{{Path: "/srv/data"}}
+	r := Request{Template: "qbittorrent", Disk: "/srv/data"}
+	for _, sub := range []string{"", "TV Show", "Movies/动画", "qbittorrent/incomplete"} {
+		r.Subpath = sub
+		y, err := preset(r, targets)
+		settings, ok := recognize(r.Template, y)
+		if err != nil || !ok || settings.Subpath != sub || settings.Disk != r.Disk {
+			t.Fatal(sub, err, settings)
+		}
+	}
+	for _, r.Subpath = range []string{"../etc", "/tmp", "a//b", "abc\n    privileged: true", "lost+found", "Downloads "} {
+		if _, err := preset(r, targets); err == nil {
+			t.Fatal(r)
+		}
+	}
+	r.Subpath = ""
+	r.Cache = r.Disk
+	if _, err := preset(r, targets); err == nil {
+		t.Fatal("cache overlap")
+	}
+}
+
+func TestPublishedOpenList(t *testing.T) {
+	y, err := preset(Request{Template: "openlist"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := strings.Replace(y, "    user: \"912:100\"\n    environment:\n      UMASK: \"002\"\n", "", 1)
+	if s, ok := recognize("openlist", original); !ok || s.Revision == "" || original == y {
+		t.Fatal(s)
+	}
+	if _, ok := recognize("openlist", strings.Replace(y, "912:100", "0:0", 1)); ok {
+		t.Fatal("untrusted identity")
 	}
 }

@@ -97,16 +97,6 @@ nav button,
 .module-icon.tabler-icon-database {
   color: #cba6f7;
 }
-.online::before {
-  content: "";
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  margin: 0 7px 1px 0;
-  border-radius: 50%;
-  background: currentColor;
-  box-shadow: 0 0 9px #a6e3a199;
-}
 
 .shell {
   display: grid;
@@ -123,7 +113,6 @@ nav button,
   border-bottom: 1px solid var(--edge);
   gap: 24px;
 }
-.online,
 .offline {
   margin-left: auto;
   font-size: 13px;

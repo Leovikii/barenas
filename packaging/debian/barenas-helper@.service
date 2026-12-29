@@ -7,6 +7,7 @@ StandardInput=socket
 StandardOutput=socket
 StandardError=journal
 RuntimeMaxSec=640
+NotifyAccess=main
 ReadWritePaths=/opt/docker /etc /srv /run -/var/lib/samba -/var/cache/samba -/var/log/samba
 ProtectSystem=strict
 ProtectHome=yes

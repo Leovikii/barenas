@@ -60,17 +60,20 @@ export async function call(
     },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(
-      (path === "components" || path === "update/apply") && method === "POST"
-        ? 635000
-        : path.startsWith("docker") && method === "POST"
-          ? 330000
-          : path.startsWith("storage") ||
-              path === "shares" ||
-              path === "power" ||
-              path === "ups" ||
-              path.startsWith("docker")
-            ? 240000
-            : 15000,
+      path === "storage/permissions"
+        ? 86500000
+        : (path === "components" || path === "update/apply") &&
+            method === "POST"
+          ? 635000
+          : path.startsWith("docker") && method === "POST"
+            ? 330000
+            : path.startsWith("storage") ||
+                path === "shares" ||
+                path === "power" ||
+                path === "ups" ||
+                path.startsWith("docker")
+              ? 240000
+              : 15000,
     ),
   });
   if (res.status === 204) return;

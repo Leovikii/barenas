@@ -48,8 +48,11 @@ def redeploy(send,wait,password):
         before=settings()
         assert before["Disk"]=="/srv/data1"
         old=dict(before,Template=name,Action="redeploy")
+        moved=dict(old,Disk="/srv/data2",Subpath="Media" if name=="qbittorrent" else "")
+        if name=="qbittorrent":
+            api(dict(old,Disk="/srv/data2"),expected="下载缓存与完成目录不能重叠")
         guest(f"cd /opt/docker/{name}; echo keep >data-marker; cp compose.yml /tmp/original.yml; echo '# external' >>compose.yml")
-        api(dict(old,Disk="/srv/data2"),expected="项目已变化")
+        api(moved,expected="项目已变化")
         guest("cmp -s compose.yml /tmp/original.yml && exit 1; cp /tmp/original.yml compose.yml")
         if name=="openlist":
             # Fail the next up only, so the original project can be restored.
@@ -58,7 +61,7 @@ def redeploy(send,wait,password):
             guest("test -f /opt/docker/failed-up; cmp compose.yml /tmp/original.yml")
             assert settings()==before
             print("PASS failed redeployment rollback",flush=True)
-        api(dict(old,Disk="/srv/data2"))
+        api(moved)
         assert settings()["Disk"]=="/srv/data2"
         api(old,expected="项目已变化")
         api(dict(old,Revision=settings()["Revision"]))

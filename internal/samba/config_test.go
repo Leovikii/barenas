@@ -1,6 +1,7 @@
 package samba
 
 import (
+	"barenas/internal/native"
 	"os"
 	"slices"
 	"strings"
@@ -80,7 +81,7 @@ func TestSharePaths(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{".", "..", "/a", "a/../b", "a//b", "a/", "%U", "x\npath = x", "a\\b"} {
-		if validSubpath(bad) {
+		if native.ValidSubpath(bad) {
 			t.Fatal(bad)
 		}
 	}

@@ -24,6 +24,12 @@ for name, paths in expected.items():
     model = json.loads(subprocess.check_output(command + ["--format", "json"], env=env))
     assert list(model["services"]) == [name]
     service = model["services"][name]
+    if name in ("qbittorrent","openlist"):
+        assert service["environment"]["UMASK"] == "002"
+    if name == "qbittorrent":
+        assert service["environment"]["PUID"] == "911" and service["environment"]["PGID"] == "100"
+    if name == "openlist":
+        assert service["user"] == "912:100"
     assert {v["target"]: Path(v["source"]) for v in service["volumes"]} == {
         dest: directory / source for dest, source in paths.items()
     }

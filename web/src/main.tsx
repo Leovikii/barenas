@@ -1,3 +1,4 @@
+import { permissionEvent } from "./Permissions";
 import { useUpdate } from "./Update";
 import {
   CardGrid,
@@ -7,7 +8,7 @@ import {
   notify,
   Notice,
 } from "./feedback";
-import { Components, status } from "./Components";
+import { Components, status, componentEvent } from "./Components";
 import { type Services, usePools, useServices, memberPaths } from "./spaces";
 import { useLocale, LanguagePicker, LanguageProvider } from "./locale";
 import { requestLeave, Drafts, useWorkspace, useLeavePrompt } from "./draft";
@@ -550,9 +551,23 @@ function observeTop(node: HTMLDivElement | null) {
   observer.observe(node);
   return () => observer.disconnect();
 }
+const systemActions = {
+  suspend: [
+    "睡眠",
+    "连接和传输将暂停。请使用电源键或已启用的唤醒方式恢复。",
+    "正在睡眠…",
+  ],
+  reboot: ["重启", "连接和传输将中断，系统重启后可重新连接。", "正在重启…"],
+  poweroff: [
+    "关机",
+    "连接和传输将中断。请使用电源键或已启用的网络唤醒重新开机。",
+    "正在关机…",
+  ],
+} as const;
 function Dashboard({ user }: { user: string }) {
   const { t, msg } = useLocale();
   const [logRevision, refreshLogs] = useState(0);
+  const [suspend, setSuspend] = useState(false);
   const [online, connect] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [{ page, tab, index, logSource }, show] = useState(currentRoute);
@@ -560,6 +575,9 @@ function Dashboard({ user }: { user: string }) {
   const [busy, saving] = useState(false),
     [err, error] = useState(""),
     [dialog, open] = useState("");
+  const system = Object.hasOwn(systemActions, dialog)
+    ? systemActions[dialog as keyof typeof systemActions]
+    : undefined;
   const pass = useForm({ initialValues: { current: "", password: "" } });
   const { data: version } = useQuery<Snapshot, Error, string>({
     select: (s) => s.version,
@@ -625,11 +643,17 @@ function Dashboard({ user }: { user: string }) {
       () => void queries.invalidateQueries({ queryKey: ["update"] }),
     );
     events.addEventListener("storage.updated", syncStorage);
+    events.addEventListener("system.suspend", (e) =>
+      setSuspend(e.data === "true"),
+    );
+    events.addEventListener("components.progress", componentEvent);
+    events.addEventListener("permissions.progress", permissionEvent);
     events.addEventListener("docker.progress", (event) =>
       setDockerStage(event.data),
     );
     events.onopen = () => {
       setDockerStage("");
+      void queries.invalidateQueries({ queryKey: ["components"] });
       void syncStorage();
       connect(true);
     };
@@ -765,9 +789,45 @@ function Dashboard({ user }: { user: string }) {
             <IconMenu2 />
           </ActionIcon>
           <Brand />
-          <div className={online ? "online" : "offline"} role="status">
-            {online ? t("已连接") : t("○ 连接中")}
-          </div>
+          <Group ml="auto" gap="xs" wrap="nowrap">
+            {!online && (
+              <div className="offline" role="status">
+                {t("○ 连接中")}
+              </div>
+            )}
+            <Menu position="bottom-end">
+              <Menu.Target>
+                <ActionIcon
+                  variant="subtle"
+                  aria-label={t("系统电源")}
+                  className="system-power"
+                  disabled={!online || busy}
+                >
+                  <IconPower size={20} />
+                </ActionIcon>
+              </Menu.Target>
+              <Menu.Dropdown>
+                <Menu.Item
+                  disabled={!suspend || !online}
+                  onClick={() => open("suspend")}
+                >
+                  {t("睡眠")}
+                  {!suspend && " (" + t("此设备不支持睡眠") + ")"}
+                </Menu.Item>
+                <Menu.Item disabled={!online} onClick={() => open("reboot")}>
+                  {t("重启")}
+                </Menu.Item>
+                <Menu.Divider />
+                <Menu.Item
+                  color="red"
+                  disabled={!online}
+                  onClick={() => open("poweroff")}
+                >
+                  {t("关机")}
+                </Menu.Item>
+              </Menu.Dropdown>
+            </Menu>
+          </Group>
           <Menu position="bottom-end">
             <Menu.Target>
               <button className="user">
@@ -1000,7 +1060,7 @@ function Dashboard({ user }: { user: string }) {
           onClose={() => {
             if (!busy) close();
           }}
-          title={msg(dialog)}
+          title={system ? t(system[0]) : msg(dialog)}
         >
           {prompt}
           {dialog === "修改密码" ? (
@@ -1058,7 +1118,7 @@ function Dashboard({ user }: { user: string }) {
             </form>
           ) : (
             <Stack>
-              {t("所有浏览器都将退出登录。")}
+              {system ? t(system[1]) : t("所有浏览器都将退出登录。")}
               {err && <Alert color="red">{msg(err)}</Alert>}
               <Group justify="flex-end">
                 <Button
@@ -1075,13 +1135,24 @@ function Dashboard({ user }: { user: string }) {
                   loading={busy}
                   onClick={() =>
                     perform(async () => {
+                      if (system) {
+                        await call(
+                          "system/power",
+                          "POST",
+                          { Action: dialog },
+                          true,
+                        );
+                        notify(system[2], "blue");
+                        close();
+                        return;
+                      }
                       await call("sessions", "DELETE");
                       expire();
                       close();
                     })
                   }
                 >
-                  {t("确认")}
+                  {system ? t(system[0]) : t("确认")}
                 </Button>
               </Group>
             </Stack>

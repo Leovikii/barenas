@@ -1,10 +1,10 @@
 package api
 
 import (
+	"barenas/internal/maintenance"
 	"barenas/internal/power"
 	"barenas/internal/samba"
 	"barenas/internal/ups"
-	"log"
 	"net/http"
 	"time"
 )
@@ -26,26 +26,28 @@ func (s *Server) shares(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) manage(w http.ResponseWriter, r *http.Request, name string, req any, action *string, state any, failure *string) {
 	timeout := 225 * time.Second
-	if name == "components" {
-		timeout = 625 * time.Second
-	}
 	if r.Method == "GET" {
 		*action = "list"
 	} else {
 		if !input(w, r, req) {
 			return
 		}
-		if action != nil && (*action == "" || *action == "list") {
+		if *action == "" || *action == "list" {
 			fail(w, 400, "请求格式错误")
 			return
 		}
 		defer s.notifyStorage()
 	}
+	start := time.Now()
+	verb := *action
 	if !helper(w, r, map[string]any{name: req}, state, timeout) {
+		if r.Method == "POST" {
+			maintenance.Audit(name, verb, start, "硬件助手不可用或结果未知")
+		}
 		return
 	}
 	if r.Method == "POST" {
-		log.Printf("%s 操作成功=%t", name, *failure == "")
+		maintenance.Audit(name, verb, start, *failure)
 	}
 	if *failure != "" {
 		fail(w, 409, *failure)

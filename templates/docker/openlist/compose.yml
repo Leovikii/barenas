@@ -1,6 +1,9 @@
 services:
   openlist:
     image: openlistteam/openlist:latest
+    user: "912:100"
+    environment:
+      UMASK: "002"
     restart: unless-stopped
     ports:
       - "5244:5244"

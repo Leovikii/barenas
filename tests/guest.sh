@@ -5,7 +5,7 @@ suite=$1
 shift
 case "$suite" in
     storage) packages="fdisk xfsprogs e2fsprogs mergerfs smartmontools" ;;
-    samba) packages="samba smbclient wsdd2" ;;
+    samba) packages="samba smbclient wsdd2 smartmontools" ;;
     ups) packages="nut-server nut-client hd-idle ethtool" ;;
     *) exit 2 ;;
 esac

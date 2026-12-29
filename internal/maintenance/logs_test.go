@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os/exec"
 	"strings"
@@ -46,5 +47,22 @@ func TestLogWriteFailure(t *testing.T) {
 	Stream(ctx, brokenWriter{}, cmd, true)
 	if ctx.Err() != nil || cmd.ProcessState == nil {
 		t.Fatal("reader survived failed write")
+	}
+}
+
+func TestHistory(t *testing.T) {
+	var data bytes.Buffer
+	for i := 100; i > 0; i-- {
+		fmt.Fprintf(&data, "{\"__CURSOR\":\"s=%d\",\"__REALTIME_TIMESTAMP\":\"123456\",\"MESSAGE\":\"entry-%d\"}\n", i, i)
+	}
+	b := page(data.Bytes())
+	if b.Cursor != "s=1" || len(b.Lines) != 100 || !strings.HasSuffix(b.Lines[0], "entry-1") || !strings.HasSuffix(b.Lines[99], "entry-100") {
+		t.Fatal(b)
+	}
+	if args(Request{Source: "barenas", Cursor: "-u foo"}) != nil || !strings.Contains(strings.Join(args(Request{Source: "ups", Cursor: b.Cursor}), " "), "--after-cursor=s=1") {
+		t.Fatal("cursor")
+	}
+	if strings.Contains(Redact("drive 0x5000000000000001"), "5000") {
+		t.Fatal("identifier")
 	}
 }

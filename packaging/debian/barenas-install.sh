@@ -7,7 +7,15 @@ say() {
         *) printf '%s\n' "$2" ;;
     esac
 }
-fail() { say "$@" >&2; exit 1; }
+green='' cyan='' red='' dim='' reset=''
+if [ -t 1 ] && [ -z "${NO_COLOR+x}" ]; then
+    green=$(printf '\033[1;32m')
+    cyan=$(printf '\033[1;36m')
+    red=$(printf '\033[1;31m')
+    dim=$(printf '\033[2m')
+    reset=$(printf '\033[0m')
+fi
+fail() { say "$red$1$reset" "$red$2$reset" >&2; exit 1; }
 verify_failed() { fail '安装包校验失败' 'Package verification failed'; }
 fetch() {
     curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 180 -o "$2" -- "$1"
@@ -136,3 +144,16 @@ fi
 chmod 755 "$dir"
 chmod 644 "$pkg"
 apt-get --no-remove install "$pkg"
+say "${green}安装完成$reset" "${green}Installation complete$reset"
+if ! barenas status; then
+    fail '已安装，无法确认服务状态。请运行 journalctl -b -u barenas' 'Installed, but service status is unknown. Run journalctl -b -u barenas'
+fi
+addresses=$(ip -4 -o addr show scope global up 2>/dev/null | awk '
+    $2 !~ /^(lo$|docker|veth|br-[[:xdigit:]]+$|virbr|podman|cni|tun|tap|wg|tailscale)/ {
+        split($4, addr, "/")
+        if (addr[1] && !seen[addr[1]]++) print addr[1]
+    }')
+for address in ${addresses:-"<NAS-IP>"}; do
+    printf '%sWebUI: http://%s/%s\n' "$cyan" "$address" "$reset"
+done
+printf '%sCLI: barenas status | barenas reset-admin%s\n' "$dim" "$reset"

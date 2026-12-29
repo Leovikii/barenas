@@ -4,6 +4,7 @@ import (
 	"barenas/internal/config"
 	"barenas/internal/monitor"
 	"barenas/internal/native"
+	"barenas/internal/power"
 	"barenas/internal/storage"
 	"context"
 	"encoding/json"
@@ -39,6 +40,8 @@ type Server struct {
 	plans           map[string]preview
 	storageRevision uint64
 	dockerStage     *string
+	installation    native.Installation
+	permission      *permissionJob
 	services        func() monitor.Services
 	servicesUntil   time.Time
 }
@@ -221,25 +224,35 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /update/apply", s.applyUpdate)
 	mux.HandleFunc("GET /power", s.power)
 	mux.HandleFunc("POST /power", s.power)
+	mux.HandleFunc("POST /system/power", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Action string }
+		if !input(w, r, &req) {
+			return
+		}
+		if !power.SystemAction(req.Action) {
+			fail(w, 400, "请求格式错误")
+			return
+		}
+		var result storage.Result
+		if !helper(w, r, map[string]string{"system": req.Action}, &result, 10*time.Second) {
+			return
+		}
+		if result.Error != "" {
+			fail(w, 409, result.Error)
+			return
+		}
+		w.WriteHeader(204)
+	})
 	mux.HandleFunc("GET /ups", s.ups)
 	mux.HandleFunc("POST /ups", s.ups)
 	mux.HandleFunc("GET /docker", s.docker)
 	mux.HandleFunc("POST /docker", s.docker)
 	mux.HandleFunc("GET /shares", s.shares)
 	mux.HandleFunc("POST /shares", s.shares)
-	mux.HandleFunc("GET /components", func(w http.ResponseWriter, r *http.Request) {
-		status, err := native.Components(r.Context())
-		if err != nil {
-			fail(w, 503, err.Error())
-			return
-		}
-		send(w, 200, status)
-	})
-	mux.HandleFunc("POST /components", func(w http.ResponseWriter, r *http.Request) {
-		var result storage.Result
-		s.manage(w, r, "components", &native.Selection{}, nil, &result, &result.Error)
-	})
+	mux.HandleFunc("GET /components", s.components)
+	mux.HandleFunc("POST /components", s.components)
 	mux.HandleFunc("POST /storage", s.volume)
+	mux.HandleFunc("POST /storage/permissions", s.permissions)
 	mux.HandleFunc("POST /storage/preview", s.volume)
 	mux.HandleFunc("POST /storage/apply", s.volume)
 	mux.HandleFunc("GET /health", s.health)
@@ -291,18 +304,49 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	var last time.Time
 	var storageRev, updateRev uint64
 	var stage *string
+	var installation native.Installation
+	first := true
+	var permission *permissionJob
 	for {
 		s.mu.Lock()
 		x, signal := s.sample, s.changed
 		nextUpdate := s.updateRevision
 		nextStorage := s.storageRevision
 		nextStage := s.dockerStage
+		nextInstall := s.installation
+		nextPermission := s.permission
 		valid := s.auth.Sessions[key(r)].After(time.Now())
 		s.mu.Unlock()
 		if !valid {
 			return
 		}
 		rc.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		if permission != nextPermission {
+			permission = nextPermission
+			data, e := json.Marshal(permission)
+			if e != nil {
+				return
+			}
+			if _, e = fmt.Fprintf(w, "event: permissions.progress\ndata: %s\n\n", data); e != nil {
+				return
+			}
+		}
+		if first {
+			first = false
+			if _, e := fmt.Fprintf(w, "event: system.suspend\ndata: %t\n\n", power.CanSuspend()); e != nil {
+				return
+			}
+		}
+		if installation != nextInstall {
+			installation = nextInstall
+			data, e := json.Marshal(installation)
+			if e != nil {
+				return
+			}
+			if _, e = fmt.Fprintf(w, "event: components.progress\ndata: %s\n\n", data); e != nil {
+				return
+			}
+		}
 		if stage != nextStage {
 			stage = nextStage
 			message := ""

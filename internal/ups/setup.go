@@ -18,20 +18,23 @@ var notBlank = errors.New("保留现有 NUT 配置，请在本机核对")
 var hidField = regexp.MustCompile(`(?m)^\s*(driver|vendorid|productid)\s*=\s*"?([a-zA-Z0-9_-]+)"?\s*$`)
 var usbID = regexp.MustCompile(`^[0-9a-fA-F]{4}$`)
 
-func hid(text string) string {
+func hid(text string) map[string]string {
 	if strings.Count(text, "[") != 1 {
-		return ""
+		return nil
 	}
 	values := map[string]string{}
 	for _, m := range hidField.FindAllStringSubmatch(text, -1) {
+		if values[m[1]] != "" {
+			return nil
+		}
 		values[m[1]] = m[2]
 	}
 	if values["driver"] != "usbhid-ups" || !usbID.MatchString(values["vendorid"]) || !usbID.MatchString(values["productid"]) {
-		return ""
+		return nil
 	}
-	return fmt.Sprintf("[nas]\n driver = usbhid-ups\n port = auto\n vendorid = %s\n productid = %s\n", values["vendorid"], values["productid"])
+	return values
 }
-func initial(files map[string]string, driver, password string) (map[string]string, error) {
+func initial(files, device map[string]string, password string) (map[string]string, error) {
 	for name, data := range files {
 		for _, line := range strings.Split(data, "\n") {
 			line = strings.TrimSpace(line)
@@ -59,6 +62,7 @@ func initial(files map[string]string, driver, password string) (map[string]strin
 	if !strings.Contains("\n"+files["nut.conf"]+"\n", "\nMODE=none\n") {
 		return nil, notBlank
 	}
+	driver := fmt.Sprintf("[nas]\n driver = usbhid-ups\n port = auto\n vendorid = %s\n productid = %s\n", device["vendorid"], device["productid"])
 	control := "\n[barenas-control]\n password = " + rand.Text() + "\n instcmds = " + strings.Join(controls, "\n instcmds = ") + "\n"
 	return map[string]string{
 		"nut.conf":    strings.TrimPrefix(strings.Replace("\n"+files["nut.conf"], "\nMODE=none", "\nMODE=standalone", 1), "\n"),
@@ -84,11 +88,14 @@ func setup(ctx context.Context) error {
 	}
 	out, e := exec.CommandContext(ctx, "/usr/bin/nut-scanner", "-U", "-N").Output()
 	driver := hid(string(out))
-	if e != nil || driver == "" {
+	if e != nil || driver == nil {
 		return errors.New("请连接一台支持 USB HID 的 UPS")
 	}
 	next, e := initial(before, driver, rand.Text())
 	if e != nil {
+		return e
+	}
+	if e := prepareUSB(ctx, strings.ToLower(driver["vendorid"]), strings.ToLower(driver["productid"])); e != nil {
 		return e
 	}
 	ctl := func(args ...string) bool { return native.Systemctl(ctx, args...) }
