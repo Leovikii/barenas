@@ -176,10 +176,10 @@ def simulate(password,send,wait,base="",restart=None,full=False,pool=False):
             return
         for i,name in enumerate(names):
             folder="Moive" if name=="Movie" else name
-            path=("/srv/pool/Downloads/" if pool else "/srv/data1/Downloads/")+(folder+"/" if folder else "")+f"fixture{i}.bin"
+            path=("/srv/pool/" if pool else "/srv/data1/")+(folder+"/" if folder else "")+f"fixture{i}.bin"
             if base:
                 from pathlib import Path
-                assert Path(base+"/storage/"+path.removeprefix("/srv/data1/Downloads/")).read_bytes()==data
+                assert Path(base+"/storage/"+path.removeprefix("/srv/data1/")).read_bytes()==data
                 continue
             send(f"echo '{sha256(data).hexdigest()}  {path}' | sha256sum -c -")
             if pool:

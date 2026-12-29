@@ -15,7 +15,7 @@ func (s *Server) maintenance(w http.ResponseWriter, r *http.Request) {
 	send(w, 200, maintenance.Inspect(ctx))
 }
 func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
-	req := maintenance.Request{Source: r.URL.Query().Get("source"), Follow: r.URL.Query().Get("follow") == "1"}
+	req := maintenance.Request{Cursor: r.URL.Query().Get("cursor"), Source: r.URL.Query().Get("source"), Follow: r.URL.Query().Get("follow") == "1"}
 	if req.Follow {
 		select {
 		case s.followers <- struct{}{}:

@@ -23,10 +23,13 @@
 | 创建管理员 / 登录 / 退出登录 | Create admin / Sign in / Sign out | WebUI 唯一管理员与会话 |
 | 确认密码 | Confirm password | 首次建号密码二次校验 |
 | 唤醒重复星期 | Wake on | RTC 唤醒日期 |
+| 已启用 / 未启用 / 已占用 | Enabled / Disabled / Occupied | 定时唤醒 RTC 状态（常态三态加外部闹钟冲突态） |
+| 统一权限 / 正在统一权限 | Align permissions / Aligning permissions | 将已挂载数据卷下目录和文件的属组统一为 users 并设为组可读写 |
 | 放弃修改并离开 | Discard changes and leave | 放弃敏感草稿并继续导航 |
 | 筛选日志 / 清空视图 | Filter logs / Clear view | 仅影响当前视图 |
 | 初始化清单 / 重新显示引导 | Setup checklist / Show setup checklist | 总览顶部可关闭的新手引导清单与设置页重开入口 |
 | 修改密码 / 退出所有设备 | Change password / Sign out all devices | 账号菜单 |
+| 电源操作 / 睡眠 / 重启 / 关机 | Power actions / Sleep / Reboot / Shut down | 顶栏全局主机电源菜单（区分服务重启 Restart） |
 | 已连接 / 连接中 / 未连接 | Connected / Connecting / Disconnected | 区分重连和离线 |
 | 新建 / 编辑 / 保存 / 应用 | New / Edit / Save / Apply | 保存配置，应用变更 |
 | 预览 / 确认 / 取消 | Preview / Confirm / Cancel | 高风险操作保留目标和后果 |

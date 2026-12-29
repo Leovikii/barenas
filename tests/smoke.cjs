@@ -123,8 +123,14 @@ async function main() {
     await ready();
     assert.equal((await stat(dir + "/api.sock")).mode & 0o777, 0o660);
     assert.equal((await stat(dir + "/account.json")).mode & 0o777, 0o600);
-    assert.match(cli("status").stdout, /\[::\]:80.*未创建/);
-    assert.match(cli("status", "", "C").stdout, /Admin not configured/);
+    assert.match(
+      cli("status").stdout,
+      /服务运行中\nWebUI \[::\]:80\n管理员未创建\n请在可信局域网/,
+    );
+    assert.match(
+      cli("status", "", "C").stdout,
+      /Admin not configured\nOpen the WebUI/,
+    );
     assert.match(
       cli("reset-admin", "no\n", "en_US.UTF-8").stderr,
       /RESET.*Canceled/,
@@ -403,6 +409,7 @@ async function main() {
     await page.waitForTimeout(250);
     await page.screenshot({ path: "build/overview.png" });
     assert.equal(cli("init").status, 1);
+    assert.match(cli("status", "", "C").stdout, /Admin configured\n$/);
     assert.equal(cli("reset-admin", "no\n").status, 1);
     await sample(1);
     await en.reload();
@@ -415,7 +422,18 @@ async function main() {
     await picker.selectOption("auto");
     await en.locator("input[type=password]").fill(password);
     await en.getByRole("button", { name: "Sign in", exact: true }).click();
-    await en.locator(".online").waitFor();
+    await en.locator(".system-power:enabled").waitFor();
+    await en.getByRole("button", { name: "System power" }).click();
+    await en.getByRole("menuitem", { name: "Restart" }).click();
+    await en
+      .getByRole("dialog")
+      .getByRole("button", { name: "Cancel" })
+      .waitFor();
+    await en.waitForFunction(
+      () => document.activeElement?.textContent === "Cancel",
+    );
+    await en.keyboard.press("Escape");
+    await en.getByRole("dialog").waitFor({ state: "hidden" });
     await en.getByText(/^Temperature /).waitFor();
     await en.screenshot({ path: "build/en-overview.png" });
     await en.getByRole("button", { name: "Settings", exact: true }).click();
@@ -444,6 +462,54 @@ async function main() {
     await en.keyboard.press("Escape");
     await en.getByRole("dialog").waitFor({ state: "hidden" });
     await en.getByRole("button", { name: "Reset", exact: true }).click();
+    await page.getByRole("button", { name: "系统设置", exact: true }).click();
+    await choices.first().waitFor();
+    const clients = [
+      [page, "刷新", "正在安装 Docker (2/3)"],
+      [en, "Refresh", "Installing Docker (2/3)"],
+    ];
+    let posts = 0;
+    for (const [client, refresh, label] of clients) {
+      await client.route("**/api/v1/components", async (route) => {
+        if (route.request().method() !== "GET") {
+          posts++;
+          return route.abort();
+        }
+        const response = await route.fetch();
+        await route.fulfill({
+          response,
+          json: {
+            ...(await response.json()),
+            Installation: {
+              Running: true,
+              Group: "docker",
+              Index: 2,
+              Total: 3,
+              Error: "",
+            },
+          },
+        });
+      });
+      await client.getByRole("button", { name: refresh, exact: true }).click();
+      await client.getByText(label, { exact: true }).waitFor();
+      assert(
+        await client
+          .getByRole("checkbox", { name: "Docker", exact: true })
+          .isDisabled(),
+      );
+    }
+    for (const [client, refresh, label] of clients) {
+      await client.unroute("**/api/v1/components");
+      await client.getByRole("button", { name: refresh, exact: true }).click();
+      await client
+        .getByText(label, { exact: true })
+        .waitFor({ state: "hidden" });
+    }
+    assert.equal(posts, 0);
+    await page.getByRole("button", { name: "总览", exact: true }).click();
+    console.log(
+      "PASS two clients recover install progress without resubmitting",
+    );
     for (const title of [
       "Storage",
       "File sharing",
@@ -640,10 +706,11 @@ async function main() {
     proc.kill();
     await once(proc, "exit");
     await page.locator(".offline").waitFor();
+    assert(await page.locator(".system-power").isDisabled());
     proc = service();
     await ready();
-    await page.locator(".online").waitFor({ timeout: 12000 });
-    await other.locator(".online").waitFor({ timeout: 12000 });
+    await page.locator(".system-power:enabled").waitFor({ timeout: 12000 });
+    await other.locator(".system-power:enabled").waitFor({ timeout: 12000 });
     await page.setViewportSize({ width: 375, height: 760 });
     await visit("总览");
     assert(
@@ -1053,6 +1120,17 @@ async function main() {
       "light",
     );
     const sleeping = page.locator('[data-device="sda"]');
+    const alignButton = sleeping.getByRole("button", {
+      name: "Align permissions",
+    });
+    await alignButton.focus();
+    await page.keyboard.press("Enter");
+    const alignDialog = page.getByRole("dialog");
+    await alignDialog.getByLabel("Subfolder (optional)").fill("TV Show");
+    await alignDialog.getByText("/srv/sda/TV Show", { exact: true }).waitFor();
+    await alignDialog.getByRole("button", { name: "Cancel" }).click();
+    await alignDialog.waitFor({ state: "hidden" });
+    console.log("PASS narrow permission dialog, keyboard and cancel");
     await sleeping.getByText("In standby", { exact: true }).waitFor();
     await sleeping.getByText("Standby after 30 min").waitFor();
     await page.screenshot({ path: "build/disks34-en.png", fullPage: true });
@@ -1152,6 +1230,24 @@ async function main() {
     );
     await visit("电源管理");
     await tab("定时开关机").click();
+    for (const [wake, auto, label] of [
+      ["0", true, "已启用"],
+      ["0", false, "未启用"],
+      ["", false, "不可用"],
+      ["1800000000", true, "已占用"],
+      ["0", true, "已启用"],
+    ]) {
+      power.Wake = wake;
+      power.Auto = auto;
+      await button("刷新").click();
+      await page.waitForFunction(
+        (label) =>
+          Array.from(document.querySelectorAll(".kv-row")).some((row) =>
+            row.textContent.startsWith("RTC" + label),
+          ),
+        label,
+      );
+    }
     const times = page.locator("input[type=time]");
     await times.first().waitFor();
     assert.equal(await times.count(), 3);
@@ -1237,7 +1333,12 @@ async function main() {
     await page.route("**/api/v1/logs?*", async (route) => {
       logReads++;
       await sleep(400);
-      await route.fulfill({ json: { Lines: ["first", "second"], Error: "" } });
+      await route.fulfill({
+        json:
+          new URL(route.request().url()).searchParams.get("cursor") === "s=123"
+            ? { Lines: ["previous"], Error: "", Cursor: "" }
+            : { Lines: ["first", "second"], Error: "", Cursor: "s=123" },
+      });
     });
     await visit("系统设置");
     await tab("系统日志").click();
@@ -1247,13 +1348,15 @@ async function main() {
     assert(await button("刷新").isDisabled());
     assert.equal(await page.getByText("暂无记录").count(), 0);
     await page.getByLabel("日志记录").waitFor();
+    await button("加载更早记录").click();
+    await page.getByText(/previous\s+first\s+second/).waitFor();
     await page.getByLabel("筛选日志").fill("FIRST");
     assert.equal(await page.getByLabel("日志记录").innerText(), "first");
     await button("复制").click();
     await page.getByText("已复制", { exact: true }).waitFor();
     await button("清空视图").click();
     await page.getByText("暂无记录").waitFor();
-    assert.equal(logReads, 2);
+    assert.equal(logReads, 3);
     await page.unroute("**/api/v1/logs?*");
     await visit("系统设置");
     await page.locator(".user").click();
@@ -1456,7 +1559,7 @@ async function main() {
       assert.equal(await page.getByRole("tab").count(), 0);
       await page.emulateMedia({ reducedMotion: "no-preference" });
       await button("部署").nth(1).click();
-      await page.getByText("/srv/media/Downloads", { exact: true }).waitFor();
+      await page.getByText("/srv/media", { exact: true }).waitFor();
       await page
         .getByText("/opt/docker/qbittorrent/incomplete", { exact: true })
         .waitFor();
@@ -1488,12 +1591,12 @@ async function main() {
       await page.getByRole("dialog").waitFor({ state: "hidden" });
       await button("部署").nth(1).click();
       await page
-        .getByLabel("下载目录")
+        .getByLabel("存储空间")
         .filter({ visible: true })
         .first()
         .click();
       await page.getByRole("option", { name: new RegExp("^/srv/a ") }).click();
-      await page.getByText("/srv/a/Downloads", { exact: true }).waitFor();
+      await page.getByText("/srv/a", { exact: true }).waitFor();
       await button("取消").click();
       await page.getByRole("dialog").waitFor({ state: "hidden" });
       await visit("总览");
@@ -1632,7 +1735,12 @@ async function main() {
       fixture.Presets[App] = "deployed";
     }
     fixture.Settings = {
-      qbittorrent: { Disk: "/srv/a", Cache: "/srv/b", Revision: "first" },
+      qbittorrent: {
+        Subpath: "",
+        Disk: "/srv/a",
+        Cache: "/srv/b",
+        Revision: "first",
+      },
     };
     await page.route("**/api/v1/interfaces", (route) =>
       route.fulfill({
@@ -1688,10 +1796,11 @@ async function main() {
     assert.equal(await open.getAttribute("href"), expected);
     assert.equal(await page.locator("table a").count(), 0);
     await button("编辑").click();
-    await page.getByText("/srv/a/Downloads", { exact: true }).waitFor();
+    await page.getByText("/srv/a", { exact: true }).waitFor();
     assert(await button("重新部署").isDisabled());
-    await page.getByLabel("下载目录").filter({ visible: true }).first().click();
+    await page.getByLabel("存储空间").filter({ visible: true }).first().click();
     await page.getByRole("option", { name: /^\/srv\/b / }).click();
+    await page.getByLabel("子目录（选填）").fill("TV Show");
     const posted = page.waitForRequest(
       (r) => r.method() === "POST" && r.url().endsWith("/docker"),
     );
@@ -1699,6 +1808,7 @@ async function main() {
     assert.deepEqual((await posted).postDataJSON(), {
       Action: "redeploy",
       Template: "qbittorrent",
+      Subpath: "TV Show",
       Disk: "/srv/b",
       Cache: "/srv/b",
       Revision: "first",
@@ -1847,7 +1957,7 @@ async function main() {
     assert(await button("Deploy").first().isDisabled());
     proc = service();
     await ready();
-    await page.locator(".online").waitFor({ timeout: 12000 });
+    await page.locator(".system-power:enabled").waitFor({ timeout: 12000 });
     await visit("Settings");
     sharing = true;
     await button("Show setup checklist").click();

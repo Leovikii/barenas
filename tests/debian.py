@@ -31,17 +31,20 @@ args = [
     "qemu-system-x86_64", "-accel", "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg",
     "-debugcon", "file:build/bios.log", "-global", "isa-debugcon.iobase=0x402",
     "-m", "1024", "-display", "none", "-serial", "stdio", "-monitor", "none",
-    "-nic", "user,model=virtio-net-pci,restrict=on,hostfwd=tcp:127.0.0.1:80-:80" if deps else "none", "-no-reboot",
+    "-nic", "user,model=virtio-net-pci,restrict=on,hostfwd=tcp:127.0.0.1:80-:80" if deps else "none",
     "-drive", f"file={image},format=qcow2,if=none,id=osdisk,snapshot=on",
     "-device", "virtio-blk-pci,drive=osdisk,bootindex=1",
     "-drive", f"file={payload.name},format=raw,if=virtio,readonly=on",
 ]
-if update:
+power_api = os.environ.get("VM_POWER") and not deps and not update
+usb_test = ups_only and os.environ.get("VM_USB")
+if usb_test:
+    args += ["-device", "qemu-xhci", "-device", "usb-tablet"]
+if update or power_api:
     if deps or socket.if_nameindex() != [(1, "lo")]:
-        raise RuntimeError("Run update tests in a loopback-only namespace without extra disks")
+        raise RuntimeError("Run network tests in a loopback-only namespace without extra disks")
     args[args.index("-nic")+1] = "user,model=virtio-net-pci,restrict=on,hostfwd=tcp:127.0.0.1:80-:80"
 if deps:
-    args.remove("-no-reboot")
     if socket.if_nameindex() != [(1,"lo")]:
         raise RuntimeError("Run storage tests inside an isolated network namespace")
     bundle = tempfile.NamedTemporaryFile()
@@ -90,7 +93,7 @@ if presets:
     args += ["-drive",f"file={mod.name},format=raw,if=virtio,readonly=on"]
 with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm:
     def wait(marker, silent=False):
-        deadline = time.monotonic() + (720 if presets and marker in (b"qbittorrent-ok", b"openlist-ok", b"peerbanhelper-ok", b"apps-ok") else 150)
+        deadline = time.monotonic() + (720 if presets and marker in (b"loaded-ok", b"qbittorrent-ok", b"openlist-ok", b"peerbanhelper-ok", b"apps-ok") else 150)
         data = b""
         while marker not in data:
             if time.monotonic() >= deadline:
@@ -249,6 +252,28 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                 wait(b"images-ready-ok")
             if samba_only:
                 send("useradd -m -s /bin/bash writer; getent passwd writer >/root/writer-entry")
+            if presets:
+                send("for path in /srv/data1 /srv/data2; do chgrp users $path; chmod 2775 $path; done")
+                if not os.environ.get("VM_POOL"):
+                    send("mkdir /srv/data1/Anime; chmod 2755 /srv/data1/Anime")
+            if usb_test:
+                from guest_api import connect
+                api,guest=connect(send,wait,passwd,"ups",setup=True)
+                packages=["nut-client","nut-server"]
+                if usb_test=="batch":
+                    packages.append("hd-idle")
+                api(dict(Packages=packages,DockerSource=False),"components")
+                # A virtual tablet exercises real sysfs and udev. Only the scanner identification is simulated.
+                guest(r"""dev=$(dirname "$(grep -l '^0001$' /sys/bus/usb/devices/*/idProduct | grep -v '/usb[0-9]' | head -1)"); test "$(cat "$dev/idVendor")" = 0627; node=$(printf '/dev/bus/usb/%03d/%03d' "$(cat "$dev/busnum")" "$(cat "$dev/devnum")"); test -c "$node"; test "$(stat -c %G "$node")" != nut""")
+                guest(r"""printf '%s\n' '#!/bin/sh' 'echo "[fixture]' 'driver = usbhid-ups' 'vendorid = 0627' 'productid = 0001"' >/usr/local/lib/fixture-scanner; chmod 755 /usr/local/lib/fixture-scanner; mount --bind /usr/local/lib/fixture-scanner /usr/bin/nut-scanner; /usr/bin/nut-scanner -U -N | grep -qx "productid = 0001"; sha256sum /etc/nut/{nut.conf,ups.conf,upsmon.conf,upsd.users} >/run/nut-before""")
+                state=api()
+                req=dict(Action="setup",Device=state["Device"],Revision=state["Revision"])
+                api(req,expected="nut 组仍无法读写")
+                guest(r"""sha256sum -c /run/nut-before; echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="0627", ATTR{idProduct}=="0001", GROUP="nut", MODE="0664"' >/etc/udev/rules.d/99-fixture.rules""")
+                api(req,expected="UPS 初始化失败")
+                guest(r"""test "$(stat -c %G:%a "$node")" = nut:664; sha256sum -c /run/nut-before""")
+                print("PASS USB permission refusal, targeted udev repair and NUT rollback",usb_test,flush=True)
+                sys.exit(0)
             ui("create")
             if presets:
                 for dev in ("vdd","vde","vdf","vdg"):
@@ -347,11 +372,13 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             wait(b"maintenance-readonly-ok")
         elif presets:
             pool=bool(os.environ.get("VM_POOL"))
-            paths="mountpoint /srv/pool; test -d /srv/pool/Downloads; test -d incomplete" if pool else "test -d /srv/data1/Downloads; test -d /srv/data2/qbittorrent/incomplete; test -d /srv/data1/openlist/storage; test ! -d incomplete"
-            send(f"cd /opt/docker/qbittorrent; test -f config/qBittorrent/categories.json; test $(stat -c %u /opt/docker/openlist/data) = 1001; {paths}; echo paths-ok")
+            paths="mountpoint /srv/pool; test -d /srv/pool; test -d incomplete" if pool else "test -d /srv/data1; test -d /srv/data2/qbittorrent/incomplete; test -d /srv/data1/openlist/storage; test ! -d incomplete"
+            send(f"cd /opt/docker/qbittorrent; test -f config/qBittorrent/categories.json; test $(stat -c %u /opt/docker/openlist/data) = 912; {paths}; echo paths-ok")
             wait(b"paths-ok")
             if not pool:
                 from docker_errors import redeploy
+                send("""cd /opt/docker/openlist; docker compose exec -T openlist sh -c 'test $(id -u) = 912 && test $(id -g) = 100 && touch /storage/write-check' </dev/null; test $(stat -c %u:%g /srv/data1/openlist/storage/write-check) = 912:100; echo identity-ok""")
+                wait(b"identity-ok")
                 redeploy(send,wait,passwd)
             send("systemctl stop barenas; echo independent-ok")
             wait(b"independent-ok")
@@ -388,6 +415,12 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             send("echo apps-ok")
             wait(b"apps-ok")
             assert not qbit_failed
+            if not pool:
+                send("""cd /opt/docker/qbittorrent; docker compose exec -T -u 911:100 qbittorrent touch /storage/volume-write </dev/null; test -f /srv/data1/volume-write; systemctl stop docker.service docker.socket; systemctl stop srv-data1.mount; test ! -e /srv/data1/volume-write; test $(stat -c %u:%a /srv/data1) = 0:755; systemctl start docker.service; echo missing-disk-ok""")
+                wait(b"missing-disk-ok")
+                send("""for i in $(seq 1 60); do docker compose exec -T -u 911:100 qbittorrent test -d /storage </dev/null && break; sleep 1; done; docker compose exec -T -u 911:100 qbittorrent sh -c 'test -d /storage && ! touch /storage/must-not-write' </dev/null; test -z "$(ls -A /srv/data1)"; systemctl stop docker.service docker.socket; systemctl start srv-data1.mount; test -f /srv/data1/volume-write; systemctl start docker.service; for i in $(seq 1 60); do docker compose exec -T -u 911:100 qbittorrent touch /storage/restored-write </dev/null && break; sleep 1; done; test -f /srv/data1/restored-write; echo protected-ok""")
+                wait(b"protected-ok")
+                print("PASS data root writable when mounted, empty system mountpoint rejects UID 911 after Docker restart",flush=True)
             send("systemctl start barenas; echo controller-ok")
             wait(b"controller-ok")
         elif docker_only:
@@ -423,6 +456,42 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             for name in ("root","daemon","nobody","barenas"):
                 api(dict(action="add-user",user=name,password=passwd,revision=state["revision"]),expected=409)
             target=next(t for t in state["targets"] if t["path"]=="/srv/data1")
+            guest("cd /srv/data1; mkdir -m700 legacy; echo original >legacy/item; chmod 600 legacy/item; chown 12345:12345 legacy legacy/item; ln -s /tmp legacy/link; mkdir legacy/nested; mount -t tmpfs tmpfs legacy/nested; chmod 700 legacy/nested; cd /")
+            api(dict(target,Subpath="../etc"),"storage/permissions",expected=400)
+            aligned=api(dict(target,Subpath="legacy"),"storage/permissions")
+            assert aligned["Done"] and not aligned["Error"] and aligned["Skipped"]==2 and aligned["Changed"]==2, aligned
+            guest("test $(stat -c %a:%u:%g /srv/data1/legacy) = 2770:12345:100; test $(stat -c %a:%u:%g /srv/data1/legacy/item) = 660:12345:100; test $(stat -c %a /srv/data1/legacy/nested) = 700; umount /srv/data1/legacy/nested; grep -qx original /srv/data1/legacy/item")
+            guest("smbclient //127.0.0.1/media -U co-writer -c 'put /etc/hostname legacy/item'; cmp /etc/hostname /srv/data1/legacy/item")
+            print("PASS migrated owner, subfolder, nested mount, symlink and SMB write",flush=True)
+            guest("mkdir /srv/data1/batch; (cd /srv/data1/batch && seq 20000 | xargs -n 500 touch)")
+            ui("align")
+            guest("test $(stat -c %g /srv/data1/batch/20000) = 100")
+            # Keep the second group absent in the offline guest repository.
+            guest("""echo 'APT::Update::Pre-Invoke { "echo update >>/tmp/update-count; sleep 8"; };' >/etc/apt/apt.conf.d/98slow""")
+            selection=dict(Packages=["nut-client","smartmontools"], DockerSource=False)
+            api(selection,"components",disconnect_after="for i in $(seq 1 50); do test -s /tmp/update-count && break; sleep .2; done; test -s /tmp/update-count")
+            job=api(path="components")["Installation"]
+            assert job["Running"] and job["Total"]==2, job
+            api(selection,"components",expected="组件正在安装")
+            api(dict(Action="reboot"),"system/power",expected="请等待存储或组件操作完成")
+            for _ in range(120):
+                result=api(path="components")
+                if not result["Installation"]["Running"]:
+                    break
+                time.sleep(1)
+            job=result["Installation"]
+            assert job["Group"]=="power" and job["Error"] and result["Installed"]["smartmontools"] and not result["Installed"]["nut-client"], job
+            guest("test $(wc -l </tmp/update-count) = 1; rm /etc/apt/apt.conf.d/98slow")
+            print("PASS disconnected install, duplicate and reboot blocked, one update, first group retained",flush=True)
+            # Use the authorized service source, including the helper template units.
+            guest("mkdir -p /var/log/journal; journalctl --flush; systemd-run --wait --unit=barenas-apt.service /bin/sh -c 'for i in $(seq 1 160); do echo record-$i; done; echo token=hide-me'; journalctl --sync")
+            history=api(path="logs?source=barenas")
+            assert len(history["Lines"])==100 and history["Cursor"] and not any("hide-me" in line for line in history["Lines"])
+            from urllib.parse import quote
+            previous=api(path="logs?source=barenas&cursor="+quote(history["Cursor"],safe=""))
+            records=[int(line.rsplit("record-",1)[1]) for line in previous["Lines"]+history["Lines"] if re.search(r"record-[0-9]+$",line)]
+            assert records==list(range(1,161)),records
+            print("PASS ordered journal pagination, unique records and redaction",flush=True)
             guest("ln -s /tmp /srv/data1/link; mkdir /srv/data1/existing; echo keep >/srv/data1/existing/file; chmod 750 /srv/data1/existing; stat -c %a:%u:%g /srv/data1/existing >/tmp/existing-mode")
             for path in ("../unsafe","/tmp","link/new"):
                 api(dict(action="create",share=dict(target,name="bad",subpath=path,guest=True),revision=state["revision"]),expected=409)
@@ -460,6 +529,16 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             send("dpkg -i /root/next.deb; barenas status; echo samba-reinstalled-ok")
             wait(b"samba-reinstalled-ok")
             send("export PASSWD="+passwd)
+            cursor=""
+            for _ in range(12):
+                page=api(path="logs?source=barenas"+cursor)
+                if any(line.endswith("record-160") for line in page["Lines"]):
+                    break
+                assert page["Cursor"]
+                cursor="&cursor="+quote(page["Cursor"],safe="")
+            else:
+                raise AssertionError("previous boot missing from history")
+            print("PASS previous boot journal via cursor",flush=True)
             ui("delete")
             guest("getent passwd outsider; getent passwd writer | cmp /root/writer-entry -")
             send("for s in smbd wsdd2; do systemctl is-active $s; systemctl is-enabled $s; done")
@@ -559,5 +638,41 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
         if not deps:
             send("dpkg -i /tmp/next.deb; systemctl is-active barenas; barenas status; sha256sum -c /tmp/state; echo reinstall-ok")
             wait(b"reinstall-ok")
+            if power_api:
+                from guest_api import connect
+                network()
+                send("echo network-ok")
+                wait(b"network-ok")
+                api,guest=connect(send,wait,secrets.token_hex(16),"system/power",setup=True)
+                api(dict(Action="invalid"),expected=400)
+                guest("grep -qw mem /sys/power/state; echo +20 >/sys/class/rtc/rtc0/wakealarm; cat /sys/class/rtc/rtc0/wakealarm")
+                assert api(dict(Action="suspend")) is None
+                wait(b"PM: suspend entry")
+                wait(b"PM: suspend exit")
+                guest("systemctl is-active barenas; barenas status")
+                assert api(path="session")["username"]=="test"
+                print("PASS HTTP 204, guest suspend, RTC wake and session recovery",flush=True)
+                assert api(dict(Action="reboot")) is None
+                login()
+                network()
+                guest("systemctl is-system-running --wait || test $(systemctl is-system-running) = degraded; systemctl is-active barenas")
+                assert api(path="session")["username"]=="test"
+                assert api(dict(Action="poweroff")) is None
+                wait(b"Power down")
+                print("PASS HTTP 204 before reboot and poweroff, session retained",flush=True)
+                sys.exit(0)
+            # Only the disposable guest receives the power command.
+            request = """perl -MIO::Socket::UNIX -e '$s=IO::Socket::UNIX->new(Peer=>"/run/barenas-helper.sock") or die; print $s q({"System":"poweroff"}); print scalar <$s>'"""
+            send("flock /run/barenas-storage.lock " + request + " | grep error; echo power-lock-ok")
+            wait(b"power-lock-ok")
+            send(request.replace("poweroff", "reboot") + " | grep -Fx '{}'; echo restart-accepted-ok")
+            wait(b"restart-accepted-ok")
+            login()
+            send("systemctl is-system-running --wait || test $(systemctl is-system-running) = degraded; systemctl is-active barenas; barenas status; echo restart-ready-ok")
+            wait(b"restart-ready-ok")
+            send(request + " | grep -Fx '{}'; echo power-accepted-ok")
+            wait(b"power-accepted-ok")
+            wait(b"Power down")
+            print("PASS power lock, guest reboot, status and poweroff",flush=True)
     finally:
         vm.kill()

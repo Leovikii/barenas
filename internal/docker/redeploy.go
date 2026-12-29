@@ -18,9 +18,9 @@ import (
 	"time"
 )
 
-type Settings struct{ Disk, Cache, Revision string }
+type Settings struct{ Disk, Cache, Revision, Subpath string }
 
-var sources = regexp.MustCompile(`(?m)^        source: (/srv/[a-zA-Z0-9][a-zA-Z0-9_]{0,47})/(Downloads|qbittorrent/incomplete|openlist/storage)$`)
+var sources = regexp.MustCompile(`(?m)^        source: (/srv/[a-zA-Z0-9][a-zA-Z0-9_]{0,47})(?:/(.+))?\n        target: (/storage|/downloads_temp)$`)
 
 var published = regexp.MustCompile(`(?m)^      - "([0-9]{1,5}):([0-9]{1,5})(/(tcp|udp))?"$`)
 
@@ -29,16 +29,26 @@ func recognize(name, y string) (Settings, bool) {
 	r := Request{Template: name}
 	var targets []storage.Target
 	for _, m := range sources.FindAllStringSubmatch(y, -1) {
-		if m[2] == "qbittorrent/incomplete" {
+		if m[3] == "/downloads_temp" {
 			r.Cache = m[1]
 		} else {
 			r.Disk = m[1]
+			if name == "qbittorrent" {
+				r.Subpath = m[2]
+			}
 		}
 		targets = append(targets, storage.Target{Path: m[1]})
 	}
 	expected, err := preset(r, targets)
 	if err != nil {
 		return Settings{}, false
+	}
+	// Recognize the published presets without rewriting their configuration on discovery.
+	if name == "openlist" && !strings.Contains(y, "    user: ") {
+		expected = strings.Replace(expected, "    user: \"912:100\"\n    environment:\n      UMASK: \"002\"\n", "", 1)
+	}
+	if name == "qbittorrent" && r.Subpath == "Downloads" && !strings.Contains(y, "      PUID: ") {
+		expected = strings.Replace(expected, "      PUID: \"911\"\n      PGID: \"100\"\n      UMASK: \"002\"\n", "", 1)
 	}
 	if expected != y {
 		normalized := published.ReplaceAllStringFunc(y, func(line string) string {
@@ -54,7 +64,7 @@ func recognize(name, y string) (Settings, bool) {
 		}
 		return Settings{}, false
 	}
-	return Settings{r.Disk, r.Cache, fmt.Sprintf("%x", sha256.Sum256([]byte(y)))}, true
+	return Settings{r.Disk, r.Cache, fmt.Sprintf("%x", sha256.Sum256([]byte(y))), r.Subpath}, true
 }
 func current(name string) (project, Settings, bool) {
 	dir := root + name
@@ -141,10 +151,7 @@ func (p project) redeploy(ctx context.Context, r Request, targets []storage.Targ
 	}
 	dir := root + p.name
 	for _, path := range paths {
-		uid := 911
-		if p.name == "openlist" {
-			uid = 1001
-		}
+		uid := appUID[p.name]
 		if path == dir+"/modcache" {
 			uid = 0
 		}

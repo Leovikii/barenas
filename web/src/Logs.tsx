@@ -41,8 +41,48 @@ export default function Logs({
   const visible = keyword
     ? lines.filter((l) => l.toLowerCase().includes(keyword.toLowerCase()))
     : lines;
+  const [cursor, setCursor] = useState("");
+  const [older, setOlder] = useState(false);
+  const generation = useRef(0);
+  async function earlier() {
+    const current = generation.current;
+    const el = view.current;
+    setOlder(true);
+    try {
+      const v = await call(
+        "logs?source=" +
+          encodeURIComponent(source) +
+          "&cursor=" +
+          encodeURIComponent(cursor),
+      );
+      if (generation.current !== current) return;
+      if (
+        v?.Error ||
+        !Array.isArray(v?.Lines) ||
+        !v.Lines.every((l: unknown) => typeof l === "string") ||
+        typeof v.Cursor !== "string" ||
+        v.Cursor === cursor
+      )
+        throw Error(v?.Error || "日志格式错误");
+      const height = el?.scrollHeight ?? 0;
+      set((old) => [...v.Lines, ...old]);
+      setCursor(v.Cursor);
+      report("");
+      requestAnimationFrame(() => {
+        if (el && generation.current === current)
+          el.scrollTop += el.scrollHeight - height;
+      });
+    } catch (e) {
+      if (generation.current === current) report((e as Error).message);
+    } finally {
+      if (generation.current === current) setOlder(false);
+    }
+  }
   const view = useRef<HTMLPreElement>(null);
   useLayoutEffect(() => {
+    generation.current++;
+    setCursor("");
+    setOlder(false);
     let valid = true;
     wait(true);
     loading(true);
@@ -53,7 +93,7 @@ export default function Logs({
     set([]);
     report("");
     const path = "logs?source=" + encodeURIComponent(source);
-    function update(v: { Error: string; Lines: string[] }) {
+    function update(v: { Error: string; Cursor?: string; Lines: string[] }) {
       if (!valid) return;
       done();
       if (
@@ -65,6 +105,7 @@ export default function Logs({
         return;
       }
       report("");
+      if (!follow && typeof v.Cursor === "string") setCursor(v.Cursor);
       if (v.Lines.length) set((old) => [...old, ...v.Lines].slice(-300));
     }
     if (!follow) {
@@ -161,11 +202,21 @@ export default function Logs({
         <Button
           variant="default"
           disabled={!lines.length}
-          onClick={() => set([])}
+          onClick={() => {
+            generation.current++;
+            setOlder(false);
+            setCursor("");
+            set([]);
+          }}
         >
           {t("清空视图")}
         </Button>
       </Group>
+      {cursor && !follow && (
+        <Button variant="subtle" loading={older} onClick={earlier}>
+          {t("加载更早记录")}
+        </Button>
+      )}
       {error && <Alert color="red">{msg(error)}</Alert>}
       <Paper>
         {pending ? (

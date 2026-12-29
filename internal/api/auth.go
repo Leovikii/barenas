@@ -62,11 +62,7 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 		log.Print("管理员已重置")
 		send(w, 200, map[string]string{"message": local("管理员已重置。请在网页重新创建", "Admin reset. Create a new admin in the WebUI.")})
 	default:
-		state := local("管理员未创建", "Admin not configured")
-		if a.Name != "" {
-			state = local("管理员已创建", "Admin configured")
-		}
-		send(w, 200, map[string]string{"message": "WebUI " + Address + " — " + state})
+		send(w, 200, map[string]any{"version": config.Version, "address": Address, "admin": a.Name != ""})
 	}
 }
 

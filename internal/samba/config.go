@@ -1,13 +1,12 @@
 package samba
 
 import (
+	"barenas/internal/native"
 	"errors"
 	"fmt"
-	"io/fs"
 	"regexp"
 	"slices"
 	"strings"
-	"unicode"
 )
 
 type Share struct {
@@ -37,22 +36,8 @@ func (s Share) directoryPath() string {
 	}
 	return s.Path + "/" + s.Subpath
 }
-func validSubpath(path string) bool {
-	if path == "" {
-		return true
-	}
-	if !fs.ValidPath(path) || path == "." || strings.ContainsAny(path, "\\%") || strings.IndexFunc(path, unicode.IsControl) >= 0 {
-		return false
-	}
-	for _, part := range strings.Split(path, "/") {
-		if strings.TrimSpace(part) != part {
-			return false
-		}
-	}
-	return true
-}
 func (s Share) validate(users []string) error {
-	if !sharePattern.MatchString(s.Name) || slices.Contains([]string{"global", "homes", "printers"}, strings.ToLower(s.Name)) || !validSubpath(s.Subpath) || !pathPattern.MatchString(s.Path) || !sourcePattern.MatchString(s.Source) {
+	if !sharePattern.MatchString(s.Name) || slices.Contains([]string{"global", "homes", "printers"}, strings.ToLower(s.Name)) || !native.ValidSubpath(s.Subpath) || !pathPattern.MatchString(s.Path) || !sourcePattern.MatchString(s.Source) {
 		return errors.New("共享名称或挂载来源无效")
 	}
 	if len(s.Readers)+len(s.Writers) == 0 && !s.Guest {

@@ -49,3 +49,10 @@ func TestTransitions(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallOrder(t *testing.T) {
+	selected := InstallGroups([]string{"nut-client", "docker-ce", "wsdd2", "smartmontools", "nut-server"})
+	if len(selected) != 4 || selected[0].ID != "storage" || selected[1].ID != "shares" || selected[2].ID != "docker" || selected[3].ID != "power" || !slices.Equal(selected[3].Packages, []string{"nut-server", "nut-client"}) {
+		t.Fatal(selected)
+	}
+}

@@ -1,4 +1,53 @@
 export const en = {
+  容器用户和组: "Container UID and GID",
+  "绑定根目录后，容器可访问该卷下的全部顶层目录。":
+    "Binding the root exposes every top-level folder on this volume to the container.",
+  下载缓存与完成目录不能重叠:
+    "Download cache and destination must not overlap.",
+  系统电源: "System power",
+  睡眠: "Sleep",
+  重启: "Restart",
+  关机: "Shut down",
+  "正在睡眠…": "Suspending…",
+  "正在重启…": "Restarting…",
+  "正在关机…": "Shutting down…",
+  "连接和传输将暂停。请使用电源键或已启用的唤醒方式恢复。":
+    "Connections and transfers will pause. Resume with the power button or an enabled wake method.",
+  "连接和传输将中断，系统重启后可重新连接。":
+    "Connections and transfers will stop. Reconnect after the system restarts.",
+  "连接和传输将中断。请使用电源键或已启用的网络唤醒重新开机。":
+    "Connections and transfers will stop. Use the power button or enabled Wake-on-LAN to start again.",
+  此设备不支持睡眠: "Sleep is unavailable on this device",
+  请等待存储或组件操作完成:
+    "Wait for storage or component operations to finish.",
+  请求已中断: "Request interrupted.",
+  "系统电源操作失败，请检查系统日志":
+    "Power action failed. Check the system log.",
+  正在安装: "Installing",
+  正在更新软件包索引: "Updating package lists",
+  组件正在安装: "Installing components",
+  加载更早记录: "Load earlier entries",
+  "容器无法读写以下目录，请检查权限":
+    "The container cannot access these folders. Check permissions.",
+  请在物理磁盘中分别检查合并成员权限: "Check each member under Physical disks.",
+  "请通过 SSH 检查应用配置目录权限":
+    "Check application configuration permissions via SSH.",
+  统一权限: "Align permissions",
+  正在统一权限: "Aligning permissions",
+  统一权限完成: "Permissions aligned",
+  "统一权限完成，部分项目已跳过": "Permissions aligned with skipped items",
+  "将此目录及其内容的属组改为 users，所有组成员均可读写。保留属主，目录增加进入和组继承权限。":
+    "Set the group of this folder and its contents to users. All group members gain read and write access. Keep owners and enable folder traversal and group inheritance.",
+  "跳过符号链接、跨盘挂载、硬链接、特殊项和扩展 ACL。请勿选择含私人数据的目录。":
+    "Skip symlinks, nested mounts, hard links, special entries and extended ACLs. Exclude private data.",
+  "统一权限已中断，部分项目可能已修改":
+    "Interrupted. Some permissions may have changed.",
+  "无法处理所选目录，请检查挂载、权限和 ACL":
+    "Cannot process this folder. Check mounts, permissions and ACLs.",
+  已处理: "Processed",
+  已修改: "Changed",
+  已跳过: "Skipped",
+  转入后台: "Run in background",
   关于: "About",
   软件更新: "Software update",
   "正在更新并重启服务…": "Updating and restarting…",
@@ -337,7 +386,7 @@ export const en = {
   下次计划: "Next run",
   时间无效: "Invalid time",
   不可用: "Unavailable",
-  未设置: "Not set",
+  已占用: "In use",
   网络唤醒: "Wake-on-LAN",
   不支持或无法读取: "Unsupported or unreadable",
   恢复自动关机: "Resume auto shutdown",
@@ -463,6 +512,17 @@ export const en = {
   "保留现有 NUT 配置，请在本机核对":
     "Existing NUT configuration kept. Check it locally.",
   "请连接一台支持 USB HID 的 UPS": "Connect one USB HID UPS.",
+  "无法确认唯一的 UPS 设备，请检查 USB 连接并只保留一台同型号设备":
+    "Check the USB connection and connect only one UPS of this model.",
+  "找不到 nut 组，请检查 NUT 安装":
+    "Group nut missing. Check the NUT installation.",
+  "请检查 nut 组编号": "Check the nut group ID.",
+  "重新加载 UPS 的 udev 规则失败": "Could not reload udev rules for the UPS.",
+  "触发 UPS 的 udev 规则失败": "Could not trigger udev rules for the UPS.",
+  "等待 UPS 的 udev 规则生效失败":
+    "Could not wait for UPS udev rules to apply.",
+  "nut 组仍无法读写 UPS，请检查 USB 设备权限":
+    "The nut group still lacks read/write access. Check USB device permissions.",
   "UPS 初始化失败，请检查 NUT 日志和备份":
     "UPS setup failed. Check NUT logs and backups.",
   挂载点或设备已被其他配置引用: "Mount point or device already referenced.",

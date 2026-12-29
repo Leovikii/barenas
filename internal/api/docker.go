@@ -3,8 +3,9 @@ package api
 import (
 	"barenas/internal/config"
 	"barenas/internal/docker"
+	"barenas/internal/maintenance"
+	"barenas/internal/storage"
 	"encoding/json"
-	"log"
 	"net/http"
 	"time"
 )
@@ -26,6 +27,7 @@ func (s *Server) docker(w http.ResponseWriter, r *http.Request) {
 		}
 		defer s.notifyStorage()
 	}
+	start := time.Now()
 	var state docker.State
 	if !exchange(w, r, map[string]any{"docker": req}, 315*time.Second, func(d *json.Decoder) error {
 		return s.readDocker(d, &state)
@@ -33,10 +35,10 @@ func (s *Server) docker(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == "POST" {
-		log.Printf("Docker 操作成功=%t", state.Error == "")
+		maintenance.Audit("docker", req.Action, start, state.Error)
 	}
 	if state.Error != "" {
-		fail(w, 409, state.Error)
+		send(w, 409, storage.Result{Error: state.Error, Blocks: state.Blocks})
 		return
 	}
 	send(w, 200, state)

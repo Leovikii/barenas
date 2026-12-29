@@ -115,7 +115,7 @@ async function main() {
           for (const [label, disk] of name === "OpenList"
             ? [["本地存储", "data1"]]
             : [
-                ["下载目录", "data1"],
+                ["存储空间", "data1"],
                 ["下载缓存", "data2"],
               ]) {
             await page
@@ -126,6 +126,21 @@ async function main() {
             await page.getByRole("option", { name: new RegExp(disk) }).click();
           }
         }
+      }
+      if (name === "qBittorrent" && !pool) {
+        const dialog = page.getByRole("dialog");
+        await click("确认部署");
+        await dialog.getByText(/Anime.*2755/).waitFor();
+        await dialog.getByRole("button", { name: "统一权限" }).click();
+        await dialog.getByLabel("子目录（选填）").waitFor();
+        const done = page.waitForResponse((r) =>
+          r.url().endsWith("/storage/permissions"),
+        );
+        await dialog.getByRole("button", { name: "统一权限" }).click();
+        const result = await (await done).json();
+        if (result.Error || result.Changed !== 1)
+          throw Error(JSON.stringify(result));
+        await dialog.getByRole("button", { name: "确认部署" }).waitFor();
       }
       const res = page.waitForResponse(
         (r) =>

@@ -20,7 +20,7 @@ var badPath = errors.New("挂载目录不可用，请核对磁盘、目录及 cr
 var names = []string{"dockge", "qbittorrent", "peerbanhelper", "openlist"}
 
 func preset(r Request, targets []storage.Target) (string, error) {
-	if !slices.Contains(names, r.Template) || r.Template != "qbittorrent" && (r.Cache != "" || r.Disk != "" && r.Template != "openlist") {
+	if r.Subpath != "" && r.Template != "qbittorrent" || !slices.Contains(names, r.Template) || r.Template != "qbittorrent" && (r.Cache != "" || r.Disk != "" && r.Template != "openlist") {
 		return "", invalid
 	}
 	for _, path := range []string{r.Disk, r.Cache} {
@@ -38,7 +38,22 @@ func preset(r Request, targets []storage.Target) (string, error) {
 		if r.Disk == "" {
 			return "", badPath
 		}
-		y = strings.Replace(y, "${DOWNLOADS_PATH:?Select a mounted download directory}", r.Disk+"/Downloads", 1)
+		download := r.Disk
+		if r.Subpath != "" {
+			for _, part := range strings.Split(r.Subpath, "/") {
+				if !segment.MatchString(part) || strings.TrimSpace(part) != part || part == "lost+found" {
+					return "", badPath
+				}
+			}
+			download += "/" + r.Subpath
+		}
+		if r.Cache != "" {
+			temp := r.Cache + "/qbittorrent/incomplete"
+			if strings.HasPrefix(temp+"/", download+"/") || strings.HasPrefix(download+"/", temp+"/") {
+				return "", errors.New("下载缓存与完成目录不能重叠")
+			}
+		}
+		y = strings.Replace(y, "${DOWNLOADS_PATH:?Select a mounted download directory}", download, 1)
 		if r.Cache != "" {
 			y = strings.Replace(y, "./incomplete", r.Cache+"/qbittorrent/incomplete", 1)
 		}
@@ -100,7 +115,7 @@ func (p project) validate(ctx context.Context, targets []storage.Target, own *It
 		if p.name == "dockge" && v.Source == v.Target && (v.Source == "/var/run/docker.sock" || v.Source == "/opt/docker") {
 			continue
 		}
-		if _, rel := anchor(v.Source, root+p.name, targets); rel == "" {
+		if base, rel := anchor(v.Source, root+p.name, targets); base == "" || rel == "" && (p.name != "qbittorrent" || v.Target != "/storage") {
 			return nil, badPath
 		}
 		paths = append(paths, v.Source)

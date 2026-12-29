@@ -450,8 +450,11 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
             {!s.Wake
               ? t("不可用")
               : s.Wake === "0"
-                ? t("未设置")
-                : new Date(Number(s.Wake) * 1000).toLocaleString(locale)}
+                ? t(s.Auto ? "已启用" : "未启用")
+                : t("已占用") +
+                  " (" +
+                  new Date(Number(s.Wake) * 1000).toLocaleString(locale) +
+                  ")"}
           </div>
           <div className="kv-row next-run">
             <span>{t("下次计划")}</span>

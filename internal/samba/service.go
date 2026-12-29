@@ -225,22 +225,9 @@ func localAccounts() (map[string]int, error) {
 	}
 	return users, nil
 }
-func usersGroup() bool {
-	data, err := os.ReadFile("/etc/group")
-	if err != nil {
-		return false
-	}
-	for _, line := range strings.Split(string(data), "\n") {
-		f := strings.Split(line, ":")
-		if len(f) == 4 && f[0] == "users" {
-			return f[2] == "100"
-		}
-	}
-	return false
-}
 func ensureUser(ctx context.Context, name string) bool {
 	users, err := localAccounts()
-	if err != nil || !usersGroup() {
+	if err != nil || !native.UsersGroup() {
 		return false
 	}
 	if uid, ok := users[name]; ok {
@@ -281,7 +268,7 @@ func account(ctx context.Context, s State, r Request) error {
 	return nil
 }
 func directory(ctx context.Context, s Share) error {
-	if !validSubpath(s.Subpath) || !usersGroup() {
+	if !native.ValidSubpath(s.Subpath) || !native.UsersGroup() {
 		return errors.New("请检查子目录和 users 组")
 	}
 	fd, err := unix.Openat2(unix.AT_FDCWD, s.Path, &unix.OpenHow{Flags: unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS})

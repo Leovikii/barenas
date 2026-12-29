@@ -44,6 +44,10 @@ function english(value: string): string {
       /^部署失败，可重试。备份位于 /,
       "Deployment failed. Retry when ready. Backup saved in ",
     )
+    .replace(
+      /^请检查宿主 UID (\d+) 是否被占用及 users 组编号是否为 100$/,
+      "Check that host UID $1 is unused and the users group ID is 100.",
+    )
     .replace(/^缺少 /, "Missing ")
     .replace(/^本机策略文件已变更，请核对 /, "Local policy changed. Check ")
     .replace(/^策略恢复失败，请核对 /, "Policy restore failed. Check ")

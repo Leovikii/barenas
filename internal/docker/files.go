@@ -33,7 +33,7 @@ func (p project) deploy(ctx context.Context, paths []string, targets []storage.T
 	if os.WriteFile(stage+"/compose.yml", []byte(p.yaml), 0600) != nil {
 		return conflict
 	}
-	uid := map[string]int{"qbittorrent": 911, "openlist": 1001}[p.name]
+	uid := appUID[p.name]
 	for _, path := range paths {
 		if rel, ok := strings.CutPrefix(path, dir+"/"); ok {
 			path = stage + "/" + rel
@@ -53,11 +53,11 @@ func (p project) deploy(ctx context.Context, paths []string, targets []storage.T
 		}
 		for _, file := range qbitFiles {
 			data, err := templates.Files.ReadFile(p.name + "/" + file)
-			if err != nil || os.WriteFile(dest+"/"+file, data, 0600) != nil || os.Chown(dest+"/"+file, 911, 911) != nil {
+			if err != nil || os.WriteFile(dest+"/"+file, data, 0600) != nil || os.Chown(dest+"/"+file, 911, 100) != nil {
 				return badPath
 			}
 		}
-		if os.Chown(dest, 911, 911) != nil {
+		if os.Chown(dest, 911, 100) != nil {
 			return badPath
 		}
 	}

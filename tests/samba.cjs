@@ -38,6 +38,34 @@ async function main() {
       await page.locator("input[type=password]").last().fill(password);
     await click(phase === "create" ? "创建并登录" : "登录");
     if (phase === "create") await page.getByLabel("关闭引导").click();
+    if (phase === "align") {
+      await click("存储管理");
+      await tab("物理磁盘");
+      const align = page
+        .getByRole("button", { name: "统一权限", exact: true })
+        .first();
+      await align.click();
+      await dialog.getByLabel("子目录（选填）").fill("batch");
+      const done = page.waitForResponse(
+        (r) => r.url().endsWith("/storage/permissions"),
+        { timeout: 180000 },
+      );
+      await dialog.getByRole("button", { name: "统一权限" }).click();
+      await click("转入后台");
+      await dialog.waitFor({ state: "hidden" });
+      await page.getByText("正在统一权限", { exact: true }).waitFor();
+      await align.click();
+      await dialog.getByText("/srv/data1/batch").waitFor();
+      await dialog.getByRole("status").waitFor();
+      const result = await (await done).json();
+      assert.equal(result.Processed, 20001);
+      assert.equal(result.Changed, 20001);
+      assert.equal(result.Skipped, 0);
+      assert.equal(result.Error, "");
+      await dialog.waitFor({ state: "hidden" });
+      console.log("PASS background permissions and progress recovery");
+      return;
+    }
     await click("文件共享");
     if (phase === "create") {
       await page.getByRole("switch", { name: "Samba 服务" }).press("Space");

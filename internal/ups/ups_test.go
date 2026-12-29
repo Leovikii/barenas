@@ -1,6 +1,9 @@
 package ups
 
-import "testing"
+import (
+	"os"
+	"testing"
+)
 
 func TestUPS(t *testing.T) {
 	const line = "MONITOR apc@localhost 1 ups fixture primary"
@@ -24,7 +27,7 @@ func TestUPS(t *testing.T) {
 }
 func TestUSB(t *testing.T) {
 	const device = "[nutdev1]\n driver = \"usbhid-ups\"\n vendorid = \"051D\"\n productid = \"0002\"\n"
-	if hid(device) == "" || hid(device+device) != "" || hid("[x]\ndriver = usbhid-ups\n") != "" {
+	if hid(device) == nil || hid(device+device) != nil || hid("[x]\ndriver = usbhid-ups\n") != nil || hid(device+"vendorid = ffff\n") != nil {
 		t.Fatal("driver selection")
 	}
 	old := map[string]string{"nut.conf": "MODE=none\n", "ups.conf": "maxretry = 3\n"}
@@ -42,6 +45,32 @@ func TestUSB(t *testing.T) {
 	old["ups.conf"] = "[existing]"
 	if _, e := initial(old, hid(device), "fixture"); e == nil {
 		t.Fatal("overwritten")
+	}
+}
+
+func TestFindUSB(t *testing.T) {
+	root := t.TempDir()
+	find := func() (usbDevice, error) { return findUSB(root, "051d", "0002") }
+	if _, err := find(); err == nil {
+		t.Fatal("missing device accepted")
+	}
+	for _, name := range []string{"1-1", "1-2"} {
+		path := root + "/" + name
+		if err := os.Mkdir(path, 0755); err != nil {
+			t.Fatal(err)
+		}
+		for attr, value := range map[string]string{"idVendor": "051d", "idProduct": "0002", "busnum": "1", "devnum": "12"} {
+			if err := os.WriteFile(path+"/"+attr, []byte(value+"\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		d, err := find()
+		if name == "1-1" && (err != nil || d.path != path || d.node != "/dev/bus/usb/001/012") {
+			t.Fatal(d, err)
+		}
+		if name == "1-2" && err == nil {
+			t.Fatal("ambiguous device accepted")
+		}
 	}
 }
 

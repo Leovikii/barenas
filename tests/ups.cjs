@@ -32,7 +32,7 @@ async function main() {
     await click(create ? "创建并登录" : "登录");
     if (create) await page.getByLabel("关闭引导").click();
     if (process.argv[2] === "maintenance") {
-      await page.locator(".online").waitFor();
+      await page.locator(".system-power:enabled").waitFor();
       const codes = await page.evaluate(async () => {
         const controller = new AbortController();
         try {
