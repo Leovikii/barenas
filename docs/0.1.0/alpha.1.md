@@ -93,7 +93,7 @@ W22 · Codex · 进行中。`0.1.0-dev.*` 开发测试版阶段已于 [dev.36](d
 - **Ruleset 保护策略**：
   - 保护 `refs/heads/main`：要求通过 Pull Request 合并（仅启用 Squash merge，合并前由人工保证 PR 标题为极简英文）、禁止强推与删分支；
   - 启用必填状态检查（固定聚合检查名或必选 job），并勾选 **Require branches to be up to date before merging**（来源分支落后于 `main` 时禁止合并）；
-  - 为版本 Tag 配置防强推/防删除规则，放行 GitHub Actions 自动创建新版本 Tag。
+  - 版本标签不设保护规则，允许撤版后重发。重发同一版本前须删除原 Release 和对应标签，再触发 main 构建并重新验收。已安装同版本的用户不会收到自动更新提示。
 - **CI 流程（`.github/workflows/ci.yml`，`pull_request` → `main`）**：
   - **效率与安全**：最小权限 `permissions: { contents: read }`；配置 `concurrency`（同一 PR 新提交自动取消旧运行）；启用 Go module 与 npm 原生缓存；可并行拆分的检查并行执行，缩短总耗时；
   - **完整检查项**：
@@ -171,7 +171,7 @@ W22 · Codex · 进行中。`0.1.0-dev.*` 开发测试版阶段已于 [dev.36](d
 
 ### 发布条件与未验项
 
-- 远端规则 `30754956` 和 `30754958` 已启用。main 仅通过同步的 PR 和 GitHub Actions 的 `checks` 合并，零人工批准，Squash 合并。版本标签禁止改写和删除。release 环境由 Leovikii 单独放行。工作流通过 actionlint 1.7.12。[PR #1 首轮 CI](https://github.com/Leovikii/barenas/actions/runs/52432069601) 的 go、package 和 checks 均通过。托管运行器未通过用户命名空间探测，跳过浏览器步骤，浏览器回归在本地隔离环境完成。CD 需 main 合并后验证。
+- 远端仅启用 `Protect main`（`30754956`）。main 仅通过同步的 PR 和 GitHub Actions 的 `checks` 合并，零人工批准，Squash 合并。release 环境由 Leovikii 单独放行。工作流通过 actionlint 1.7.12。[PR #1 首轮 CI](https://github.com/Leovikii/barenas/actions/runs/52432069601) 的 go、package 和 checks 均通过。托管运行器未通过用户命名空间探测，跳过浏览器步骤，浏览器回归在本地隔离环境完成。CD 需 main 合并后验证。
 - 现场核查稳定版并固定 Actions 提交。checkout 7.0.1、setup-go 7.1.0、setup-node 7.2.0、cache 6.1.0、upload-artifact 7.0.2、download-artifact 8.0.2。CI 使用 Go 1.27.5、Node 26.15.1。
 - [OpenList 原图](https://github.com/OpenListTeam/Logo)按确认继续使用。README 和包内 copyright 单列作者及 CC BY-NC-SA 4.0 非商业限制，未取得额外商业授权。
 - main 构建后须按 V04 对原包重新验收。物理盘功耗与停转、实体 UPS、RTC 与 WOL、可信局域网多设备和完整硬件性能证据仍缺，见 [实机清单](hardware.md)。R01 未执行。
