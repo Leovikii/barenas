@@ -93,7 +93,7 @@ W22 · Codex · 进行中。`0.1.0-dev.*` 开发测试版阶段已于 [dev.36](d
 - **Ruleset 保护策略**：
   - 保护 `refs/heads/main`：要求通过 Pull Request 合并（仅启用 Squash merge，合并前由人工保证 PR 标题为极简英文）、禁止强推与删分支；
   - 启用必填状态检查（固定聚合检查名或必选 job），并勾选 **Require branches to be up to date before merging**（来源分支落后于 `main` 时禁止合并）；
-  - 版本标签不设保护规则，允许撤版后重发。重发同一版本前须删除原 Release 和对应标签，再触发 main 构建并重新验收。已安装同版本的用户不会收到自动更新提示。
+  - 版本标签不设保护规则，允许撤版后重发。重发同一版本前须删除原 Release 和对应标签，再触发 main 构建并重新验收。
 - **CI 流程（`.github/workflows/ci.yml`，`pull_request` → `main`）**：
   - **效率与安全**：最小权限 `permissions: { contents: read }`；配置 `concurrency`（同一 PR 新提交自动取消旧运行）；启用 Go module 与 npm 原生缓存；可并行拆分的检查并行执行，缩短总耗时；
   - **完整检查项**：
@@ -173,7 +173,7 @@ W22 · Codex · 进行中。`0.1.0-dev.*` 开发测试版阶段已于 [dev.36](d
 
 首发资产名中的波浪号被 GitHub 替换为点号，导致文件名与清单、更新器不一致。构建、发布和更新器现统一使用 `barenas_0.1.0-alpha.1_amd64.deb`，不匹配其他文件名。CI 同时检查外部文件名与包内版本，CD 发布后回读资产名。
 
-本地重发测试包 SHA-256 为 `6b3df0942e64dc97a3c0c8dcd4dc0e134d87981939a73bb701aa49d03a0272b1`。Go 格式、vet、竞态测试、Prettier、生产构建、actionlint、包内版本和 Debian 版本排序检查通过。Debian 13 隔离升级测试从 HTTPS 测试源下载 `barenas_99.0.0-alpha.1_amd64.deb`，确认校验、APT 安装、页面重载与通道持久化。已安装首发包的用户请按[同版本重装说明](release.md#安装与升级)操作。
+本地重发测试包 SHA-256 为 `6b3df0942e64dc97a3c0c8dcd4dc0e134d87981939a73bb701aa49d03a0272b1`。Go 格式、vet、竞态测试、Prettier、生产构建、actionlint、包内版本和 Debian 版本排序检查通过。Debian 13 隔离升级测试从 HTTPS 测试源下载 `barenas_99.0.0-alpha.1_amd64.deb`，确认校验、APT 安装、页面重载与通道持久化。
 
 ### 发布条件与未验项
 
