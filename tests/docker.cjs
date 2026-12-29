@@ -40,7 +40,11 @@ async function main() {
         const dialog = page.getByRole("dialog");
         for (const name of ["/srv/data1", "/srv/data2"])
           await dialog.getByText(name, { exact: true }).click();
-        await dialog.getByLabel("最小剩余空间").fill("0");
+        await dialog
+          .getByRole("combobox", { name: "最小剩余空间", exact: true })
+          .click();
+        await page.getByRole("option", { name: "自定义" }).click();
+        await dialog.getByLabel("自定义 最小剩余空间").fill("0");
         await click("保存");
         await click("确认安装");
         await page

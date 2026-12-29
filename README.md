@@ -2,7 +2,7 @@
 
 用 WebUI 初始化和管理 Debian 13 家用 NAS。BareNAS 调用原生工具，配置保留在系统中。停止或卸载控制器后，仍可用 SSH 和原生命令维护服务。
 
-**当前测试包 [0.1.0-dev.36](docs/0.1.0/dev.36.md)** · [安装与升级](docs/0.1.0/release.md) · [开发台账](docs/0.1.0/ledger.md)
+**当前开发版本 [0.1.0-alpha.1](docs/0.1.0/alpha.1.md)** · [安装与升级](docs/0.1.0/release.md) · [开发台账](docs/0.1.0/ledger.md)
 
 首个 Alpha 尚未发布。当前版本仅供隔离测试，真实磁盘、断电保护和定时唤醒仍需[实机验收](docs/0.1.0/hardware.md)。
 
@@ -53,3 +53,5 @@ NODE_PATH="$HOME/.cache/barenas-test/node_modules" sh tests/smoke.sh
 ## 许可
 
 [GNU GPL v3](LICENSE)
+
+[OpenList 图标](https://github.com/OpenListTeam/Logo)由 @ubnm 设计、@meethuthu 高清重制、@cxw620 转换，取自 homarr-labs/dashboard-icons。图标单独适用 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)，仅限非商业使用。

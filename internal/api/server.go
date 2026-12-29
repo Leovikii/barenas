@@ -24,6 +24,8 @@ import (
 const Address = "[::]:80"
 
 type Server struct {
+	updates         updateCache
+	updateRevision  uint64
 	dir             string
 	files           fs.FS
 	mu              sync.Mutex
@@ -213,6 +215,10 @@ func (s *Server) handler() http.Handler {
 		s.mu.Unlock()
 		send(w, 200, v)
 	})
+	mux.HandleFunc("GET /update", s.updateStatus)
+	mux.HandleFunc("PUT /update", s.updateStatus)
+	mux.HandleFunc("POST /update/check", s.updateStatus)
+	mux.HandleFunc("POST /update/apply", s.applyUpdate)
 	mux.HandleFunc("GET /power", s.power)
 	mux.HandleFunc("POST /power", s.power)
 	mux.HandleFunc("GET /ups", s.ups)
@@ -283,11 +289,12 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	rc := http.NewResponseController(w)
 	var last time.Time
-	var storageRev uint64
+	var storageRev, updateRev uint64
 	var stage *string
 	for {
 		s.mu.Lock()
 		x, signal := s.sample, s.changed
+		nextUpdate := s.updateRevision
 		nextStorage := s.storageRevision
 		nextStage := s.dockerStage
 		valid := s.auth.Sessions[key(r)].After(time.Now())
@@ -305,6 +312,12 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 			if _, e := fmt.Fprintf(w, "event: docker.progress\ndata: %s\n\n", message); e != nil {
 				return
 			}
+		}
+		if nextUpdate != updateRev {
+			if _, e := fmt.Fprintf(w, "event: update.changed\ndata: %d\n\n", nextUpdate); e != nil {
+				return
+			}
+			updateRev = nextUpdate
 		}
 		if nextStorage != storageRev {
 			if _, e := fmt.Fprintf(w, "event: storage.updated\ndata: {\"revision\":%d}\n\n", nextStorage); e != nil {

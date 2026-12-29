@@ -7,6 +7,18 @@ import (
 	"testing"
 )
 
+func TestExclusiveInstallLock(t *testing.T) {
+	path := t.TempDir() + "/install.lock"
+	a, e := lockFile(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer a.Close()
+	if b, e := lockFile(path); e == nil {
+		b.Close()
+		t.Fatal("concurrent install allowed")
+	}
+}
 func TestFormatLayout(t *testing.T) {
 	d := Device{Name: "sda", Type: "disk", WWN: "0x500001234567abcd", Seq: 1, Size: 1 << 30, PartitionTable: "dos"}
 	p := Device{Name: "sda1", Parent: d.Name, Type: "part", FileSystem: "ntfs", UUID: "ABCD", Label: "Old Disk"}

@@ -273,7 +273,11 @@ async function main() {
       await click("＋ 新建合并");
       for (const path of ["/srv/data1", "/srv/data2"])
         await editor.getByText(path, { exact: true }).click();
-      await editor.getByLabel("最小剩余空间").fill("0");
+      await editor
+        .getByRole("combobox", { name: "最小剩余空间", exact: true })
+        .click();
+      await page.getByRole("option", { name: "自定义" }).click();
+      await editor.getByLabel("自定义 最小剩余空间").fill("0");
       await install("pool");
       await submit("保存");
       await dialog.waitFor({ state: "hidden" });

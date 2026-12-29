@@ -138,6 +138,7 @@ async function main() {
     for (const path of [
       "storage",
       "components",
+      "update?auto=1",
       "services",
       "maintenance",
       "logs?source=system",
@@ -150,6 +151,13 @@ async function main() {
       "shares",
     ])
       assert.equal((await fetch(url + "/api/v1/" + path)).status, 401);
+    for (const path of ["update/apply", "update/check"]) {
+      const res = await fetch(url + "/api/v1/" + path, {
+        method: "POST",
+        headers: { Origin: url },
+      });
+      assert.equal(res.status, 401);
+    }
     const password = crypto.randomUUID();
     browser = await chromium.launch();
     const blocked = await browser.newPage({ locale: "en-US" });
@@ -286,6 +294,40 @@ async function main() {
     }
     await page.getByLabel("关闭引导").click();
     await page.getByRole("button", { name: "系统设置", exact: true }).click();
+    await page.getByText("关于", { exact: true }).waitFor();
+    assert.equal(
+      await page.getByRole("link", { name: "GitHub" }).getAttribute("href"),
+      "https://github.com/Leovikii/barenas",
+    );
+    const previewSwitch = page.getByRole("switch", { name: "包含预览版" });
+    await previewSwitch.press("Space");
+    await page.locator("#previews:checked").waitFor({ state: "attached" });
+    await page.route("**/api/v1/update/check", (r) =>
+      r.fulfill({
+        json: {
+          version: "0.2.0-beta.1",
+          summary: "Test release",
+          includePrerelease: true,
+          checked: true,
+          result: { Version: "", Error: "" },
+        },
+      }),
+    );
+    await page.getByRole("button", { name: "检查更新" }).click();
+    await page.getByRole("button", { name: "更新", exact: true }).click();
+    await page.getByRole("dialog", { name: "确认更新" }).waitFor();
+    await page.route("**/api/v1/update/apply", (r) => {
+      assert.deepEqual(r.request().postDataJSON(), { version: "0.2.0-beta.1" });
+      return r.fulfill({
+        status: 409,
+        json: { error: "更新包 SHA-256 校验失败" },
+      });
+    });
+    await page.getByRole("button", { name: "确认更新" }).click();
+    await page.getByText("更新包 SHA-256 校验失败").waitFor();
+    await page.getByRole("button", { name: "更新", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
     const choices = page.getByRole("checkbox");
     await choices.first().waitFor();
     assert.equal(await choices.count(), 5);
@@ -301,10 +343,13 @@ async function main() {
       .nth(1);
     await detail.scrollIntoViewIfNeeded();
     await page.waitForTimeout(250);
+    const left = page.locator(".general .card-grid > :first-child");
+    const leftHeight = (await left.boundingBox()).height;
     const boxBefore = await choices.nth(1).boundingBox();
     await detail.locator("svg").click();
     await page.waitForTimeout(250);
     assert(Math.abs((await choices.nth(1).boundingBox()).y - boxBefore.y) <= 1);
+    assert.equal((await left.boundingBox()).height, leftHeight);
     assert.equal(await detail.getAttribute("aria-expanded"), "true");
     assert(!(await choices.nth(1).isChecked()));
     await detail.press("Space");
@@ -380,6 +425,10 @@ async function main() {
     await en.getByRole("tab", { name: "General" }).waitFor();
     await page.getByText(/^温度 /).waitFor();
     await en.setViewportSize({ width: 375, height: 760 });
+    await en.getByRole("button", { name: "Check for updates" }).waitFor();
+    await en
+      .getByRole("switch", { name: "Include prereleases" })
+      .waitFor({ state: "attached" });
     await en.getByRole("checkbox", { name: "Docker" }).check();
     await en.getByRole("checkbox", { name: "Core components" }).waitFor();
     await en.getByRole("button", { name: "Apply", exact: true }).click();
@@ -603,6 +652,15 @@ async function main() {
       ),
     );
     await page.screenshot({ path: "build/mobile.png", fullPage: true });
+    await page.setViewportSize({ width: 1280, height: 760 });
+    await page.route("**/api/v1/storage", (r) => r.fulfill({ json: [] }));
+    await visit("存储管理");
+    const empty = page.getByText("未发现物理磁盘");
+    await empty.waitFor();
+    assert(!(await empty.evaluate((el) => !!el.closest(".card-grid"))));
+    await page.unroute("**/api/v1/storage");
+    await visit("总览");
+    await page.setViewportSize({ width: 375, height: 760 });
     let indirect = false;
     await page.route("**/api/v1/storage", (route) =>
       route.fulfill({
@@ -1065,8 +1123,11 @@ async function main() {
     assert(await button("应用").isDisabled());
     await page.getByLabel("空闲时间（分钟）").fill("0");
     assert(await button("应用").isDisabled());
+    await page.getByLabel("空闲时间（分钟）").fill("");
+    await page.getByText(/请输入数值/).waitFor();
     const idleSwitch = page.getByRole("switch", { name: "自动休眠" });
     await idleSwitch.press("Space");
+    assert.equal(await page.getByText(/请输入数值/).count(), 0);
     assert(await button("应用").isEnabled());
     await idleSwitch.press("Space");
     await page.getByLabel("空闲时间（分钟）").fill("35");
@@ -1094,6 +1155,14 @@ async function main() {
     const times = page.locator("input[type=time]");
     await times.first().waitFor();
     assert.equal(await times.count(), 3);
+    await page.setViewportSize({ width: 1280, height: 760 });
+    await page.waitForTimeout(200);
+    assert.equal(
+      await page
+        .locator(".weekdays label")
+        .evaluateAll((labels) => new Set(labels.map((x) => x.offsetTop)).size),
+      1,
+    );
     assert.equal(
       await page
         .locator(".weekdays label")
@@ -1131,7 +1200,16 @@ async function main() {
         .count(),
       2,
     );
-    await page.getByLabel("连续空闲（分钟）").fill("45");
+    await page
+      .getByRole("combobox", { name: "连续空闲（分钟）", exact: true })
+      .click();
+    await page.getByRole("option", { name: "自定义" }).click();
+    await page.getByLabel("自定义 连续空闲（分钟）").fill("5");
+    await page.getByRole("combobox", { name: "检查间隔（分钟）" }).click();
+    await page.getByRole("option", { name: "10 分钟", exact: true }).click();
+    await page.getByText("检查间隔不能超过连续空闲时间").waitFor();
+    assert(await button("应用").isDisabled());
+    await page.getByLabel("自定义 连续空闲（分钟）").fill("45");
     await page.getByRole("switch", { name: "保持开机至重启" }).press("Space");
     await button("应用").click();
     await button("应用").waitFor({ state: "hidden" });

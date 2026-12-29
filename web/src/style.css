@@ -451,6 +451,13 @@ nav small {
 html {
   scroll-padding-top: 200px;
 }
+.general .card-grid {
+  align-items: start;
+}
+.general .language + .setting-line {
+  border-top: 1px solid var(--mantine-color-dark-5);
+}
+[data-update="true"]::after,
 [data-dirty="true"]::after {
   content: "";
   display: inline-block;
@@ -508,6 +515,20 @@ html {
 }
 .schedule:disabled {
   opacity: 0.6;
+}
+.weekdays .mantine-Chip-root {
+  display: flex;
+}
+@media (min-width: 600px) {
+  .schedule .weekdays {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+  .weekdays .mantine-Chip-label {
+    width: 100%;
+    justify-content: center;
+    padding-inline: 2px;
+  }
 }
 .weekdays {
   display: flex;

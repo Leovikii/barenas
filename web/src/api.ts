@@ -54,7 +54,7 @@ export async function call(
     },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(
-      path === "components" && method === "POST"
+      (path === "components" || path === "update/apply") && method === "POST"
         ? 635000
         : path.startsWith("docker") && method === "POST"
           ? 330000

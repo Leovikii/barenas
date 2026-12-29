@@ -291,7 +291,7 @@ async function main() {
       await page.getByRole("tab", { name: "定时开关机" }).click();
       const auto = page.getByRole("switch", { name: "自动关机", exact: true });
       if (await auto.isEnabled()) {
-        await auto.click();
+        await auto.press("Space");
         if (await page.getByText(/做种/).count()) throw Error("seeding switch");
         await apply();
         await page.keyboard.press("Escape");
@@ -335,7 +335,7 @@ async function main() {
         await stale("disable-auto", before.AutoRevision);
         const held = await power();
         if (!held.Auto || !held.Hold) throw Error("stale disable removed hold");
-        await auto.click();
+        await auto.press("Space");
         await apply();
         await stale("auto", held.AutoRevision);
         const disabled = await power();
