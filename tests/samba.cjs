@@ -54,11 +54,53 @@ async function main() {
       await page.waitForTimeout(200);
       assert.equal(requests, 0);
       console.log("PASS no requests on share tab changes");
+      const peer = await browser.newPage({ locale: "zh-CN" });
+      await peer.goto(url);
+      await peer.getByLabel("用户名").fill("test");
+      await peer.locator("input[type=password]").fill(password);
+      await peer.getByRole("button", { name: "登录", exact: true }).click();
+      await peer.getByRole("button", { name: "文件共享", exact: true }).click();
+      await peer.getByRole("tab", { name: "用户" }).click();
+      const create = peer.getByRole("button", { name: "＋ 新建用户" });
+      await create.waitFor();
+      // Hold a real snapshot while the first session commits a newer revision.
+      const held = Promise.withResolvers();
+      await peer.route(
+        "**/api/v1/shares",
+        async (route) => {
+          const response = await route.fetch();
+          held.resolve(() => route.fulfill({ response }));
+        },
+        { times: 1 },
+      );
+      await peer.getByRole("button", { name: "刷新", exact: true }).click();
+      const release = await held.promise;
+      await create.click();
+      const draft = peer.getByRole("dialog").getByLabel("用户名");
+      await draft.fill("draft");
       for (const username of ["writer", "reader", "outsider", "co-writer"]) {
         await click("＋ 新建用户");
         await page.getByLabel("用户名").fill(username);
         await page.locator("input[type=password]").fill(password);
         await apply("应用");
+        if (username === "writer") {
+          const conflict = peer.getByText("配置已变化，请重新打开");
+          try {
+            await conflict.waitFor({ timeout: 15000 });
+          } finally {
+            await release();
+          }
+          await peer.waitForLoadState("networkidle");
+          assert(await conflict.isVisible());
+          assert.equal(await draft.inputValue(), "draft");
+          await peer.getByRole("button", { name: "取消", exact: true }).click();
+          await peer.getByText("writer", { exact: true }).waitFor();
+        }
+        if (username === "reader") {
+          await peer.getByText("reader", { exact: true }).waitFor();
+          await peer.close();
+          console.log("PASS two-session updates and stale share response");
+        }
       }
       const outsider = page
         .locator(".mantine-Paper-root")

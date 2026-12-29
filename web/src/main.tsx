@@ -64,6 +64,7 @@ import {
   call,
   queries,
   refreshStorage,
+  syncStorage,
   snapshot,
   Failure,
   type Snapshot,
@@ -623,13 +624,13 @@ function Dashboard({ user }: { user: string }) {
       "update.changed",
       () => void queries.invalidateQueries({ queryKey: ["update"] }),
     );
-    events.addEventListener("storage.updated", refreshStorage);
+    events.addEventListener("storage.updated", syncStorage);
     events.addEventListener("docker.progress", (event) =>
       setDockerStage(event.data),
     );
     events.onopen = () => {
       setDockerStage("");
-      refreshStorage();
+      void syncStorage();
       connect(true);
     };
     events.onerror = async () => {
