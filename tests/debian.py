@@ -357,10 +357,14 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                         traceback.print_tb(error.__traceback__)
                         print("qBittorrent fixture failed",type(error).__name__,flush=True)
             send("""for port in 8080 5244 9898 5001; do for i in $(seq 1 120); do (echo >/dev/tcp/127.0.0.1/$port) 2>/dev/null && break; sleep 2; done; (echo >/dev/tcp/127.0.0.1/$port); echo listening-$port; done""")
-            send("docker compose exec -T dockge test -f /opt/docker/qbittorrent/compose.yml")
+            # Compose must not consume the following commands from the serial console.
+            send("docker compose exec -T dockge test -f /opt/docker/qbittorrent/compose.yml </dev/null; echo dockge-mount-ok")
+            wait(b"dockge-mount-ok")
             for app in ("qbittorrent", "openlist", "peerbanhelper", "dockge"):
                 send(f"cd /opt/docker/{app}; docker compose ls | grep -F /opt/docker/{app}/compose.yml; docker compose ps")
                 send("""id=$(docker compose ps --status running -q); count=$(docker inspect --format '{{.RestartCount}}' "$id"); echo restarts=$count; if test "$count" != 0; then docker logs "$id" 2>&1 | grep -Ei 'error|exception|fatal|killed|restart|out of memory' | grep -Eiv 'password|secret|token|key' | tail -12; exit 1; fi""")
+                send("echo restart-check-ok")
+                wait(b"restart-check-ok")
             send("echo apps-ok")
             wait(b"apps-ok")
             assert not qbit_failed

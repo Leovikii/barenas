@@ -133,7 +133,7 @@ W22 · Codex · 进行中。`0.1.0-dev.*` 开发测试版阶段已于 [dev.36](d
 
 ## 本地验收记录
 
-2026-12-29，Codex。基于 `265272e` 的未提交工作区。Debian 13.7 amd64 WSL，Go 1.27.5、Node 24.22.3、Prettier 3.10.3、Playwright Chromium 161.0.8219.4。QEMU 使用 Debian 13 nocloud 快照、虚拟磁盘和隔离网络。CLI 与 WebUI 版本为 `0.1.0-alpha.1`。
+2026-12-29，Codex。代码基线 `265272e`，Alpha 功能见 `2665b03`。Debian 13.7 amd64 WSL，Go 1.27.5、Node 24.22.3、Prettier 3.10.3、Playwright Chromium 161.0.8219.4。QEMU 使用 Debian 13 nocloud 快照、虚拟磁盘和隔离网络。CLI 与 WebUI 版本为 `0.1.0-alpha.1`。
 
 本地包 `barenas_0.1.0~alpha.1_amd64.deb` 共 11,753,180 字节，SHA-256 为 `f4bd429703eb8e10ab43c009405d05b13687761a1d5dc91c2a844359c57bb246`。以下隔离验证均使用该包及其构建产物。初装与重装用同一包，不引入旧版分支。
 
@@ -143,7 +143,7 @@ W22 · Codex · 进行中。`0.1.0-dev.*` 开发测试版阶段已于 [dev.36](d
 | A1–A7 | `tests/smoke.sh` 通过 375/1280 px、中英文、键鼠、双浏览器、固定端口、管理员建号与撤销、SSE、冲突、草稿和重启。检查空态不在双列网格内、禁用态错误消失、时间联动校验、RTC 宽屏单行、展开组件时左列高度不变、更新开关及弹窗。模拟版本和校验失败，核对仅提交版本号。 |
 | A7 性能 | 正常与减少动效 P95 为 17.3/17.2 ms，均无长任务和超过 25 ms 的帧。双客户端 CPU 0 tick、RSS 37003 页、回环 2444 字节。dev.36 对照 17.3/17.2 ms、0 tick、36528 页、2779 字节。单次采样，仅作参考。新增登录后检查，成功后 24 小时内复用内存结果，无定时轮询。 |
 | A8 | `tests/storage.sh` 通过 NVMe 正常及告警、SATA SMART、模拟待机缓存、XFS/ext4 格式化及重建、挂载失败回滚、合池增删改、缺盘恢复与卸载后文件校验。VM_FAULTS 复测并发令牌隔离、分区与格式化中断、不自动重试、fstab 引用保护及断开请求后的恢复均通过。 |
-| A9 | `tests/debian.py` 配合 Samba 本地仓库通过原生用户发现、访客权限、缺盘保护、独立运行与重装。`tests/docker.sh` 通过端口与挂载冲突、拉取失败、socket 隔离、原生容器重发现及重装后 Compose 文件校验。VM_SSH 验证控制器卸载后可用 SSH 拉取和重建 Compose，重装后自动发现。四个缓存镜像均部署成功，qBittorrent 完成跨盘分类下载并校验摘要。`tests/qbit-local.sh` 使用自建数据验证重启续传、16 KiB 做种回读、磁盘满后保留缓存与恢复到空目录。首次运行发现 PeerBanHelper 重启计数异常，待复测。 |
+| A9 | `tests/debian.py` 配合 Samba 本地仓库通过原生用户发现、访客权限、缺盘保护、独立运行与重装。`tests/docker.sh` 通过端口与挂载冲突、拉取失败、socket 隔离、原生容器重发现及重装后 Compose 文件校验。VM_SSH 验证控制器卸载后可用 SSH 拉取和重建 Compose，重装后自动发现。四个缓存镜像均部署成功，qBittorrent 完成跨盘分类下载并校验摘要。`tests/qbit-local.sh` 使用自建数据验证重启续传、16 KiB 做种回读、磁盘满后保留缓存与恢复到空目录。首次运行 PeerBanHelper 重启计数异常。合池与独立盘模式复测均通过。Dockge 检查隔离标准输入并逐项等待串口回执后，独立盘全自动复测四个容器重启计数均为零，卸载后原生服务检查通过。首次重启原因未确认。 |
 | A10 | `tests/auto-policy.sh`、`tests/ups-policy.sh` 和 `tests/nut.sh` 通过模拟断电、恢复、阈值、跨日、维护保护与 RTC 冲突。`tests/ups.sh` 通过双会话策略冲突、过期 WWN、APT 失败、日志脱敏与并发限制、重启及卸载后模拟 FSD。WOL 仅验证不支持状态。 |
 | A11 与自更新 | `tests/debian.py` 通过初装、CLI 未授权拒绝、端口冲突恢复、卸载重装与状态校验。占用安装锁时助手拒绝启动任务，断网时独立任务拒绝更新，原二进制摘要不变。单测覆盖通道、排序、冷却、域名、摘要、错误包及锁互斥。在无外网的 QEMU 快照内，`sh tests/update.sh <镜像> <本地包>` 用同源临时构建和来宾机内 HTTPS 测试源验证升级至 99.0.0-alpha.1。检查通道切换、助手独立查询、摘要、APT 安装、服务重启、已登录页面自动重载和版本回读均通过。未使用线上 Release。 |
 
@@ -151,7 +151,7 @@ W22 · Codex · 进行中。`0.1.0-dev.*` 开发测试版阶段已于 [dev.36](d
 
 ### 发布条件与未验项
 
-- 远端规则 `30754956` 和 `30754958` 已启用。main 仅通过同步的 PR 和 GitHub Actions 的 `checks` 合并，零人工批准，Squash 合并。版本标签禁止改写和删除。release 环境由 Leovikii 单独放行。工作流通过 actionlint 1.7.12，未推送或在线运行。
+- 远端规则 `30754956` 和 `30754958` 已启用。main 仅通过同步的 PR 和 GitHub Actions 的 `checks` 合并，零人工批准，Squash 合并。版本标签禁止改写和删除。release 环境由 Leovikii 单独放行。工作流通过 actionlint 1.7.12。[PR #1 首轮 CI](https://github.com/Leovikii/barenas/actions/runs/52432069601) 的 go、package 和 checks 均通过。托管运行器未通过用户命名空间探测，跳过浏览器步骤，浏览器回归在本地隔离环境完成。CD 需 main 合并后验证。
 - 现场核查稳定版并固定 Actions 提交。checkout 7.0.1、setup-go 7.1.0、setup-node 7.2.0、cache 6.1.0、upload-artifact 7.0.2、download-artifact 8.0.2。CI 使用 Go 1.27.5、Node 26.15.1。
 - [OpenList 原图](https://github.com/OpenListTeam/Logo)按确认继续使用。README 和包内 copyright 单列作者及 CC BY-NC-SA 4.0 非商业限制，未取得额外商业授权。
 - main 构建后须按 V04 对原包重新验收。物理盘功耗与停转、实体 UPS、RTC 与 WOL、可信局域网多设备和完整硬件性能证据仍缺，见 [实机清单](hardware.md)。R01 未执行。
