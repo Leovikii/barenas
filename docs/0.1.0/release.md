@@ -14,8 +14,6 @@ sudo barenas status
 
 本地隔离测试包的摘要和复测范围见[本地验收记录](alpha.1.md#本地验收记录)。从同一次官方 Release 下载原名安装包和 `SHA256SUMS`，保存在同一目录。只有 Debian 包内的 `Version` 字段使用 `0.1.0~alpha.1`，确保 APT 将预览版排在正式版之前。
 
-已安装首发 Alpha.1 的用户不会收到同版本更新提示。请下载重发版的两个文件，执行 `sha256sum -c SHA256SUMS && sudo apt install --reinstall ./barenas_0.1.0-alpha.1_amd64.deb`，以便后续识别预览版更新。
-
 在「系统设置 → 常规设置 → 关于」可手动检查更新。登录打开网页时静默检查，服务运行期间成功结果缓存 24 小时。默认仅检查正式版，「包含预览版」即时保存。确认更新后由一次性任务复核官方 Release、SHA-256、包名、架构和版本，再通过 APT 安装。管理服务短暂重启，网页核对新版本后重新加载。更新失败时检查 `journalctl -u barenas-apt.service`。请先保存草稿。
 
 服务以普通账号运行，状态目录为 `/var/lib/barenas`。root、服务账号与 `barenas` 组可使用本机控制接口。仅将有权重置管理员的用户加入该组。
