@@ -1,3 +1,4 @@
+import { PresetNumber, limits } from "./PresetNumber";
 import { IconNetwork, IconClock, IconPower } from "@tabler/icons-react";
 import { CardGrid, LoadingState, EmptyState } from "./feedback";
 import { useAction } from "./Components";
@@ -8,7 +9,6 @@ import {
   Alert,
   Button,
   Group,
-  NumberInput,
   Paper,
   Stack,
   Tabs,
@@ -354,35 +354,25 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
                 onChange={(e) => adjust({ Until: e.currentTarget.value })}
               />
 
-              <NumberInput
-                step={10}
-                min={5}
-                max={1440}
-                allowNegative={false}
-                allowDecimal={false}
+              <PresetNumber
+                kind="Shutdown"
+                disabled={disabled || !enabled}
                 label={t("连续空闲（分钟）")}
-                value={plan.Idle || ""}
-                onChange={(v) =>
-                  Number.isFinite(Number(v)) &&
-                  adjust({ Idle: v === "" ? NaN : Number(v) })
-                }
+                inputLabel={t("自定义") + " " + t("连续空闲（分钟）")}
+                value={plan.Idle}
+                onChange={(Idle) => adjust({ Idle })}
               />
-              <NumberInput
-                step={10}
-                min={1}
-                max={60}
+              <PresetNumber
+                kind="Interval"
+                disabled={disabled || !enabled}
+                label={t("检查间隔（分钟）")}
+                inputLabel={t("自定义") + " " + t("检查间隔（分钟）")}
+                value={plan.Interval}
+                onChange={(Interval) => adjust({ Interval })}
                 error={
                   plan.Interval > plan.Idle
                     ? t("检查间隔不能超过连续空闲时间")
                     : undefined
-                }
-                allowNegative={false}
-                allowDecimal={false}
-                label={t("检查间隔（分钟）")}
-                value={plan.Interval || ""}
-                onChange={(v) =>
-                  Number.isFinite(Number(v)) &&
-                  adjust({ Interval: v === "" ? NaN : Number(v) })
                 }
               />
             </SimpleGrid>
@@ -414,7 +404,7 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
             {t("定时唤醒（RTC）")}
           </b>
           <fieldset className="schedule" disabled={disabled || !enabled}>
-            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+            <Stack gap="sm">
               <TextInput
                 type="time"
                 onClick={pickTime}
@@ -448,7 +438,7 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
                   })}
                 </div>
               </div>
-            </SimpleGrid>
+            </Stack>
             {enabled && !plan.Days && (
               <Text size="sm" c="yellow">
                 {t("请至少选择一天")}
@@ -481,6 +471,8 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
                     !plan.Until ||
                     !plan.WakeTime ||
                     plan.Idle < 5 ||
+                    plan.Idle > limits.Shutdown ||
+                    plan.Interval > limits.Interval ||
                     plan.Interval > plan.Idle ||
                     plan.Interval < 1)) ||
                 (enabled &&

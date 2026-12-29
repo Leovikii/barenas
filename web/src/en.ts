@@ -1,4 +1,38 @@
 export const en = {
+  关于: "About",
+  软件更新: "Software update",
+  "正在更新并重启服务…": "Updating and restarting…",
+  "正在检查更新…": "Checking for updates…",
+  发现新版本: "Update available",
+  当前已是最新版本: "Up to date",
+  尚未检查: "Not checked",
+  检查更新: "Check for updates",
+  预览版: "Preview",
+  正式版: "Stable",
+  包含预览版: "Include prereleases",
+  更新: "Update",
+  确认更新: "Confirm update",
+  "从官方 GitHub Release 下载并验证 SHA-256。BareNAS 将短暂重启，原生服务继续运行。":
+    "Download from the official GitHub Release and verify SHA-256. BareNAS will restart briefly. Native services will keep running.",
+  "无法确认更新结果，请刷新": "Could not confirm the update. Refresh to check.",
+  "无法检查更新，请检查网络或 GitHub 请求限额":
+    "Check your network or the GitHub rate limit.",
+  "更新设置无效，请检查配置文件":
+    "Invalid update settings. Check the configuration file.",
+  "更新设置已变化，请刷新": "Update preferences changed. Refresh and retry.",
+  无法保存更新设置: "Could not save update settings.",
+  "更新版本已变化，请重新检查": "The available version changed. Check again.",
+  无效的更新版本: "Invalid update version.",
+  "更新失败，请检查 barenas-apt.service 日志":
+    "Update failed. Check the barenas-apt.service journal.",
+  无法核实官方发布版本: "Cannot verify the official release.",
+  无法创建更新目录: "Cannot create the update directory.",
+  下载校验文件失败: "Checksum download failed.",
+  无法创建更新文件: "Cannot create the update file.",
+  下载更新包失败: "Package download failed.",
+  "更新包 SHA-256 校验失败": "Package SHA-256 mismatch.",
+  "更新包名称、架构或版本校验失败":
+    "Invalid package name, architecture or version.",
   "可复用本机普通用户，新用户仅用于文件共享":
     "Use an existing local account or create a sharing-only user.",
   "共享名限 1–32 位英文字母、数字、下划线或短横线，以字母或数字开头，不能用 global、homes、printers":

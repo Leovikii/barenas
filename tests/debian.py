@@ -20,6 +20,7 @@ faults = len(deps)==1 and deps[0].name=="storage.tar" and os.environ.get("VM_FAU
 sata = len(deps)==1 and deps[0].name=="storage.tar" and os.environ.get("VM_SATA")
 presets = os.environ.get("VM_PRESETS") if docker_only else None
 remote = docker_only and not presets and os.environ.get("VM_SSH")
+update = os.environ.get("VM_UPDATE")
 assert image.is_file() and package.is_file()
 payload = tempfile.NamedTemporaryFile()
 first_size = payload.write(previous.read_bytes())
@@ -35,6 +36,10 @@ args = [
     "-device", "virtio-blk-pci,drive=osdisk,bootindex=1",
     "-drive", f"file={payload.name},format=raw,if=virtio,readonly=on",
 ]
+if update:
+    if deps or socket.if_nameindex() != [(1, "lo")]:
+        raise RuntimeError("Run update tests in a loopback-only namespace without extra disks")
+    args[args.index("-nic")+1] = "user,model=virtio-net-pci,restrict=on,hostfwd=tcp:127.0.0.1:80-:80"
 if deps:
     args.remove("-no-reboot")
     if socket.if_nameindex() != [(1,"lo")]:
@@ -155,6 +160,26 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
         send("! runuser -u nobody -- barenas status || exit 1")
         send("echo first-install-ok")
         wait(b"first-install-ok")
+        if update:
+            network()
+            # The test trust root and HTTPS fixture live only inside this disposable guest.
+            send("cd /tmp; echo '127.0.0.1 api.github.com github.com' >> /etc/hosts")
+            send("openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj /CN=fixture -addext 'subjectAltName=DNS:api.github.com,DNS:github.com' -keyout fixture.key -out fixture.crt")
+            send("cat fixture.crt >>/etc/ssl/certs/ca-certificates.crt")
+            send(r"""v=$(dpkg-deb -f next.deb Version); pkg=barenas_${v}_amd64.deb; tag=${v/\~/-}; base=Leovikii/barenas/releases; assets=$base/download/$tag; mkdir -p $assets repos/$base/tags""")
+            send("mv next.deb $assets/$pkg; (cd $assets; sha256sum $pkg > SHA256SUMS)")
+            send("""printf '{"tag_name":"%s","prerelease":true,"assets":[{"name":"%s"},{"name":"SHA256SUMS"}]}' "$tag" "$pkg" >repos/$base/tags/$tag; printf '[%s]' "$(cat repos/$base/tags/$tag)" >repos/$base/index.html""")
+            send("""python3 -c 'import http.server as h,ssl; s=h.ThreadingHTTPServer(("127.0.0.1",443),h.SimpleHTTPRequestHandler); c=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain("fixture.crt","fixture.key"); s.socket=c.wrap_socket(s.socket,server_side=True); s.serve_forever()' >/tmp/fixture.log 2>&1 &""")
+            send("sleep 1; systemctl restart barenas; echo release-ready-ok")
+            wait(b"release-ready-ok")
+            try:
+                subprocess.run(["node", "tests/update.cjs"], check=True, timeout=240)
+            finally:
+                send("cat /tmp/fixture.log; journalctl -u barenas-apt.service -n 15; echo update-log-ok")
+                wait(b"update-log-ok")
+            send("""test "$(barenas version)" = "$tag"; test "$(dpkg-query -W -f='${Version}' barenas)" = "$v"; grep -q '"Error":""' /run/barenas-update.json; echo self-update-ok""")
+            wait(b"self-update-ok")
+            sys.exit(0)
         send("sha256sum /var/lib/barenas/*.json > /tmp/state")
         if ups_only:
             import base64
@@ -173,6 +198,12 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
         if not deps:
             send("test $(stat -c %a /opt/docker) = 700; echo docker-permissions-ok")
             wait(b"docker-permissions-ok")
+            # No NIC. A locked installer must refuse before launching the task.
+            request = """perl -MIO::Socket::UNIX -e '$s=IO::Socket::UNIX->new(Peer=>"/run/barenas-helper.sock") or die; print $s q({"SelfUpdate":"99.0.0"}); $r=<$s>; die unless $r =~ /"error":"[^"]+"/; print $r'"""
+            send("sha256sum /usr/bin/barenas >/tmp/binary; flock /run/barenas-storage.lock " + request)
+            send("test ! -e /run/barenas-update.json; " + request)
+            send("""grep -q '"Version":"99.0.0"' /run/barenas-update.json; sha256sum -c /tmp/binary; systemctl is-active barenas; echo update-refused-ok""")
+            wait(b"update-refused-ok")
             send("""systemctl stop barenas; perl -MIO::Socket::INET -e 'my $s=IO::Socket::INET->new(LocalAddr=>"127.0.0.1",LocalPort=>80,Listen=>1) or die; print "busy\\n"; sleep 90' & owner=$!""")
             send("""for i in $(seq 1 30); do grep -q '0100007F:0050 ' /proc/net/tcp && break; sleep 0.2; done; grep -q '0100007F:0050 ' /proc/net/tcp""")
             send("""if systemctl start barenas; then exit 1; fi; ! barenas status || exit 1; sha256sum -c /tmp/state""")
@@ -326,7 +357,20 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                         traceback.print_tb(error.__traceback__)
                         print("qBittorrent fixture failed",type(error).__name__,flush=True)
             send("""for port in 8080 5244 9898 5001; do for i in $(seq 1 120); do (echo >/dev/tcp/127.0.0.1/$port) 2>/dev/null && break; sleep 2; done; (echo >/dev/tcp/127.0.0.1/$port); echo listening-$port; done""")
-            send("""docker compose exec -T dockge test -f /opt/docker/qbittorrent/compose.yml; for p in qbittorrent openlist peerbanhelper dockge; do cd /opt/docker/$p; docker compose ls | grep -F /opt/docker/$p/compose.yml; docker compose ps; test "$(docker inspect --format '{{.RestartCount}}' $(docker compose ps --status running -q))" = 0; done; echo apps-ok""")
+            # Compose must not consume the following commands from the serial console.
+            send("docker compose exec -T dockge test -f /opt/docker/qbittorrent/compose.yml </dev/null; echo dockge-mount-ok")
+            wait(b"dockge-mount-ok")
+            for app in ("qbittorrent", "openlist", "peerbanhelper", "dockge"):
+                send(f"cd /opt/docker/{app}; docker compose ls | grep -F /opt/docker/{app}/compose.yml; docker compose ps")
+                send("""id=$(docker compose ps --status running -q); count=$(docker inspect --format '{{.RestartCount}}' "$id"); echo restarts=$count""")
+                send("""if test "$count" != 0; then
+                    docker events --since 0 --until "$(date +%s)" --filter "container=$id" --filter event=oom --filter event=die --format '{{.Time}} {{.Action}} {{index .Actor.Attributes "exitCode"}}'
+                    docker logs "$id" 2>&1 | grep -Ei '^#.*(SIG[A-Z]+|JRE version|problematic frame)|^# [CJjV] |error|fatal|killed|restart|out of memory' | grep -Eiv 'password|secret|token|key' | tail -12
+                    exit 1
+                fi""")
+                send("echo restart-check-ok")
+                wait(b"restart-check-ok")
+            send("echo apps-ok")
             wait(b"apps-ok")
             assert not qbit_failed
             send("systemctl start barenas; echo controller-ok")

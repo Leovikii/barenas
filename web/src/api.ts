@@ -1,4 +1,4 @@
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, type QueryFilters } from "@tanstack/react-query";
 
 export const queries = new QueryClient({
   defaultOptions: {
@@ -11,11 +11,17 @@ export const queries = new QueryClient({
     },
   },
 });
+const storageSnapshots: QueryFilters = {
+  queryKey: ["storage"],
+  predicate: (q) => q.queryKey[1] !== "health",
+};
+export function syncStorage() {
+  // Replace even the first read and let callers await its replacement.
+  void queries.cancelQueries(storageSnapshots, { silent: true });
+  return refreshStorage();
+}
 export function refreshStorage() {
-  return queries.invalidateQueries(
-    { queryKey: ["storage"], predicate: (q) => q.queryKey[1] !== "health" },
-    { cancelRefetch: false },
-  );
+  return queries.invalidateQueries(storageSnapshots, { cancelRefetch: false });
 }
 
 export type Snapshot = {
@@ -54,7 +60,7 @@ export async function call(
     },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(
-      path === "components" && method === "POST"
+      (path === "components" || path === "update/apply") && method === "POST"
         ? 635000
         : path.startsWith("docker") && method === "POST"
           ? 330000

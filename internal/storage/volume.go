@@ -186,7 +186,10 @@ func exclusive(path string) error {
 }
 
 func Lock() (*os.File, error) {
-	lock, err := os.OpenFile("/run/barenas-storage.lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	return lockFile("/run/barenas-storage.lock")
+}
+func lockFile(path string) (*os.File, error) {
+	lock, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return nil, errors.New("无法锁定存储配置")
 	}

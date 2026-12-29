@@ -7,6 +7,7 @@ import (
 	"barenas/internal/power"
 	"barenas/internal/samba"
 	"barenas/internal/storage"
+	"barenas/internal/update"
 	"barenas/internal/ups"
 	"context"
 	"encoding/json"
@@ -17,10 +18,19 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "self-update" {
+		ctx, cancel := context.WithTimeout(context.Background(), 590*time.Second)
+		defer cancel()
+		if !update.Worker(ctx, os.Args[2]) {
+			os.Exit(1)
+		}
+		return
+	}
 
 	var request struct {
 		storage.Check
 		Components *native.Selection
+		SelfUpdate *string
 		Logs       *maintenance.Request
 		Power      *power.Request
 		Operation  *storage.Operation
@@ -37,20 +47,24 @@ func main() {
 	if request.Docker != nil {
 		timeout = 300 * time.Second
 	}
-	if request.Components != nil {
+	if request.Components != nil || request.SelfUpdate != nil {
 		timeout = 600 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	var result any
-	if request.Components != nil {
+	if request.Components != nil || request.SelfUpdate != nil {
 		var state storage.Result
 		lock, err := storage.Lock()
 		if err != nil {
 			state.Error = err.Error()
 		} else {
 			defer lock.Close()
-			state.Error = install(ctx, *request.Components)
+			if request.SelfUpdate != nil {
+				state.Error = update.Start(ctx, *request.SelfUpdate)
+			} else {
+				state.Error = install(ctx, *request.Components)
+			}
 		}
 		result = state
 	} else if request.Logs != nil {

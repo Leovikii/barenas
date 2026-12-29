@@ -6,16 +6,28 @@ const options = {
   Delay: [60, 180, 300, 600],
   Charge: [15, 20, 30, 50],
   Runtime: [180, 300, 600, 900],
+  Shutdown: [15, 30, 60, 120],
+  Interval: [1, 5, 10, 15],
+  Minimum: [4, 10, 50, 100],
   Idle: [10, 20, 30, 60],
 };
 type Kind = keyof typeof options;
-export const limits = { Delay: 86400, Charge: 100, Runtime: 86400, Idle: 1440 };
+export const limits = {
+  Shutdown: 1440,
+  Interval: 60,
+  Minimum: 1048576,
+  Delay: 86400,
+  Charge: 100,
+  Runtime: 86400,
+  Idle: 1440,
+};
 export function PresetNumber({
   kind,
   label,
   inputLabel,
   value,
   disabled,
+  error,
   onChange,
 }: {
   kind: Kind;
@@ -23,16 +35,19 @@ export function PresetNumber({
   inputLabel: string;
   value: number;
   disabled: boolean;
+  error?: string;
   onChange: (n: number) => void;
 }) {
   const { t } = useLocale();
   const [custom, setCustom] = useState(false);
   const preset = options[kind];
   const manual = custom || !preset.includes(value);
+  const min = kind === "Minimum" ? 0 : kind === "Shutdown" ? 5 : 1;
   const max = limits[kind];
   return (
     <>
       <Select
+        error={!manual && !disabled ? error : undefined}
         label={label}
         disabled={disabled}
         allowDeselect={false}
@@ -41,9 +56,13 @@ export function PresetNumber({
           ...preset.map((n) => ({
             value: String(n),
             label:
-              kind === "Charge"
-                ? n + "%"
-                : (kind === "Idle" ? n : n / 60) + t(" 分钟"),
+              kind === "Minimum"
+                ? n + " GiB"
+                : kind === "Charge"
+                  ? n + "%"
+                  : (["Idle", "Shutdown", "Interval"].includes(kind)
+                      ? n
+                      : n / 60) + t(" 分钟"),
           })),
           { value: "custom", label: t("自定义") },
         ]}
@@ -60,14 +79,16 @@ export function PresetNumber({
           allowDecimal={false}
           allowNegative={false}
           clampBehavior="none"
-          min={1}
+          min={min}
           max={max}
           disabled={disabled}
           value={Number.isFinite(value) ? value : ""}
           error={
-            !Number.isInteger(value) || value < 1 || value > max
-              ? t("请输入数值") + " (1–" + max + ")"
-              : undefined
+            disabled
+              ? undefined
+              : !Number.isInteger(value) || value < min || value > max
+                ? t("请输入数值") + " (" + min + "–" + max + ")"
+                : error
           }
           onChange={(v) => {
             setCustom(true);

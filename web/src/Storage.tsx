@@ -29,7 +29,6 @@ import { useState } from "react";
 import {
   Button,
   Checkbox,
-  NumberInput,
   Text,
   TextInput,
   Select,
@@ -281,8 +280,8 @@ export default function Storage({ page, online, navigate }: Props) {
               </Button>
             </Group>
           )}
+          {!disks.length && <EmptyState>{t("未发现物理磁盘")}</EmptyState>}
           <CardGrid>
-            {!disks.length && <EmptyState>{t("未发现物理磁盘")}</EmptyState>}
             {disks.map((d) => {
               const choices = partitions(d.name);
               const smart = !!d.wwn && ["sata", "nvme"].includes(d.tran);
@@ -1085,22 +1084,13 @@ function VolumeEditor({
                 disabled={busy}
                 onChange={(policy) => policy && change({ policy })}
               />
-              <NumberInput
+              <PresetNumber
+                kind="Minimum"
                 label={t("最小剩余空间")}
-                error={
-                  !Number.isFinite(pool.minimum) ? t("请输入数值") : undefined
-                }
-                step={10}
-                max={1048576}
-                suffix=" GiB"
-                allowNegative={false}
-                allowDecimal={false}
-                min={0}
+                inputLabel={t("自定义") + " " + t("最小剩余空间") + " (GiB)"}
                 disabled={busy}
-                value={Number.isFinite(pool.minimum) ? pool.minimum : ""}
-                onChange={(v) =>
-                  change({ minimum: v === "" ? NaN : Number(v) })
-                }
+                value={pool.minimum}
+                onChange={(minimum) => change({ minimum })}
               />
             </>
           ) : (

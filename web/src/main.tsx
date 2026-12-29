@@ -1,3 +1,4 @@
+import { useUpdate } from "./Update";
 import {
   CardGrid,
   AppModal,
@@ -63,6 +64,7 @@ import {
   call,
   queries,
   refreshStorage,
+  syncStorage,
   snapshot,
   Failure,
   type Snapshot,
@@ -564,6 +566,7 @@ function Dashboard({ user }: { user: string }) {
     queryKey: ["overview"],
     enabled: false,
   });
+  const update = useUpdate(version, online);
   const { memory, marked } = useWorkspace();
 
   const prompt = useLeavePrompt(pass.isDirty() && !busy, close);
@@ -617,13 +620,17 @@ function Dashboard({ user }: { user: string }) {
   useEffect(() => {
     let closed = false;
     const events = new EventSource("/api/v1/events");
-    events.addEventListener("storage.updated", refreshStorage);
+    events.addEventListener(
+      "update.changed",
+      () => void queries.invalidateQueries({ queryKey: ["update"] }),
+    );
+    events.addEventListener("storage.updated", syncStorage);
     events.addEventListener("docker.progress", (event) =>
       setDockerStage(event.data),
     );
     events.onopen = () => {
       setDockerStage("");
-      refreshStorage();
+      void syncStorage();
       connect(true);
     };
     events.onerror = async () => {
@@ -713,6 +720,7 @@ function Dashboard({ user }: { user: string }) {
           return (
             <button
               key={key}
+              data-update={key === "settings" && !!update.available}
               data-dirty={marked(key)}
               aria-current={page === key ? "page" : undefined}
               onKeyDown={(e) => {
@@ -941,35 +949,34 @@ function Dashboard({ user }: { user: string }) {
                   </Suspense>
                 ) : page === "settings" ? (
                   <>
-                    <Tabs.Panel value="general">
+                    <Tabs.Panel value="general" className="general">
                       <CardGrid>
-                        <Paper>
-                          <b>
-                            <IconSettings className="module-icon" />
-                            {t("常规设置")}
-                          </b>
-                          <LanguagePicker />
-                          <div className="kv-row">
-                            <span>{t("版本")}</span>
-                            {version}
-                          </div>
-                          <div className="kv-row card-foot">
-                            <span>{t("初始化引导")}</span>
-                            <Button
-                              variant="default"
-                              onClick={() => {
-                                saveChecklist({
-                                  ...checklist,
-                                  visible: true,
-                                  manual: true,
-                                });
-                                navigate("overview");
-                              }}
-                            >
-                              {t("重新显示引导")}
-                            </Button>
-                          </div>
-                        </Paper>
+                        <Stack gap="md">
+                          <Paper>
+                            <b>
+                              <IconSettings className="module-icon" />
+                              {t("常规设置")}
+                            </b>
+                            <LanguagePicker />
+                            <div className="setting-line">
+                              <span>{t("初始化引导")}</span>
+                              <Button
+                                variant="default"
+                                onClick={() => {
+                                  saveChecklist({
+                                    ...checklist,
+                                    visible: true,
+                                    manual: true,
+                                  });
+                                  navigate("overview");
+                                }}
+                              >
+                                {t("重新显示引导")}
+                              </Button>
+                            </div>
+                          </Paper>
+                          {update.card}
+                        </Stack>
                         {tab === "general" && <Components online={online} />}
                       </CardGrid>
                     </Tabs.Panel>

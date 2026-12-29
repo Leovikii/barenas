@@ -46,6 +46,11 @@
 | 前往物理磁盘 | Go to physical disks | 缺少已挂载数据卷时的直达引导按钮 |
 | 阈值 | Threshold | UPS 提前关机条件的触发值 |
 | 自定义 | Custom | 预设数值下拉中展开自定义整数输入的选项 |
+| 关于 | About | 系统设置中的版本、自更新与项目署名卡片 |
+| 软件更新 / 检查更新 / 更新 | Software update / Check for updates / Update | 按需检查与执行原生 .deb 自更新 |
+| 包含预览版 | Include prereleases | 检查更新时是否包含 Alpha / Beta 等预发布版本 |
+| 当前已是最新版本 / 发现新版本 | Up to date / Update available | 自更新检查结果状态 |
+| 确认更新 | Confirm update | 自更新单层确认弹窗的确认动作 |
 | 重映射扇区 / 待处理扇区 / 不可校正扇区 | Reallocated sectors / Pending sectors / Uncorrectable sectors | SATA SMART 05、C5、C6 |
 | 挂载点 / 挂载 / 卸载 | Mount point / Mount / Unmount | 卸载卷不删除文件 |
 | 已挂载 / 未挂载 | Mounted / Unmounted | 按实际挂载显示 |
