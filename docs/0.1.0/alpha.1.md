@@ -83,7 +83,7 @@ W22 · Codex · 进行中。`0.1.0-dev.*` 开发测试版阶段已于 [dev.36](d
      - **安装前三道硬校验**（任一失败立即删临时文件并中止，系统零改动）：① 强制校验 `.deb` 实际 SHA-256 与 `SHA256SUMS` 完全一致；② `dpkg-deb -f` 复核包名确为 `barenas`、架构与宿主机一致；③ `dpkg --compare-versions` 确认高于当前已装版本；
      - 校验通过后调用原生 `apt-get install -y <临时.deb>` 完成升级并清理临时目录；因 `barenas-helper` 由 systemd 独立拉起，不在 `barenas.service` cgroup 内，包维护脚本重启 `barenas.service` 时不会误杀正在执行的安装进程，且不影响运行中的 Samba、Docker、挂载卷、NUT 与 `hd-idle`；
      - 前端进入「正在更新并重启服务…」，待服务重启后通过现有 SSE 自动重连并核对新版本号与目标一致后执行 `location.reload()` 加载新版内嵌 WebUI；若安装失败则读取助手记录的错误信息并展示。
-     - **发版前置约束**：每个用于自更新的 GitHub Release 必须同时上传对应架构 `.deb` 与 `SHA256SUMS` 文件。
+     - **发版前置约束**：发布标签、文件名、校验清单、下载地址、CLI 与 WebUI 统一使用原版本号。每个 Release 必须提供 `barenas_<版本号>_<架构>.deb` 与 `SHA256SUMS`。仅 Debian 包内版本将预发布分隔符 `-` 替换为 `~`，校验时按此核对。
 
 ---
 
@@ -104,7 +104,7 @@ W22 · Codex · 进行中。`0.1.0-dev.*` 开发测试版阶段已于 [dev.36](d
 - **CD 流程（`.github/workflows/cd.yml`，`push` → `main`）**：
   - **幂等触发**：最小权限 `permissions: { contents: write }`；读取 `config.Version`（或构建产物 `barenas version`），若同名纯版本号 Tag 已存在则直接绿灯跳过（文档/未升版 PR 不重复发版）；
   - **纯版本号 Tag 与通道**：直接打纯版本号 Tag（如 `0.1.0-alpha.1`、`0.1.0`，不加品牌名也不加 `v` 前缀，与 `config.Version` 及自更新 `tags/<version>` 1:1 对应）；版本号含 `-` 自动标记 Release 为 `prerelease: true`，纯 `X.Y.Z` 标记为 `prerelease: false`；
-  - **产物与验收放行**：构建 `.deb` 并在 `build/` 内生成纯文件名 `SHA256SUMS`（`sha256sum barenas_*.deb > SHA256SUMS`），保存本次运行的候选包和摘要。完成 V04 后由 Leovikii 在 release 环境审批，复核 main 提交、清单摘要、包哈希及版本，发布原包（不重建、不建 Draft）。PR 合并无人工审批要求；Release 标题使用纯版本号，正文遵循 [AGENTS.md](../../AGENTS.md#版本管理) 仅保留极简英文变更条目（汇总自上个 Tag 起的 PR 标题，去掉自动生成的冗余套话）及校验安装命令。
+  - **构建与自动发布**：将安装包和只含该文件名及其摘要的 `SHA256SUMS` 保存为工作流产物。release 环境仅允许受保护的分支，自动复核 main 提交、清单摘要、包哈希和包内版本后发布原包。合并与发布均不要求人工审批。Release 标题使用纯版本号，正文遵循 [AGENTS.md](../../AGENTS.md#版本管理) 仅保留极简英文变更条目（汇总自上个 Tag 起的 PR 标题，去掉自动生成的冗余套话）及校验安装命令。
 - **Actions 与依赖版本硬约束**：
   - 编写与更新 workflow 时，**必须现场核查所有使用的 GitHub Actions（如 `actions/checkout`、`actions/setup-go`、`actions/setup-node` 等）及工具链的当前最新稳定版**，禁止凭记忆写旧版本号，并按安全最佳实践固定可信版本。
 
@@ -122,20 +122,20 @@ W22 · Codex · 进行中。`0.1.0-dev.*` 开发测试版阶段已于 [dev.36](d
 
 ## 八、候选包整机与实机验收（V04 / R01）
 
-1. **自动化与构建**：通过 `gofmt`、`go vet`、`go test -race ./...`、`Prettier`、`tsc --noEmit`、`vite build`、兼容逻辑零残留扫描与 `barenas_0.1.0~alpha.1_amd64.deb` 构建（含自更新 SemVer 比较、稳定/预览通道过滤、24 小时冷却缓存、URL 白名单、SHA-256 与 `dpkg-deb` 校验失败拒绝及 APT 互斥锁单测）。
+1. **自动化与构建**：通过 `gofmt`、`go vet`、`go test -race ./...`、`Prettier`、`tsc --noEmit`、`vite build`、兼容逻辑零残留扫描与 `barenas_0.1.0-alpha.1_amd64.deb` 构建（含自更新 SemVer 比较、稳定/预览通道过滤、24 小时冷却缓存、URL 白名单、SHA-256 与 `dpkg-deb` 校验失败拒绝及 APT 互斥锁单测）。
 2. **F1–F5 浏览器与功能回归（375 / 1280 px、中英文、键鼠）**：
    - 宽屏（1280 px）物理磁盘 0 盘模拟态下「未发现物理磁盘」整行居中；
    - 单盘「休眠设置」选自定义并清空数值后关闭「自动休眠」，禁用输入框不再显示红字报错；
    - 「定时开关机 → 自动关机」连续空闲/检查间隔与「合并存储」最小剩余空间均正常展示预设下拉与按需自定义输入框，回读非预设原生值正确显示自定义原值，且「检查间隔 ≤ 连续空闲」校验生效；
    - 「定时唤醒（RTC）」单列堆叠，7 个星期 Chip 在宽屏排成一行，无孤立掉字与中段空洞；
    - 「系统设置 → 常规设置」左列「常规设置 + 关于」与右列「系统组件」顶部对齐、自然高度，展开「查看软件包」不拉伸左列；关于卡片正确显示当前版本、`Leovikii` 署名与 GitHub 外链，检查更新、切换「包含预览版」、单层确认弹窗及受限助手校验路径均按预期工作。
-3. **整机与实机验收**：按 [ledger.md](ledger.md#首个-alpha-版验收记录) 逐项完成 A1–A11 验收并回填证据，按 [hardware.md](hardware.md) 覆盖 Debian 13 全新安装、原生配置接管、实体盘/UPS 联调、卸载后原生服务独立重启及性能基线复测；全部通过后执行 R01 发布。
+3. **整机与实机验收**：按 [ledger.md](ledger.md#首个-alpha-版验收记录) 逐项完成 A1–A11 验收并回填证据，按 [hardware.md](hardware.md) 覆盖 Debian 13 全新安装、原生配置接管、实体盘/UPS 联调、卸载后原生服务独立重启及性能基线复测；R01 自动发布与 V04 验收结果分别记录。
 
 ## 本地验收记录
 
 2026-12-29，Codex。代码基线 `265272e`，Alpha 功能见 `2665b03`。Debian 13.7 amd64 WSL，Go 1.27.5、Node 24.22.3、Prettier 3.10.3、Playwright Chromium 161.0.8219.4。QEMU 使用 Debian 13 nocloud 快照、虚拟磁盘和隔离网络。CLI 与 WebUI 版本为 `0.1.0-alpha.1`。
 
-本地包 `barenas_0.1.0~alpha.1_amd64.deb` 共 11,753,180 字节，SHA-256 为 `f4bd429703eb8e10ab43c009405d05b13687761a1d5dc91c2a844359c57bb246`。以下隔离验证均使用该包及其构建产物。初装与重装用同一包，不引入旧版分支。
+重发前的首轮本地包共 11,753,180 字节，SHA-256 为 `f4bd429703eb8e10ab43c009405d05b13687761a1d5dc91c2a844359c57bb246`。以下隔离验证均使用该包及其构建产物。初装与重装用同一包，不引入旧版分支。
 
 | 范围 | 结果与依据 |
 | --- | --- |
@@ -169,9 +169,15 @@ W22 · Codex · 进行中。`0.1.0-dev.*` 开发测试版阶段已于 [dev.36](d
 - 独立盘及合池在并行测试时均观察到 PeerBanHelper 重启一次。独立盘日志有离线域名解析错误，合池日志有 Java 运行时致命错误，原因未确认。增加退出码和内存不足事件采集。将临时磁盘放到 WSL 文件系统，错开两组预设测试后，独立盘和合池均通过四个预设部署、下载目录与分类、原生服务运行检查，每组四个重启计数均为零。保留间歇性重启风险，候选包须复核。
 - 断网演练 CD 发布脚本，模拟 GitHub CLI 并核对预览标签、参数和安装说明。主分支前移、清单或包损坏、包内版本不符均阻止发布，已有标签跳过。未调用实际发布接口。
 
+### Alpha.1 同版本重发
+
+首发资产名中的波浪号被 GitHub 替换为点号，导致文件名与清单、更新器不一致。构建、发布和更新器现统一使用 `barenas_0.1.0-alpha.1_amd64.deb`，不匹配其他文件名。CI 同时检查外部文件名与包内版本，CD 发布后回读资产名。
+
+本地重发测试包 SHA-256 为 `6b3df0942e64dc97a3c0c8dcd4dc0e134d87981939a73bb701aa49d03a0272b1`。Go 格式、vet、竞态测试、Prettier、生产构建、actionlint、包内版本和 Debian 版本排序检查通过。Debian 13 隔离升级测试从 HTTPS 测试源下载 `barenas_99.0.0-alpha.1_amd64.deb`，确认校验、APT 安装、页面重载与通道持久化。已安装首发包的用户请按[同版本重装说明](release.md#安装与升级)操作。
+
 ### 发布条件与未验项
 
-- 远端仅启用 `Protect main`（`30754956`）。main 仅通过同步的 PR 和 GitHub Actions 的 `checks` 合并，零人工批准，Squash 合并。release 环境由 Leovikii 单独放行。工作流通过 actionlint 1.7.12。[PR #1 首轮 CI](https://github.com/Leovikii/barenas/actions/runs/52432069601) 的 go、package 和 checks 均通过。托管运行器未通过用户命名空间探测，跳过浏览器步骤，浏览器回归在本地隔离环境完成。CD 需 main 合并后验证。
+- 远端仅启用 `Protect main`（`30754956`）。main 仅通过同步的 PR 和 GitHub Actions 的 `checks` 合并，零人工批准，Squash 合并。release 环境无人工审批。工作流通过 actionlint 1.7.12。[PR #1 首轮 CI](https://github.com/Leovikii/barenas/actions/runs/52432069601) 的 go、package 和 checks 均通过。托管运行器未通过用户命名空间探测，跳过浏览器步骤，浏览器回归在本地隔离环境完成。首轮 CD 已执行。
 - 现场核查稳定版并固定 Actions 提交。checkout 7.0.1、setup-go 7.1.0、setup-node 7.2.0、cache 6.1.0、upload-artifact 7.0.2、download-artifact 8.0.2。CI 使用 Go 1.27.5、Node 26.15.1。
 - [OpenList 原图](https://github.com/OpenListTeam/Logo)按确认继续使用。README 和包内 copyright 单列作者及 CC BY-NC-SA 4.0 非商业限制，未取得额外商业授权。
-- main 构建后须按 V04 对原包重新验收。物理盘功耗与停转、实体 UPS、RTC 与 WOL、可信局域网多设备和完整硬件性能证据仍缺，见 [实机清单](hardware.md)。R01 未执行。
+- main 构建后须按 V04 对原包重新验收。物理盘功耗与停转、实体 UPS、RTC 与 WOL、可信局域网多设备和完整硬件性能证据仍缺，见 [实机清单](hardware.md)。自动发布不代表 V04 通过。

@@ -166,7 +166,7 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             send("cd /tmp; echo '127.0.0.1 api.github.com github.com' >> /etc/hosts")
             send("openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj /CN=fixture -addext 'subjectAltName=DNS:api.github.com,DNS:github.com' -keyout fixture.key -out fixture.crt")
             send("cat fixture.crt >>/etc/ssl/certs/ca-certificates.crt")
-            send(r"""v=$(dpkg-deb -f next.deb Version); pkg=barenas_${v}_amd64.deb; tag=${v/\~/-}; base=Leovikii/barenas/releases; assets=$base/download/$tag; mkdir -p $assets repos/$base/tags""")
+            send(r"""v=$(dpkg-deb -f next.deb Version); tag=${v/\~/-}; pkg=barenas_${tag}_amd64.deb; base=Leovikii/barenas/releases; assets=$base/download/$tag; mkdir -p $assets repos/$base/tags""")
             send("mv next.deb $assets/$pkg; (cd $assets; sha256sum $pkg > SHA256SUMS)")
             send("""printf '{"tag_name":"%s","prerelease":true,"assets":[{"name":"%s"},{"name":"SHA256SUMS"}]}' "$tag" "$pkg" >repos/$base/tags/$tag; printf '[%s]' "$(cat repos/$base/tags/$tag)" >repos/$base/index.html""")
             send("""python3 -c 'import http.server as h,ssl; s=h.ThreadingHTTPServer(("127.0.0.1",443),h.SimpleHTTPRequestHandler); c=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain("fixture.crt","fixture.key"); s.socket=c.wrap_socket(s.socket,server_side=True); s.serve_forever()' >/tmp/fixture.log 2>&1 &""")

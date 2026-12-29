@@ -1,18 +1,20 @@
 # BareNAS 0.1.0-alpha.1 使用与升级说明
 
-适用于 Debian 13 amd64 隔离测试机。首个 Alpha 尚未发布。[安装包摘要与验证范围](alpha.1.md) · [实机验收清单](hardware.md)
+适用于 Debian 13 amd64 隔离测试机。[下载 Alpha.1](https://github.com/Leovikii/barenas/releases/tag/0.1.0-alpha.1)。[安装包摘要与验证范围](alpha.1.md) · [实机验收清单](hardware.md)
 
 ## 安装与升级
 
 安装前确认 80 端口空闲，将 IPv4、IPv6 入站来源限制到可信局域网。WebUI 使用明文 HTTP。Docker 发布端口还需[限制转发流量](dev.10.md#ssh-维护与容器端口)。升级前保存草稿，备份原生配置、应用数据和管理状态，妥善保护凭据。保留本机控制台或 SSH 恢复入口。
 
 ```sh
-pkg=./barenas_0.1.0~alpha.1_amd64.deb
+pkg=./barenas_0.1.0-alpha.1_amd64.deb
 sha256sum -c SHA256SUMS && sudo apt install "$pkg"
 sudo barenas status
 ```
 
-本地隔离测试包的摘要和复测范围见[本地验收记录](alpha.1.md#本地验收记录)。正式发布以验收放行的原包为准。请从同一次候选构建或官方 Release 获取安装包与 SHA256SUMS，核对清单中的文件名和摘要。
+本地隔离测试包的摘要和复测范围见[本地验收记录](alpha.1.md#本地验收记录)。从同一次官方 Release 下载原名安装包和 `SHA256SUMS`，保存在同一目录。只有 Debian 包内的 `Version` 字段使用 `0.1.0~alpha.1`，确保 APT 将预览版排在正式版之前。
+
+已安装首发 Alpha.1 的用户不会收到同版本更新提示。请下载重发版的两个文件，执行 `sha256sum -c SHA256SUMS && sudo apt install --reinstall ./barenas_0.1.0-alpha.1_amd64.deb`，以便后续识别预览版更新。
 
 在「系统设置 → 常规设置 → 关于」可手动检查更新。登录打开网页时静默检查，服务运行期间成功结果缓存 24 小时。默认仅检查正式版，「包含预览版」即时保存。确认更新后由一次性任务复核官方 Release、SHA-256、包名、架构和版本，再通过 APT 安装。管理服务短暂重启，网页核对新版本后重新加载。更新失败时检查 `journalctl -u barenas-apt.service`。请先保存草稿。
 

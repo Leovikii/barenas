@@ -63,7 +63,7 @@ type Candidate struct {
 }
 
 func filename(tag, arch string) string {
-	return "barenas_" + strings.Replace(tag, "-", "~", 1) + "_" + arch + ".deb"
+	return "barenas_" + tag + "_" + arch + ".deb"
 }
 func Best(list []Release, arch string, preview bool) Candidate {
 	var best Candidate

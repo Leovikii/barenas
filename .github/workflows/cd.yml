@@ -32,7 +32,7 @@ jobs:
           sh packaging/debian/build.sh
           test "$(build/barenas version)" = "$version"
           cd build
-          sha256sum barenas_*.deb > SHA256SUMS
+          sha256sum "barenas_${version}_amd64.deb" > SHA256SUMS
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "checksum=$(sha256sum SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
@@ -71,7 +71,7 @@ jobs:
           test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" = "$GITHUB_SHA"
           echo "$CHECKSUM  SHA256SUMS" | sha256sum -c -
           sha256sum -c SHA256SUMS
-          pkg="barenas_${VERSION/-/\~}_amd64.deb"
+          pkg="barenas_${VERSION}_amd64.deb"
           test "$(dpkg-deb -f "$pkg" Version)" = "${VERSION/-/\~}"
           last=$(git describe --tags --match '[0-9]*' --abbrev=0 2>/dev/null || true)
           git log --first-parent --grep="(#[0-9]\\+)$" --format='- %s' "${last:+$last..}HEAD" | sed -E 's/ \(#[0-9]+\)$//' > notes
@@ -79,3 +79,6 @@ jobs:
           flags=()
           if [[ "$VERSION" == *-* ]]; then flags+=(--prerelease); fi
           gh release create "$VERSION" "$pkg" SHA256SUMS --target "$GITHUB_SHA" --title "$VERSION" --notes-file notes "${flags[@]}"
+          assets=$(gh release view "$VERSION" --json assets --jq '.assets[].name')
+          grep -Fx "$pkg" <<< "$assets"
+          grep -Fx SHA256SUMS <<< "$assets"
