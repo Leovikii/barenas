@@ -10,7 +10,7 @@ fi
 npm --prefix web run build
 CGO_ENABLED=0 go build -trimpath -o build/barenas ./cmd/barenas
 CGO_ENABLED=0 go build -trimpath -o build/barenas-helper ./cmd/barenas-helper
-version=$(build/barenas version | sed 's/-/~/')
+version=$(build/barenas version)
 
 arch=$(dpkg --print-architecture)
 stage=$(mktemp -d)
@@ -38,10 +38,10 @@ echo 'u barenas - "BareNAS service" /var/lib/barenas' > "$stage/usr/lib/sysusers
 install -m755 packaging/debian/postinst packaging/debian/prerm packaging/debian/postrm "$stage/DEBIAN/"
 cat > "$stage/DEBIAN/control" <<EOF
 Package: barenas
-Version: $version
+Version: $(printf '%s' "$version" | sed 's/-/~/')
 Architecture: $arch
 Maintainer: BareNAS developers <barenas@localhost>
 Depends: systemd, init-system-helpers, util-linux
 Description: Web interface for Debian NAS administration
 EOF
-dpkg-deb --root-owner-group --build "$stage" build/
+dpkg-deb --root-owner-group --build "$stage" "build/barenas_${version}_${arch}.deb"

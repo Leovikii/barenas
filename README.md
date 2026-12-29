@@ -4,7 +4,7 @@
 
 **当前开发版本 [0.1.0-alpha.1](docs/0.1.0/alpha.1.md)** · [安装与升级](docs/0.1.0/release.md) · [开发台账](docs/0.1.0/ledger.md)
 
-首个 Alpha 尚未发布。当前版本仅供隔离测试，真实磁盘、断电保护和定时唤醒仍需[实机验收](docs/0.1.0/hardware.md)。
+[下载 Alpha.1](https://github.com/Leovikii/barenas/releases/tag/0.1.0-alpha.1)。当前版本仅供隔离测试，真实磁盘、断电保护和定时唤醒仍需[实机验收](docs/0.1.0/hardware.md)。
 
 ## 功能
 

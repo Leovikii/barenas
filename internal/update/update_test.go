@@ -26,7 +26,7 @@ func TestChannels(t *testing.T) {
 	var list []Release
 	for _, tag := range []string{"0.1.0", "0.2.0-alpha.10", "0.2.0-alpha.2", "1.0.0", "2.0.0", "3.0.0"} {
 		r := Release{Tag: tag, Prerelease: len(tag) > 5, Draft: tag == "1.0.0"}
-		r.Assets = []struct{ Name string }{{filename(tag, "amd64")}, {"SHA256SUMS"}}
+		r.Assets = []struct{ Name string }{{"barenas_" + tag + "_amd64.deb"}, {"SHA256SUMS"}}
 		if tag == "2.0.0" {
 			r.Assets = r.Assets[:1]
 		}

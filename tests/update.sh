@@ -17,4 +17,4 @@ unshare -Urn sh -ec '
     ip link set lo up
     echo 0 > /proc/sys/net/ipv4/ip_unprivileged_port_start
     exec unshare --user --map-user=1000 --map-group=1000 python3 tests/debian.py "$@"
-' sh "$image" "$pkg" "$work/build/barenas_99.0.0~alpha.1_amd64.deb"
+' sh "$image" "$pkg" "$work/build/barenas_99.0.0-alpha.1_amd64.deb"
