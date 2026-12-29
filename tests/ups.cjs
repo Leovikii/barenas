@@ -11,14 +11,15 @@ async function main() {
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).click();
     async function apply(label = "确认") {
-      const res = page.waitForResponse(
-        (r) =>
-          /\/v1\/(ups|power)$/.test(r.url()) && r.request().method() === "POST",
-        { timeout: 235000 },
-      );
-      await click("应用");
-
-      const r = await res;
+      const [r] = await Promise.all([
+        page.waitForResponse(
+          (r) =>
+            /\/v1\/(ups|power)$/.test(r.url()) &&
+            r.request().method() === "POST",
+          { timeout: 235000 },
+        ),
+        click("应用"),
+      ]);
       if (!r.ok()) throw Error(await r.text());
       await page.getByRole("dialog").waitFor({ state: "hidden" });
       console.log("PASS", label);
@@ -335,7 +336,14 @@ async function main() {
         await stale("disable-auto", before.AutoRevision);
         const held = await power();
         if (!held.Auto || !held.Hold) throw Error("stale disable removed hold");
-        await auto.press("Space");
+        await page.getByText("临时保持开机", { exact: true }).waitFor();
+        await page
+          .getByRole("switch", {
+            name: "自动关机",
+            exact: true,
+            disabled: false,
+          })
+          .press("Space");
         await apply();
         await stale("auto", held.AutoRevision);
         const disabled = await power();

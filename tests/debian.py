@@ -362,7 +362,12 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             wait(b"dockge-mount-ok")
             for app in ("qbittorrent", "openlist", "peerbanhelper", "dockge"):
                 send(f"cd /opt/docker/{app}; docker compose ls | grep -F /opt/docker/{app}/compose.yml; docker compose ps")
-                send("""id=$(docker compose ps --status running -q); count=$(docker inspect --format '{{.RestartCount}}' "$id"); echo restarts=$count; if test "$count" != 0; then docker logs "$id" 2>&1 | grep -Ei 'error|exception|fatal|killed|restart|out of memory' | grep -Eiv 'password|secret|token|key' | tail -12; exit 1; fi""")
+                send("""id=$(docker compose ps --status running -q); count=$(docker inspect --format '{{.RestartCount}}' "$id"); echo restarts=$count""")
+                send("""if test "$count" != 0; then
+                    docker events --since 0 --until "$(date +%s)" --filter "container=$id" --filter event=oom --filter event=die --format '{{.Time}} {{.Action}} {{index .Actor.Attributes "exitCode"}}'
+                    docker logs "$id" 2>&1 | grep -Ei '^#.*(SIG[A-Z]+|JRE version|problematic frame)|^# [CJjV] |error|fatal|killed|restart|out of memory' | grep -Eiv 'password|secret|token|key' | tail -12
+                    exit 1
+                fi""")
                 send("echo restart-check-ok")
                 wait(b"restart-check-ok")
             send("echo apps-ok")
