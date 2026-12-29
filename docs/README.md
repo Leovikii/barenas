@@ -1,0 +1,26 @@
+# BareNAS 开发指南
+
+[开发计划](0.1.0/plan.md) · [当前台账](0.1.0/ledger.md) · [开发阶段记录](0.1.0/dev.md)
+
+## 构建与验证
+
+在 Debian 13 仓库根目录执行。版本见[构建依赖](0.1.0/plan.md#开发构建与打包)。生成的 `.deb` 位于 `build/`，包含 WebUI，运行时无需 Node.js。
+
+```sh
+npm --prefix web ci
+sh packaging/debian/build.sh
+go test -race ./cmd/... ./internal/... ./web
+go vet ./cmd/... ./internal/... ./web
+```
+
+浏览器测试需要 Playwright、Chromium、iproute2 和可用的非特权用户命名空间。用普通用户运行，测试只在独立网络命名空间开放 80 端口。
+
+```sh
+npm install --prefix "$HOME/.cache/barenas-test" playwright@1.66.1
+"$HOME/.cache/barenas-test/node_modules/.bin/playwright" install chromium
+NODE_PATH="$HOME/.cache/barenas-test/node_modules" sh tests/smoke.sh
+```
+
+## 开发文档
+
+[全局规范](../AGENTS.md) · [设计规范](design.md) · [术语表](glossary.md) · [实机验收](0.1.0/hardware.md)

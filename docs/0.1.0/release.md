@@ -4,7 +4,7 @@
 
 ## 安装与升级
 
-安装前确认 80 端口空闲，将 IPv4、IPv6 入站来源限制到可信局域网。WebUI 使用明文 HTTP。Docker 发布端口还需[限制转发流量](dev.10.md#ssh-维护与容器端口)。升级前保存草稿，备份原生配置、应用数据和管理状态，妥善保护凭据。保留本机控制台或 SSH 恢复入口。
+安装前确认 80 端口空闲，将 IPv4、IPv6 入站来源限制到可信局域网。WebUI 使用明文 HTTP。Docker 发布端口可能绕过主机的 input 规则，还需限制容器转发流量，并从非可信网段验证无法访问。升级前保存草稿，备份原生配置、应用数据和管理状态，妥善保护凭据。保留本机控制台或 SSH 恢复入口。
 
 ```sh
 pkg=./barenas_0.1.0-alpha.1_amd64.deb
@@ -28,7 +28,9 @@ sudo barenas status
 
 ## 组件与操作
 
-手动安装和[可选脚本](../../packaging/debian/install.sh)使用同一软件包。脚本用法为 `sudo sh packaging/debian/install.sh "$pkg" "$sha256"`，首个参数也可为可信 HTTPS 地址，下载需要 curl。摘要须由独立可信渠道取得。终端只安装基础组件。
+运行 [barenas-install.sh](../../packaging/debian/barenas-install.sh) 可选择安装正式版、安装最新版（包含预览版）或卸载。在线安装需要 curl、Python 3 和系统 CA 证书。脚本从官方 GitHub Releases 选择本机架构下该通道的最高版本，选项 1 只考虑正式版。选项 2 同时考虑正式版与 Alpha、Beta、RC，同一版本号下正式版优先。选择仅用于本次安装，与 WebUI 更新偏好相互独立。没有可用版本时退出，不自动降级。卸载使用 APT，只移除 BareNAS，保留原生服务、配置和用户数据。
+
+也可使用 `sudo sh barenas-install.sh "$pkg" "$sha256"` 安装本地包，首个参数也可为可信 HTTPS 地址。摘要须由独立可信渠道取得。
 
 首次建号后进入总览。「初始化清单」按组件、存储管理、文件共享、Docker、电源管理 排列。五项均按实际状态自动识别，未就绪项可手动勾选跳过。全部完成后自动收起并提示，手动重开后保持显示。清单仅保存在当前浏览器，可在「系统设置 → 常规设置」重新显示。在「系统组件」勾选所需分类，点击页底「应用」后核对缺失包并确认安装。基础组件和已装齐的组锁定。点击「查看软件包」可核对实际包名。无组件卸载入口。
 
@@ -43,15 +45,21 @@ sudo barenas status
 
 总览和 Docker 页仅为已识别且有明确 WebUI 端口的运行中内置应用提供入口。其他容器只显示名称、状态和发布端口。浏览器可能向同主机其他端口发送会话 Cookie，请只在可信主机和应用间使用。
 
-qBittorrent 新项目使用 LinuxServer 镜像和 VueTorrent 官方 Mod 的 latest 标签。首次加载需要能访问 GHCR，缓存保存在项目 modcache 目录。首次启动无缓存且 GHCR 不可达时，加载器会跳过 Mod。检查容器日志，恢复连接后在项目目录执行 docker compose up -d --force-recreate 并重新验证页面，参见[恢复步骤](dev.29.md#8-qbittorrent-首次部署启用-vuetorrent)。旧项目不会自动改写。
+qBittorrent 新项目使用 LinuxServer 镜像和 VueTorrent 官方 Mod 的 latest 标签。首次加载需要能访问 GHCR，缓存保存在项目 modcache 目录。首次启动无缓存且 GHCR 不可达时，加载器会跳过 Mod。检查容器日志，恢复连接后在项目目录执行 docker compose up -d --force-recreate 并重新验证页面。旧项目不会自动改写。
 
 qBittorrent 与 OpenList 可从原部署表单编辑存储路径。重新部署可能中断服务，原文件不会自动迁移。发现外部配置改动时，请先刷新，无法安全编辑的项目用原生 Compose 维护。
 
 ## 恢复与卸载
 
 - 装有 Docker Engine 时，卸载卷或修改合并空间前先确保引擎运行，注意启动可能触发容器自启。盘仍在线时移除相关部署，仅停止容器仍保留挂载引用。
-- qBittorrent 完成盘写满时保留缓存。即使正在做种或目标文件大小正确，移动也可能未完成。按[移动失败恢复步骤](dev.10.md#恢复步骤)核对文件。
+- qBittorrent 完成盘写满时保留缓存。即使正在做种或目标文件大小正确，移动也可能未完成。按[移动失败恢复步骤](#下载移动失败)核对文件。
 - 网页不可达时，运行 `sudo barenas status` 和 `sudo journalctl -b -u barenas`。端口冲突排除后执行 `sudo systemctl restart barenas`。忘记密码时，执行 `sudo barenas reset-admin`，输入 `RESET` 确认后在网页重新建号。所有旧会话失效。
 - 缺盘时先恢复原挂载，核对 UUID 和数据，再恢复共享与容器。初始化中断时先检查分区和文件系统，已有文件系统只重试挂载。
 - Docker 页顶和共享目录中的 Samba 开关联动开机启动。用 SSH 或 Dockge 维护应用。已有目录不会覆盖。Compose 自行决定是否拉取镜像。失败时按提示重试或通过 SSH 检查项目。重试前可核对提示中的隐藏备份，确认无用后自行清理。
 - `sudo apt remove barenas` 移除管理程序。原生挂载、共享、容器和已启用的电源策略继续生效。若需要停用常规自动关机，在卸载前单独停用并确认状态。
+
+### 下载移动失败
+
+1. 保留缓存盘和下载任务，确认挂载正常。查看 qBittorrent 日志，核对实际内容路径与计划保存路径。
+2. 先将目标盘上的残缺副本单独备份，避免恢复时同名文件被清理。释放足够空间并新建空目录。
+3. 在 qBittorrent 中使用「设置保存位置」移入该空目录。核对最终路径并强制重新校验，确认完整后再恢复分类管理。

@@ -160,6 +160,12 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
         send("! runuser -u nobody -- barenas status || exit 1")
         send("echo first-install-ok")
         wait(b"first-install-ok")
+        if update or ups_only:
+            import base64
+            script = base64.b64encode(Path("packaging/debian/barenas-install.sh").read_bytes()).decode()
+            for offset in range(0, len(script), 2048):
+                send(f"echo {script[offset:offset+2048]} | base64 -d >>/tmp/barenas-install.sh")
+            send("""echo 'APT::Get::Assume-Yes "true";' >/tmp/apt.conf; installer() { DEBIAN_FRONTEND=noninteractive APT_CONFIG=/tmp/apt.conf sh /tmp/barenas-install.sh "$@"; }""")
         if update:
             network()
             # The test trust root and HTTPS fixture live only inside this disposable guest.
@@ -168,7 +174,7 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             send("cat fixture.crt >>/etc/ssl/certs/ca-certificates.crt")
             send(r"""v=$(dpkg-deb -f next.deb Version); tag=${v/\~/-}; pkg=barenas_${tag}_amd64.deb; base=Leovikii/barenas/releases; assets=$base/download/$tag; mkdir -p $assets repos/$base/tags""")
             send("mv next.deb $assets/$pkg; (cd $assets; sha256sum $pkg > SHA256SUMS)")
-            send("""printf '{"tag_name":"%s","prerelease":true,"assets":[{"name":"%s"},{"name":"SHA256SUMS"}]}' "$tag" "$pkg" >repos/$base/tags/$tag; printf '[%s]' "$(cat repos/$base/tags/$tag)" >repos/$base/index.html""")
+            send("""printf '{"tag_name":"%s","draft":false,"prerelease":true,"assets":[{"name":"%s"},{"name":"SHA256SUMS"}]}' "$tag" "$pkg" >repos/$base/tags/$tag; printf '[%s]' "$(cat repos/$base/tags/$tag)" >repos/$base/index.html""")
             send("""python3 -c 'import http.server as h,ssl; s=h.ThreadingHTTPServer(("127.0.0.1",443),h.SimpleHTTPRequestHandler); c=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain("fixture.crt","fixture.key"); s.socket=c.wrap_socket(s.socket,server_side=True); s.serve_forever()' >/tmp/fixture.log 2>&1 &""")
             send("sleep 1; systemctl restart barenas; echo release-ready-ok")
             wait(b"release-ready-ok")
@@ -179,15 +185,24 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                 wait(b"update-log-ok")
             send("""test "$(barenas version)" = "$tag"; test "$(dpkg-query -W -f='${Version}' barenas)" = "$v"; grep -q '"Error":""' /run/barenas-update.json; echo self-update-ok""")
             wait(b"self-update-ok")
+            send("echo 2 | LANG=C sh barenas-install.sh | grep 'Same or newer version installed'; echo same-version-ok")
+            wait(b"same-version-ok")
+            send("sha256sum /var/lib/barenas/account.json /var/lib/barenas/update.json >state; echo 3 | installer; test ! -e /usr/bin/barenas; sha256sum -c state; echo menu-remove-ok")
+            wait(b"menu-remove-ok")
+            send("if echo 1 | LANG=C sh barenas-install.sh >out 2>&1; then exit 1; fi; grep 'No stable release' out; test ! -e /usr/bin/barenas")
+            # Both choices must prefer a final release over the same version's alpha.
+            send("""stable=${tag%-*}; mkdir -p $base/download/$stable; echo invalid >$base/download/$stable/SHA256SUMS""")
+            send("""sed "s/$tag/$stable/g;s/true/false/" repos/$base/tags/$tag >stable.json; printf '[%s,%s]' "$(cat stable.json)" "$(cat repos/$base/tags/$tag)" >repos/$base/index.html""")
+            send("""for choice in 1 2; do if echo $choice | LANG=zh_CN.UTF-8 sh barenas-install.sh >out 2>&1; then exit 1; fi; grep -F "BareNAS $stable (amd64)" out; grep '安装包校验失败' out; test ! -e /usr/bin/barenas; done; echo stable-first-ok""")
+            wait(b"stable-first-ok")
+            send("""printf '[%s]' "$(cat repos/$base/tags/$tag)" >repos/$base/index.html; echo 2 | installer; test "$(barenas version)" = "$tag"; sha256sum -c state; echo menu-install-ok""")
+            wait(b"menu-install-ok")
             sys.exit(0)
         send("sha256sum /var/lib/barenas/*.json > /tmp/state")
         if ups_only:
-            import base64
-            script = base64.b64encode(Path("packaging/debian/install.sh").read_bytes()).decode()
-            send(f"echo {script} | base64 -d >/tmp/install.sh")
-            send("if sh /tmp/install.sh /tmp/next.deb wrong; then exit 1; fi; echo digest-rejected-ok")
+            send("if sh /tmp/barenas-install.sh /tmp/next.deb wrong; then exit 1; fi; echo digest-rejected-ok")
             wait(b"digest-rejected-ok")
-            send("""echo 'APT::Get::Assume-Yes "true";' >/tmp/apt.conf; DEBIAN_FRONTEND=noninteractive APT_CONFIG=/tmp/apt.conf sh /tmp/install.sh /tmp/next.deb "$(sha256sum /tmp/next.deb | cut -d' ' -f1)" </dev/null; echo bootstrap-ok""")
+            send("""installer /tmp/next.deb "$(sha256sum /tmp/next.deb | cut -d' ' -f1)" </dev/null; echo bootstrap-ok""")
             wait(b"bootstrap-ok")
         else:
             send("dpkg -i /tmp/next.deb; systemctl is-active barenas; barenas version")
