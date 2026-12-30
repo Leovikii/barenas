@@ -1830,6 +1830,7 @@ async function main() {
       await page.unroute("**/api/v1/ups");
     }
     const saved = structuredClone(fixture);
+    // PRE_RELEASE_COMPAT W33: Alpha.1/2 qBittorrent and PeerBanHelper bridge fixtures. Remove before 0.1.0.
     for (const [App, State, Ports] of [
       ["dockge", "running", "127.0.0.1:5001->5001/tcp"],
       [

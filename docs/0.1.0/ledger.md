@@ -16,6 +16,14 @@
 | W37 | A7 `PresetNumber` 原地单控件切换 | 自动化通过 | [W37](alpha.3.md#w37-presetnumber-改为原地单控件切换) 取消选「自定义」后下方叠放第二框，改为单行原地互斥切换 `Select` ↔ `<NumberInput hideControls />`（右侧带单位与 `▾` 按钮，点击直接切回并自动展开预设下拉，未选点空白保留原自定义值），保持双列网格严格齐平。 |
 | W38 | A7、A8 双列卡片自然高度、磁盘卡舒展排版与「统一权限」图标 | 自动化通过 | [W38](alpha.3.md#w38-全站双列卡片自然高度物理磁盘卡片舒展排版与统一权限图标补齐) 全站双列 `CardGrid` 统一 `align-items: start` 自然高度并清理等高特例 CSS；物理磁盘卡将 `WWN` 与底栏操作按钮分行避免挤压，并为「统一权限」按钮补齐 15 px Tabler 线性图标。 |
 
+### 正式版前兼容清理清单
+
+以下两组 `PRE_RELEASE_COMPAT` 均须在 0.1.0 正式版前移除。除非用户明确要求保留，清单未核销不得发布正式版。清理仅涉及 BareNAS 代码，不改写或删除用户项目。
+
+- [ ] **W28**　移除 [旧身份识别](../../internal/docker/redeploy.go) 和[对应样例](../../internal/docker/compose_test.go)。范围为 Alpha.1 未显式指定身份的 OpenList、qBittorrent 模板。保留拒绝未知身份的测试。
+- [ ] **W33**　移除 Alpha.1/2 qBittorrent 与 PeerBanHelper 的旧桥接模板识别、`Bridge` 字段、旧端口识别、切换确认与译文。同步清理 [Go 测试](../../internal/docker/compose_test.go)、[浏览器样例](../../tests/smoke.cjs)和[迁移测试](../../tests/docker_errors.py)。保留 Dockge、OpenList 的原生桥接、Host 监听核验、手动重试和常规失败回滚。
+- [ ] **发布复核**　按[开发计划](plan.md#正式版发布前兼容逻辑清理)检查未标记分支，复测全新安装和原生项目接管，确认未知配置拒绝写入。执行 `sh tests/compat.sh`，并以正式版本号运行打包流程验证零残留。
+
 ## Alpha.2 开发与验收
 
 2026-12-29，已完成 [Alpha.1 实机证据](alpha.2.md#实机证据)核实与方案定稿。源码版本为 `0.1.0-alpha.2`，[候选包验收记录](alpha.2.md#alpha2-候选包验收)按同一包摘要记录测试范围。已完成 [实机非破坏性验证](alpha.2.md#实机非破坏性验证)。实机待验项不沿用旧版结果。

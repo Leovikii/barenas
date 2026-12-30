@@ -40,6 +40,7 @@ jobs:
       - run: npm --prefix web ci
       - run: npx --yes prettier@3.10.3 --check web/src tests/*.cjs
       - run: |
+          sh tests/compat.sh
           sh packaging/debian/build.sh
           version=$(build/barenas version)
           pkg="build/barenas_${version}_amd64.deb"

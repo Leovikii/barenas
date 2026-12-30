@@ -148,6 +148,7 @@ export const en = {
   "至少 8 位，仅限英文字母、数字和半角标点，不含空格":
     "At least 8 characters. Use English letters, digits or ASCII punctuation. No spaces.",
   阈值: "Threshold",
+  // PRE_RELEASE_COMPAT W33: Alpha.1/2 bridge switch warning. Remove before 0.1.0.
   "切换至 Host 将移除端口映射并短暂中断服务。":
     "Switching to Host removes port mappings and briefly interrupts service. ",
   "Host 模式共享宿主网络，请仅向可信网络开放管理端口。":

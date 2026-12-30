@@ -31,6 +31,7 @@ func TestPresets(t *testing.T) {
 			t.Fatal("unexpected external edit")
 		}
 		if name == "qbittorrent" {
+			// PRE_RELEASE_COMPAT W33: Alpha.1/2 bridge recognition and custom ports. Remove before 0.1.0.
 			y = strings.Replace(y, hostMode, bridgePorts[name], 1)
 			if s, ok := recognize(name, y); !ok || !s.Bridge || s.Revision == "" {
 				t.Fatal("bridge upgrade")
@@ -131,6 +132,7 @@ func TestPublishedOpenList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// PRE_RELEASE_COMPAT W28: Alpha.1 OpenList without user and umask. Remove before 0.1.0.
 	original := strings.Replace(y, "    user: \"912:100\"\n    environment:\n      UMASK: \"002\"\n", "", 1)
 	if s, ok := recognize("openlist", original); !ok || s.Revision == "" || original == y {
 		t.Fatal(s)

@@ -54,6 +54,7 @@ type Config = {
   Disk: string;
   Cache: string;
   Revision: string;
+  // PRE_RELEASE_COMPAT W33: validate Alpha.1/2 bridge state. Remove before 0.1.0.
   Bridge?: boolean;
   Retry?: boolean;
 };
@@ -122,6 +123,7 @@ async function read(presets: boolean): Promise<State> {
 
 const uiPorts: Record<string, number> = {
   dockge: 5001,
+  // PRE_RELEASE_COMPAT W33: resolve Alpha.1/2 qBittorrent and PeerBanHelper bridge links. Remove before 0.1.0.
   qbittorrent: 8080,
   openlist: 5244,
   peerbanhelper: 9898,
@@ -579,6 +581,7 @@ function Paths({
   const [cache, setCache] = useState(draft?.Cache ?? initial?.Cache ?? "");
   const [local, setLocal] = useState(draft?.Disk ?? initial?.Disk ?? "");
   const { t, msg } = useLocale();
+  // PRE_RELEASE_COMPAT W33: allow an explicit Alpha.1/2 bridge switch without a storage edit. Remove before 0.1.0.
   const changed = initial
     ? template === "qbittorrent"
       ? !!initial.Bridge ||
@@ -652,6 +655,7 @@ function Paths({
       )}
       {(q || template === "peerbanhelper") && (
         <Alert color="yellow">
+          {/* PRE_RELEASE_COMPAT W33: warn before switching Alpha.1/2 to Host. Remove before 0.1.0. */}
           {initial?.Bridge && t("切换至 Host 将移除端口映射并短暂中断服务。")}
           {t("Host 模式共享宿主网络，请仅向可信网络开放管理端口。")} WebUI TCP{" "}
           {uiPorts[template]} {q && t("BT 入站端口由 qBittorrent 管理。")}

@@ -91,6 +91,7 @@ def redeploy(send,wait,password):
         api(dict(old,Revision=settings()["Revision"]))
         guest("grep -qx keep data-marker; test ! -e compose.yml.bak")
         assert settings()==before
+    # PRE_RELEASE_COMPAT W33: Alpha.1/2 bridge switch, rollback and rediscovery. Remove before 0.1.0.
     guest("kill $listener || true")
     guest("""cd /opt/docker/qbittorrent; cp compose.yml /tmp/host.yml; sed -i '/network_mode: host/c\\    ports:\\n      - "8080:8080"\\n      - "6881:6881"\\n      - "6881:6881/udp"' compose.yml; docker compose up -d --wait </dev/null""")
     bridge=settings()
