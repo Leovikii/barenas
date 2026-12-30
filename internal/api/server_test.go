@@ -289,24 +289,28 @@ func TestDockerProgress(t *testing.T) {
 		reader, writer := io.Pipe()
 		var state docker.State
 		done := make(chan error, 1)
+		if !s.beginTask(w, "docker", "demo") || s.beginTask(httptest.NewRecorder(), "permissions", "/srv/data") {
+			t.Fatal("task exclusion")
+		}
 		go func() { done <- s.readDocker(json.NewDecoder(reader), &state) }()
 		io.WriteString(writer, `{"Stage":"demo — 部署中"}`)
 		synctest.Wait()
 		go s.stream(w, r)
 		synctest.Wait()
-		if !strings.Contains(w.Body.String(), "event: docker.progress\ndata: demo — 部署中\n\n") {
+		if !strings.Contains(w.Body.String(), "event: task.progress\ndata: ") || !strings.Contains(w.Body.String(), "demo — 部署中") {
 			t.Fatal(w.Body.String())
 		}
 		io.WriteString(writer, `{"Error":"failed","env":"SECRET"}`)
 		if err := <-done; err != nil || state.Error != "failed" {
 			t.Fatal(err, state.Error)
 		}
+		s.finishTask(state.Error, 0)
 		synctest.Wait()
-		if !strings.Contains(w.Body.String(), "event: docker.progress\ndata: \n\n") || strings.Contains(w.Body.String(), "SECRET") {
+		if !strings.Contains(w.Body.String(), "\"Error\":\"failed\"") || strings.Contains(w.Body.String(), "SECRET") {
 			t.Fatal("missing reset or leaked config")
 		}
-		if s.readDocker(json.NewDecoder(strings.NewReader(`{"Stage":"demo"}`)), &state) == nil || s.dockerStage != nil {
-			t.Fatal("missing result must clear progress and fail")
+		if s.readDocker(json.NewDecoder(strings.NewReader(`{"Stage":"demo"}`)), &state) == nil {
+			t.Fatal("missing result must fail")
 		}
 		s.mu.Lock()
 		delete(s.auth.Sessions, key(r))

@@ -45,24 +45,24 @@ async function main() {
         .getByRole("button", { name: "统一权限", exact: true })
         .first();
       await align.click();
-      await dialog.getByLabel("子目录（选填）").fill("batch");
+      assert.equal(await dialog.getByLabel("子目录（选填）").count(), 0);
       const done = page.waitForResponse(
         (r) => r.url().endsWith("/storage/permissions"),
         { timeout: 180000 },
       );
       await dialog.getByRole("button", { name: "统一权限" }).click();
-      await click("转入后台");
-      await dialog.waitFor({ state: "hidden" });
-      await page.getByText("正在统一权限", { exact: true }).waitFor();
-      await align.click();
-      await dialog.getByText("/srv/data1/batch").waitFor();
-      await dialog.getByRole("status").waitFor();
+      await page.locator(".mantine-Modal-content").waitFor({ state: "hidden" });
+      await page
+        .locator("header button")
+        .filter({ hasText: "统一权限" })
+        .waitFor();
       const result = await (await done).json();
-      assert.equal(result.Processed, 20001);
-      assert.equal(result.Changed, 20001);
-      assert.equal(result.Skipped, 0);
+      assert(result.Processed >= 20002 && result.Changed >= 20001);
+      assert(result.Skipped >= 2);
       assert.equal(result.Error, "");
       await dialog.waitFor({ state: "hidden" });
+      await align.click();
+      assert.equal(await dialog.getByText(/已处理|已修改|已跳过/).count(), 0);
       console.log("PASS background permissions and progress recovery");
       return;
     }
@@ -70,7 +70,13 @@ async function main() {
     if (phase === "create") {
       await page.getByRole("switch", { name: "Samba 服务" }).press("Space");
       await dialog.getByText(/wsdd2/).waitFor();
+      const installed = page.waitForResponse(
+        (r) =>
+          r.url().endsWith("/components") && r.request().method() === "POST",
+        { timeout: 235000 },
+      );
       await click("确认安装");
+      await installed;
       await dialog.waitFor({ state: "hidden", timeout: 235000 });
       let requests = 0;
       page.on("request", (r) => {

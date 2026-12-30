@@ -1,6 +1,20 @@
-# BareNAS 0.1.0-alpha.2 开发台账
+# BareNAS 0.1.0-alpha.3 开发台账
 
-[开发计划](plan.md) · [Alpha.2 问题与验证](alpha.2.md) · [Alpha.1 实施与验证](alpha.1.md) · [实机清单](hardware.md) · [开发阶段记录](dev.md)
+[开发计划](plan.md) · [Alpha.3 问题与计划](alpha.3.md) · [Alpha.2 问题与验证](alpha.2.md) · [Alpha.1 实施与验证](alpha.1.md) · [实机清单](hardware.md) · [开发阶段记录](dev.md)
+
+## Alpha.3 开发与验收
+
+2026-12-30，源码版本为 `0.1.0-alpha.3`。见[候选包验收](alpha.3.md#候选包验收)与[实机隔离验证和剩余项目](hardware.md#alpha3-实机复验)。需要提权或现场配合的实机项目由设备管理员接手。
+
+| 编号 | 范围 | 状态 | 依据与定稿方案 |
+| --- | --- | --- | --- |
+| W32 | A7、A9、A10 Alpha.2 审计收口修复 | 自动化通过，实机待验 | 见 [alpha.3.md](alpha.3.md)：重开「统一权限」不回显上次旧任务结果/报错；Docker 受阻恢复按钮取消无边框 `subtle`；「关机」最终确认按钮标红并明确动词；qBittorrent 仅改子目录重新部署补全路径差异提示；UPS `prepareUSB` 容忍 `settle` 期间 `devnum` 重连递增且复核 `nut` 组权限。 |
+| W33 | A7、A9、A11 qBittorrent 与 PeerBanHelper Host 网络 | 虚拟机复验通过，实机待验 | [W33](alpha.3.md#w33-qbittorrent-和-peerbanhelper-必须使用-host-网络) 两个预设强制 Host，移除端口映射，复用冲突检查和 WebUI 入口识别。验证同机联动、入站 Peer 地址与旧项目处理。卸载控制器后重启虚拟机，联动、六个任务与 BT 端口均恢复。双核软件模拟下 Java 异常退出见[复验说明](alpha.3.md#候选包验收)。Dockge、OpenList 保留桥接。 |
+| W34 | A9、A11 Docker 部署失败诊断 | 自动化通过 | [W34](alpha.3.md#w34-docker-部署失败诊断与手动重试) 显示失败阶段、脱敏原因、实际状态和处理建议。保留手动重试。首次失败不移入隐藏备份，重部署只用内存回滚。 |
+| W35 | A8、A10、A11 简化自动关机磁盘轮询、阻拦日志与 NVMe SMART 节点修复 | 自动化通过，实机待验 | [W35](alpha.3.md#w35-简化自动关机磁盘轮询补齐阻拦日志并修复-nvme-smart-查询节点) 实机确认 `smartmontools 7.4-3` 查 `/dev/nvme0n1` 报 `Invalid Field (0x4002)` 导致自动关机永久受阻。看齐 OMV `autoshutdown` 移除 `auto.sh` 每 5 分钟磁盘 `smartctl` 轮询（保留其余防护与前台进程拦截），`block()` 原因变化时写一行 journald 日志，并将 `health.go` NVMe 查询统一改为控制器节点 `/dev/nvme<N>`。 |
+| W36 | A5、A6、A7、A9、A11 顶栏活跃任务胶囊、自更新弹窗收敛与「统一权限」简化 | 自动化通过，实机待验 | [W36](alpha.3.md#w36-顶栏活跃任务胶囊自更新弹窗收敛与统一权限简化) 将组件安装、Docker 部署、自更新与统一权限的后台进度收敛为顶栏活跃任务胶囊（无队列、平时隐身、新发起与失败时自动展开无遮罩浮层，确认弹窗提交即关）；自更新日志迁入单层确认弹窗、接入阶段进度并在重启重连后自动重载网页；统一权限去掉子目录手输框与三联计数，整卷模式放行同卷普通硬链接，坚持不引入 POSIX ACL。 |
+| W37 | A7 `PresetNumber` 原地单控件切换 | 自动化通过 | [W37](alpha.3.md#w37-presetnumber-改为原地单控件切换) 取消选「自定义」后下方叠放第二框，改为单行原地互斥切换 `Select` ↔ `<NumberInput hideControls />`（右侧带单位与 `▾` 按钮，点击直接切回并自动展开预设下拉，未选点空白保留原自定义值），保持双列网格严格齐平。 |
+| W38 | A7、A8 双列卡片自然高度、磁盘卡舒展排版与「统一权限」图标 | 自动化通过 | [W38](alpha.3.md#w38-全站双列卡片自然高度物理磁盘卡片舒展排版与统一权限图标补齐) 全站双列 `CardGrid` 统一 `align-items: start` 自然高度并清理等高特例 CSS；物理磁盘卡将 `WWN` 与底栏操作按钮分行避免挤压，并为「统一权限」按钮补齐 15 px Tabler 线性图标。 |
 
 ## Alpha.2 开发与验收
 

@@ -167,17 +167,10 @@ nav .links button:last-child {
 .card-grid .setting-line.hold,
 .card-grid .next-run {
   border-top: 1px solid var(--mantine-color-dark-5);
-  min-height: 45px;
   padding: 12px 0 0;
-}
-.card-grid .user-row {
-  margin-block: auto 0;
 }
 .user-row > .mantine-Group-root {
   margin-left: auto;
-}
-.card-grid .ups-policy {
-  margin-top: auto;
 }
 nav button {
   padding: 0 16px;
@@ -440,7 +433,7 @@ nav small {
 html {
   scroll-padding-top: 200px;
 }
-.general .card-grid {
+.card-grid {
   align-items: start;
 }
 .general .language + .setting-line {
@@ -847,23 +840,22 @@ body .mantine-Input-input:focus-within:not([data-error]) {
   display: none;
 }
 .card-grid > .mantine-Paper-root {
-  display: flex;
-  flex-direction: column;
   min-width: 0;
-}
-.card-grid > .mantine-Paper-root > .mantine-Stack-root:only-child {
-  flex: 1;
 }
 .card-grid .card-foot {
-  margin-top: auto;
   padding-top: 12px;
 }
-.card-grid .disk-foot .mantine-Text-root {
-  flex: 1 1 120px;
-  min-width: 0;
+.disk-foot {
+  margin-top: 16px;
+  border-top: 1px solid var(--mantine-color-dark-5);
 }
-.card-grid .disk-foot .mantine-Group-root {
-  max-width: 100%;
+.disk-meta {
+  display: block;
+  margin-top: 10px;
+}
+.disk-capacity .disk-meta {
+  float: right;
+  margin: 0 0 0 8px;
 }
 .setting-line:not(.hold):hover {
   background: #cdd6f408;

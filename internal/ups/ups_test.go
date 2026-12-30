@@ -68,6 +68,19 @@ func TestFindUSB(t *testing.T) {
 		if name == "1-1" && (err != nil || d.path != path || d.node != "/dev/bus/usb/001/012") {
 			t.Fatal(d, err)
 		}
+		if name == "1-1" {
+			if err := os.WriteFile(path+"/devnum", []byte("13"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			after, err := find()
+			if err != nil || after.node != "/dev/bus/usb/001/013" {
+				t.Fatal(after, err)
+			}
+			after.node = "/dev/null"
+			if !after.ready(0) {
+				t.Fatal("ready character device rejected")
+			}
+		}
 		if name == "1-2" && err == nil {
 			t.Fatal("ambiguous device accepted")
 		}

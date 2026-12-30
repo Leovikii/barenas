@@ -4,7 +4,6 @@ import {
   Alert,
   Button,
   Group,
-  Loader,
   Badge,
   Paper,
   Select,
@@ -20,7 +19,8 @@ import {
   IconArrowRight,
   IconExternalLink,
 } from "@tabler/icons-react";
-import { useState } from "react";
+import { startTask, taskFailure, type Recovery } from "./Task";
+import { useEffect, useState } from "react";
 import { Permissions } from "./Permissions";
 import { call, queries, Failure } from "./api";
 import { useAction } from "./Components";
@@ -36,7 +36,7 @@ const apps = {
 };
 const info: Record<string, [string, string]> = {
   dockge: ["管理 Compose 项目", "5001"],
-  qbittorrent: ["BT 下载", "8080, 6881 TCP/UDP"],
+  qbittorrent: ["BT 下载", "8080"],
   peerbanhelper: ["过滤异常节点", "9898"],
   openlist: ["聚合文件存储", "5244"],
 };
@@ -54,8 +54,11 @@ type Config = {
   Disk: string;
   Cache: string;
   Revision: string;
+  Bridge?: boolean;
+  Retry?: boolean;
 };
 type Container = {
+  HostPort?: string;
   App?: keyof typeof apps;
   Name: string;
   State: string;
@@ -81,15 +84,24 @@ async function read(presets: boolean): Promise<State> {
     !Array.isArray(v.Containers) ||
     !v.Containers.every(
       (c: Container) =>
+        (c?.HostPort === undefined ||
+          ((c.App === "qbittorrent" || c.App === "peerbanhelper") &&
+            typeof c.HostPort === "string" &&
+            /^[1-9]\d{0,4}$/.test(c.HostPort) &&
+            Number(c.HostPort) <= 65535)) &&
         (c?.App === undefined ||
           (typeof c.App === "string" && Object.hasOwn(apps, c.App))) &&
         [c?.Name, c?.State, c?.Ports].every((x) => typeof x === "string"),
     ) ||
     (v.Settings != null &&
-      !Object.values(v.Settings).every((x: any) =>
-        [x?.Disk, x?.Cache, x?.Revision, x?.Subpath].every(
-          (s) => typeof s === "string",
-        ),
+      !Object.values(v.Settings).every(
+        (x: any) =>
+          [x?.Bridge, x?.Retry].every(
+            (v) => v === undefined || typeof v === "boolean",
+          ) &&
+          [x?.Disk, x?.Cache, x?.Revision, x?.Subpath].every(
+            (s) => typeof s === "string",
+          ),
       )) ||
     (presets &&
       (!v.Space ||
@@ -100,7 +112,7 @@ async function read(presets: boolean): Promise<State> {
             typeof t?.path === "string" && typeof t.source === "string",
         ) ||
         !Object.keys(apps).every((k) =>
-          ["", "conflict", "deployed"].includes(v.Presets?.[k]),
+          ["", "conflict", "deployed", "retry"].includes(v.Presets?.[k]),
         )))
   )
     throw Error("Docker 状态格式错误");
@@ -117,6 +129,7 @@ const uiPorts: Record<string, number> = {
 function link(c: Container) {
   if (!c.App || c.State !== "running") return;
   const host = location.hostname;
+  if (c.HostPort) return "http://" + host + ":" + c.HostPort + "/";
   const ports = new Set<number>();
   for (const port of c.Ports.split(", ")) {
     const match = port.match(/^(.+):(\d+)->(\d+)\/tcp$/);
@@ -223,10 +236,9 @@ export function Apps({ manage }: { manage: () => void }) {
 export default function Docker({
   navigate,
   online,
-  stage,
 }: {
   online: boolean;
-  stage: string;
+
   navigate: Navigate;
 }) {
   const { t, msg } = useLocale();
@@ -241,12 +253,20 @@ export default function Docker({
   });
   const review = useAction(online);
   const [template, choose] = useState<keyof typeof apps>();
-  const progress = stage && online && (
-    <Group role="status">
-      <Loader size="xs" />
-      {msg(stage)}
-    </Group>
-  );
+  const restore = useQuery<Recovery | null>({
+    queryKey: ["restore-deployment"],
+    enabled: false,
+  }).data;
+  const [draft, setDraft] = useState<Recovery>();
+  useEffect(() => {
+    if (restore && Object.hasOwn(apps, restore.Template)) {
+      setDraft(restore);
+      choose(restore.Template as keyof typeof apps);
+      report(restore.error);
+      setBlocks(restore.blocks);
+      queries.setQueryData(["restore-deployment"], null);
+    }
+  }, [restore]);
   const [message, report] = useState("");
   const [blocks, setBlocks] = useState<Failure["blocks"]>([]);
   if (!s)
@@ -256,7 +276,7 @@ export default function Docker({
       <LoadingState />
     );
   const others = s.Containers.filter((c) => !c.App);
-  const disabled = !online || review.busy || !!stage || !!error;
+  const disabled = !online || review.busy || !!error;
   async function submit(
     Template?: string,
     Disk = "",
@@ -282,7 +302,29 @@ export default function Docker({
         Template || !s.Installed ? ["docker"] : [],
         async () => {
           try {
-            await call("docker", "POST", body, true);
+            if (Template) {
+              choose(undefined);
+              setDraft(undefined);
+              queries.setQueryData(["failed-deployment"], null);
+              startTask("docker", Template);
+            }
+            try {
+              await call("docker", "POST", body, true);
+            } catch (e) {
+              if (!Template) throw e;
+              queries.setQueryData(["failed-deployment"], {
+                Template,
+                Disk,
+                Cache,
+                Revision,
+                Subpath,
+                targets: s.Targets,
+                blocks: e instanceof Failure ? e.blocks : [],
+                error: (e as Error).message,
+              });
+              taskFailure(e);
+              return;
+            }
             choose(undefined);
           } finally {
             await refetch({ cancelRefetch: false });
@@ -294,7 +336,7 @@ export default function Docker({
         !Template && s.Running
           ? t("停止 Docker 会影响运行中的容器")
           : undefined,
-        true,
+        !Template,
         t("停止服务"),
       );
     } catch (e) {
@@ -341,7 +383,7 @@ export default function Docker({
                     s.Running &&
                     !s.ListError && (
                       <Badge color={state ? "red" : "gray"}>
-                        {state === "deployed"
+                        {state === "deployed" || state === "retry"
                           ? t("容器缺失")
                           : state
                             ? t("名称冲突")
@@ -352,8 +394,8 @@ export default function Docker({
                 </Group>
                 <Text size="sm">{msg(info[key][0])}</Text>
                 <Text size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>
-                  {c ? t("发布端口") : t("默认端口")}{" "}
-                  {c ? c.Ports || "—" : info[key][1]}
+                  {c?.HostPort ? "Host" : c ? t("发布端口") : t("默认端口")}{" "}
+                  {c ? c.HostPort || c.Ports || "—" : info[key][1]}
                 </Text>
                 <Group className="card-foot" justify="end">
                   {c &&
@@ -361,7 +403,7 @@ export default function Docker({
                     (key === "qbittorrent" || key === "openlist") && (
                       <Text size="sm">{t("请通过原生 Compose 维护")}</Text>
                     )}
-                  {(edit || !state) && (
+                  {(edit || !state || state === "retry") && (
                     <Button
                       variant={edit ? "subtle" : "light"}
                       leftSection={edit ? <IconEdit size={15} /> : undefined}
@@ -371,10 +413,15 @@ export default function Docker({
                       onClick={() => {
                         report("");
                         setBlocks([]);
+                        setDraft(undefined);
                         choose(key as keyof typeof apps);
                       }}
                     >
-                      {edit ? t("编辑") : t("部署")}
+                      {edit
+                        ? t("编辑")
+                        : state === "retry"
+                          ? t("重试")
+                          : t("部署")}
                     </Button>
                   )}
                   {url && (
@@ -440,7 +487,6 @@ export default function Docker({
         </Paper>
       )}
 
-      {!template && !review.panel && progress}
       {review.modal(
         template
           ? {
@@ -453,6 +499,7 @@ export default function Docker({
               },
               form: (
                 <Paths
+                  draft={draft}
                   navigate={navigate}
                   s={s}
                   template={template}
@@ -474,12 +521,12 @@ export default function Docker({
               ),
             }
           : undefined,
-        progress,
       )}
     </Stack>
   );
 }
 function Paths({
+  draft,
   navigate,
   s,
   template,
@@ -492,6 +539,7 @@ function Paths({
 }: {
   navigate: Navigate;
   s: State;
+  draft?: Recovery;
   template: string;
   disabled: boolean;
   message: string;
@@ -506,21 +554,40 @@ function Paths({
     subpath?: string,
   ) => void;
 }) {
-  const [repair, setRepair] = useState<{ target: Target; folder: string }>();
+  const [repair, setRepair] = useState<
+    { target: Target; folder: string } | undefined
+  >(() => {
+    const path = draft?.repair;
+    if (!path) return;
+    const target = s.Targets.find(
+      (v) =>
+        v.source.startsWith("UUID=") &&
+        (v.path === path || path.startsWith(v.path + "/")) &&
+        draft.targets.some(
+          (old) => old.path === v.path && old.source === v.source,
+        ),
+    );
+    if (target) return { target, folder: path.slice(target.path.length + 1) };
+  });
   const [initial] = useState(s.Settings?.[template]);
-  const [download, setDownload] = useState<string | undefined>(initial?.Disk);
-  const [subpath, setSubpath] = useState(initial?.Subpath ?? "");
-  const [cache, setCache] = useState(initial?.Cache ?? "");
-  const [local, setLocal] = useState(initial?.Disk ?? "");
+  const [download, setDownload] = useState<string | undefined>(
+    draft?.Disk || initial?.Disk,
+  );
+  const [subpath, setSubpath] = useState(
+    draft?.Subpath ?? initial?.Subpath ?? "",
+  );
+  const [cache, setCache] = useState(draft?.Cache ?? initial?.Cache ?? "");
+  const [local, setLocal] = useState(draft?.Disk ?? initial?.Disk ?? "");
   const { t, msg } = useLocale();
   const changed = initial
     ? template === "qbittorrent"
-      ? download !== initial.Disk ||
+      ? !!initial.Bridge ||
+        download !== initial.Disk ||
         cache !== initial.Cache ||
         subpath !== initial.Subpath
       : local !== initial.Disk
     : !!download || !!cache || !!local || !!subpath;
-  const prompt = useLeavePrompt(changed, cancel);
+  const prompt = useLeavePrompt(changed && !initial?.Bridge, cancel);
   const { paths, only, available } = useLocations(s.Targets, s.Space);
   const disk = download ?? only?.path ?? "";
   const valid = (path: string) => s.Targets.some((t) => t.path === path);
@@ -534,7 +601,7 @@ function Paths({
   ) {
     return (
       <Select
-        disabled={disabled}
+        disabled={disabled || initial?.Retry}
         label={label}
         required={!fallback}
         allowDeselect={false}
@@ -557,11 +624,16 @@ function Paths({
         target={repair.target}
         subpath={repair.folder}
         online={online}
+        submitted={cancel}
         close={() => setRepair(undefined)}
       />
     );
   const q = template === "qbittorrent",
     o = template === "openlist";
+  const previous =
+    (initial?.Disk ?? "") +
+    (q && initial?.Subpath ? "/" + initial.Subpath : "");
+  const next = q ? disk + (subpath ? "/" + subpath : "") : local;
   return (
     <Stack>
       {prompt}
@@ -578,11 +650,18 @@ function Paths({
           )}
         </Alert>
       )}
+      {(q || template === "peerbanhelper") && (
+        <Alert color="yellow">
+          {initial?.Bridge && t("切换至 Host 将移除端口映射并短暂中断服务。")}
+          {t("Host 模式共享宿主网络，请仅向可信网络开放管理端口。")} WebUI TCP{" "}
+          {uiPorts[template]} {q && t("BT 入站端口由 qBittorrent 管理。")}
+        </Alert>
+      )}
       {q &&
         mount(t("存储空间"), disk, setDownload, subpath ? "/" + subpath : "")}
       {q && disk && (
         <TextInput
-          disabled={disabled}
+          disabled={disabled || initial?.Retry}
           label={t("子目录（选填）")}
           value={subpath}
           onChange={(e) => setSubpath(e.currentTarget.value)}
@@ -625,10 +704,10 @@ function Paths({
           <div>
             {t("容器用户和组")} {q ? "911:100" : "912:100"}
           </div>
-          {(q ? disk : local) !== initial.Disk && (
+          {next !== previous && (
             <div>
-              {q ? t("下载目录") : t("本地存储")} {initial.Disk || t("不挂载")}{" "}
-              → {(q ? disk : local) || t("不挂载")}
+              {q ? t("下载目录") : t("本地存储")} {previous || t("不挂载")} →{" "}
+              {next || t("不挂载")}
             </div>
           )}
           {q && cache !== initial.Cache && (
@@ -653,7 +732,7 @@ function Paths({
                 </Text>
                 {target?.source.startsWith("UUID=") ? (
                   <Button
-                    variant="subtle"
+                    variant="default"
                     disabled={disabled}
                     onClick={() =>
                       setRepair({
@@ -683,7 +762,8 @@ function Paths({
         <Button
           disabled={
             disabled ||
-            (!!initial && !changed) ||
+            (!!initial && !initial.Retry && !changed) ||
+            (!!initial?.Retry && changed) ||
             (q && (!valid(disk) || (!!cache && !valid(cache)))) ||
             (o && !!local && !valid(local))
           }
@@ -692,12 +772,12 @@ function Paths({
               template,
               q ? disk : local,
               q ? cache : "",
-              initial?.Revision,
+              initial?.Retry ? "" : initial?.Revision,
               subpath,
             )
           }
         >
-          {initial ? t("重新部署") : t("确认部署")}
+          {initial?.Retry ? t("重试") : initial ? t("重新部署") : t("确认部署")}
         </Button>
       </Group>
     </Stack>

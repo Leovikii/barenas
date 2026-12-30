@@ -1,4 +1,4 @@
-import { Permissions, usePermissions } from "./Permissions";
+import { Permissions } from "./Permissions";
 import { PresetNumber } from "./PresetNumber";
 import {
   IconArrowRight,
@@ -7,6 +7,7 @@ import {
   IconServer,
   IconMoon,
   IconPlug,
+  IconShieldCheck,
   IconPlugOff,
   IconEraser,
   IconEdit,
@@ -166,7 +167,7 @@ export default function Storage({ page, online, navigate }: Props) {
   const review = useAction(online);
   const [detail, show] = useState<{ smart: Device } | { idle: Disk }>();
   const [align, setAlign] = useState<Volume>();
-  const job = usePermissions();
+
   const closeAlign = () => setAlign(undefined);
   const closeDetail = () => show(undefined);
   if (error) return <Alert color="red">{msg(error.message)}</Alert>;
@@ -298,10 +299,6 @@ export default function Storage({ page, online, navigate }: Props) {
             {disks.map((d) => {
               const choices = partitions(d.name);
               const mounted = choices.filter((v) => v.action === "unmount");
-              const busy =
-                job &&
-                !job.Done &&
-                mounted.some((v) => job.source === "UUID=" + v.id);
               const smart = !!d.wwn && ["sata", "nvme"].includes(d.tran);
               const mount = choices.some((v) => v.action === "mount");
               const unmount = choices.some((v) => v.action === "unmount");
@@ -316,10 +313,26 @@ export default function Storage({ page, online, navigate }: Props) {
                   ...volumes.flatMap((p) => p.mountpoints),
                 ]),
               ];
+              const capacities =
+                services?.Volumes.filter((v) => paths.includes(v.Path)) ?? [];
+              const metadata = (
+                <Text
+                  component="span"
+                  className="disk-meta"
+                  size="xs"
+                  c="dimmed"
+                >
+                  WWN {d.wwn || "—"}{" "}
+                  {!d.canFormat &&
+                    d.blocked !== "mounted" &&
+                    msg(disabledReasons[d.blocked || ""] || "不支持")}
+                </Text>
+              );
               return (
                 <Paper
                   key={d.name}
                   data-device={d.name}
+                  p="lg"
                   style={{ overflowWrap: "anywhere" }}
                 >
                   <Group justify="space-between" gap="xs">
@@ -386,102 +399,82 @@ export default function Storage({ page, online, navigate }: Props) {
                       </Button>
                     )}
                   </Group>
-                  {services?.Volumes.filter((v) => paths.includes(v.Path)).map(
-                    (v) => (
-                      <div key={v.Path} className="disk-capacity">
-                        {paths.length > 1 && <small>{v.Path}</small>}
-                        <Capacity {...v} />
-                      </div>
-                    ),
-                  )}
-                  <Group
-                    className="card-foot disk-foot"
-                    justify="space-between"
-                    gap="xs"
-                  >
-                    <Text size="xs" c="dimmed">
-                      WWN {d.wwn || "—"}{" "}
-                      {!d.canFormat &&
-                        d.blocked !== "mounted" &&
-                        msg(disabledReasons[d.blocked || ""] || "不支持")}
-                    </Text>
-                    <Group gap="xs" ml="auto" justify="end">
-                      {busy && <Badge>{t("正在统一权限")}</Badge>}
-                      {d.blocked !== "system" &&
-                        mounted.map((v) => (
-                          <Button
-                            key={v.target}
-                            size="xs"
-                            variant="subtle"
-                            disabled={
-                              !online ||
-                              !!(
-                                job &&
-                                !job.Done &&
-                                job.source !== "UUID=" + v.id
-                              )
-                            }
-                            onClick={() => setAlign(v)}
-                          >
-                            {t("统一权限")}
-                            {mounted.length > 1 && " " + v.target}
-                          </Button>
-                        ))}
-                      {d.blocked !== "system" && choices.length > 0 && (
+                  {capacities.map((v, i) => (
+                    <div key={v.Path} className="disk-capacity">
+                      {paths.length > 1 && <small>{v.Path}</small>}
+                      <Capacity {...v} extra={i === 0 ? metadata : null} />
+                    </div>
+                  ))}
+                  {!capacities.length && metadata}
+                  <Group className="card-foot disk-foot" gap="xs" justify="end">
+                    {d.blocked !== "system" &&
+                      mounted.map((v) => (
                         <Button
-                          variant={mount ? "light" : "subtle"}
-                          leftSection={
-                            mount ? (
-                              <IconPlug size={15} />
-                            ) : (
-                              <IconPlugOff size={15} />
-                            )
-                          }
-                          size="xs"
-                          disabled={!online || busy}
-                          onClick={() => select(choices[0])}
-                        >
-                          {mount && unmount
-                            ? t("挂载或卸载")
-                            : mount
-                              ? t("挂载")
-                              : t("卸载")}
-                        </Button>
-                      )}
-                      {timer && (
-                        <Button
+                          key={v.target}
+                          leftSection={<IconShieldCheck size={15} />}
                           size="xs"
                           variant="subtle"
-                          leftSection={<IconMoon size={15} />}
-                          onClick={() => show({ idle: timer })}
+                          disabled={!online}
+                          onClick={() => setAlign(v)}
                         >
-                          {t("休眠设置")}
+                          {t("统一权限")}
+                          {mounted.length > 1 && " " + v.target}
                         </Button>
-                      )}
+                      ))}
+                    {d.blocked !== "system" && choices.length > 0 && (
                       <Button
-                        variant={
-                          parts.length || d.fstype || !d.canFormat
-                            ? "subtle"
-                            : "light"
+                        variant={mount ? "light" : "subtle"}
+                        leftSection={
+                          mount ? (
+                            <IconPlug size={15} />
+                          ) : (
+                            <IconPlugOff size={15} />
+                          )
                         }
-                        color="red"
-                        leftSection={<IconEraser size={15} />}
                         size="xs"
-                        disabled={!online || busy || !d.canFormat}
-                        onClick={() =>
-                          select({
-                            name: d.name,
-                            size: d.size,
-                            id: d.wwn,
-                            action: "format",
-                            fs: "",
-                            target: "",
-                          })
-                        }
+                        disabled={!online}
+                        onClick={() => select(choices[0])}
                       >
-                        {t("格式化")}
+                        {mount && unmount
+                          ? t("挂载或卸载")
+                          : mount
+                            ? t("挂载")
+                            : t("卸载")}
                       </Button>
-                    </Group>
+                    )}
+                    {timer && (
+                      <Button
+                        size="xs"
+                        variant="subtle"
+                        leftSection={<IconMoon size={15} />}
+                        onClick={() => show({ idle: timer })}
+                      >
+                        {t("休眠设置")}
+                      </Button>
+                    )}
+                    <Button
+                      variant={
+                        parts.length || d.fstype || !d.canFormat
+                          ? "subtle"
+                          : "light"
+                      }
+                      color="red"
+                      leftSection={<IconEraser size={15} />}
+                      size="xs"
+                      disabled={!online || !d.canFormat}
+                      onClick={() =>
+                        select({
+                          name: d.name,
+                          size: d.size,
+                          id: d.wwn,
+                          action: "format",
+                          fs: "",
+                          target: "",
+                        })
+                      }
+                    >
+                      {t("格式化")}
+                    </Button>
                   </Group>
                 </Paper>
               );

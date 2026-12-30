@@ -24,7 +24,13 @@ async function main() {
       await dialog.getByText(/docker-ce-cli/).waitFor();
       if ((await dialog.innerText()).includes("samba"))
         throw Error("unselected group");
+      const installed = page.waitForResponse(
+        (r) =>
+          r.request().method() === "POST" && r.url().endsWith("/components"),
+        { timeout: 235000 },
+      );
       await click("确认安装");
+      await installed;
       await dialog.waitFor({ state: "hidden", timeout: 235000 });
 
       if (!(await page.getByRole("checkbox", { name: "Docker" }).isDisabled()))
@@ -94,7 +100,7 @@ async function main() {
       page
         .locator(".preset")
         .filter({ hasText: name })
-        .getByRole("button", { name: "部署" })
+        .getByRole("button", { name: /部署|重试/ })
         .click();
     await deploy("Dockge");
     await page
@@ -128,33 +134,56 @@ async function main() {
         }
       }
       if (name === "qBittorrent" && !pool) {
-        const dialog = page.getByRole("dialog");
+        const dialog = page.locator(".mantine-Modal-content");
         await click("确认部署");
+        await click("返回部署表单");
         await dialog.getByText(/Anime.*2755/).waitFor();
-        await dialog.getByRole("button", { name: "统一权限" }).click();
-        await dialog.getByLabel("子目录（选填）").waitFor();
+        await dialog
+          .getByRole("button", { name: "统一权限", exact: true })
+          .click();
+        await dialog.getByText(/Anime.*users/).waitFor();
         const done = page.waitForResponse((r) =>
           r.url().endsWith("/storage/permissions"),
         );
-        await dialog.getByRole("button", { name: "统一权限" }).click();
+        await dialog
+          .getByRole("button", { name: "统一权限", exact: true })
+          .click();
         const result = await (await done).json();
         if (result.Error || result.Changed !== 1)
           throw Error(JSON.stringify(result));
-        await dialog.getByRole("button", { name: "确认部署" }).waitFor();
+        await deploy(name);
+        for (const [label, disk] of [
+          ["存储空间", "data1"],
+          ["下载缓存", "data2"],
+        ]) {
+          await page
+            .getByLabel(label)
+            .filter({ visible: true })
+            .first()
+            .click();
+          await page.getByRole("option", { name: new RegExp(disk) }).click();
+        }
       }
       const res = page.waitForResponse(
         (r) =>
           r.url().endsWith("/v1/docker") && r.request().method() === "POST",
         { timeout: 220000 },
       );
-      await click("确认部署");
+      await page
+        .locator(".mantine-Modal-content")
+        .getByRole("button", { name: /确认部署|重试/ })
+        .click();
       const response = await res;
       if (!response.ok()) throw Error(await response.text());
-      await page
+      const link = page
         .locator(".preset")
         .filter({ hasText: name })
-        .getByRole("link", { name: "打开" })
-        .waitFor();
+        .getByRole("link", { name: "打开" });
+      for (let i = 0; i < 30 && !(await link.isVisible()); i++) {
+        await page.waitForTimeout(2000);
+        await click("刷新");
+      }
+      await link.waitFor();
       console.log("PASS deployed", name);
     }
   } finally {

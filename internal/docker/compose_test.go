@@ -31,6 +31,10 @@ func TestPresets(t *testing.T) {
 			t.Fatal("unexpected external edit")
 		}
 		if name == "qbittorrent" {
+			y = strings.Replace(y, hostMode, bridgePorts[name], 1)
+			if s, ok := recognize(name, y); !ok || !s.Bridge || s.Revision == "" {
+				t.Fatal("bridge upgrade")
+			}
 			if s, ok := recognize(name, strings.Replace(y, "6881:6881/udp", "16881:6881/udp", 1)); !ok || s.Revision != "" {
 				t.Fatal("custom UDP port must stay read-only")
 			}
@@ -68,36 +72,12 @@ func TestContainers(t *testing.T) {
 		t.Fatal("invalid list")
 	}
 }
-func TestFailedDeployment(t *testing.T) {
-	base := t.TempDir()
-	dir, backup := base+"/app", base+"/.backup"
-	p := project{name: "dockge", yaml: "original"}
-	if err := os.Mkdir(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	original, err := os.Stat(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, content := range []string{"external", "original"} {
-		if err = os.WriteFile(dir+"/compose.yml", []byte(content), 0600); err != nil {
-			t.Fatal(err)
+func TestDiagnosis(t *testing.T) {
+	for s, want := range map[string]string{"pull access denied": "镜像拉取", "address already in use": "端口", "failed to create container": "容器创建", "canceled": "原因未确认"} {
+		got := diagnosis(s + " https://user:secret@registry/?token=secret").Error()
+		if strings.Contains(got, "secret") || !strings.Contains(got, want) {
+			t.Fatal(got)
 		}
-		if p.backup(dir, backup, original) != (content == p.yaml) {
-			t.Fatal(content)
-		}
-	}
-	if data, err := os.ReadFile(backup + "/compose.yml"); err != nil || string(data) != p.yaml {
-		t.Fatal(err)
-	}
-	if err = os.Mkdir(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(dir+"/compose.yml", []byte(p.yaml), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if p.backup(dir, base+"/.other", original) {
-		t.Fatal("moved replacement")
 	}
 }
 func TestDirectories(t *testing.T) {
@@ -157,5 +137,20 @@ func TestPublishedOpenList(t *testing.T) {
 	}
 	if _, ok := recognize("openlist", strings.Replace(y, "912:100", "0:0", 1)); ok {
 		t.Fatal("untrusted identity")
+	}
+}
+
+func TestHostListener(t *testing.T) {
+	line := "LISTEN 0 50 *:8080 *:* cgroup:/system.slice/docker-abc.scope\n"
+	if !listenerOwned(line, "abc", "8080") || listenerOwned(line, "other", "8080") || listenerOwned(line, "abc", "9898") || listenerOwned(line+"LISTEN 0 50 *:8080 *:*\n", "abc", "8080") {
+		t.Fatal("listener ownership")
+	}
+}
+
+func TestConfiguredPort(t *testing.T) {
+	for _, tc := range []struct{ name, data, want string }{{"qbittorrent", "[Preferences]\nWebUI\\Port=18080\n", "18080"}, {"qbittorrent", "[Preferences]\nWebUI\\Port=0", ""}, {"peerbanhelper", "server:\n  http: 19090 # ui\n", "19090"}, {"peerbanhelper", "server:\n  http: 65536", ""}, {"qbittorrent", "[BitTorrent]\nSession\\Port=1234", "8080"}} {
+		if got := configuredPort(tc.name, tc.data); got != tc.want {
+			t.Fatal(tc, got)
+		}
 	}
 }

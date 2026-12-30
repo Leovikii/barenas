@@ -29,13 +29,10 @@ func (s *Server) components(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	start := time.Now()
-	s.mu.Lock()
-	if s.installation.Running {
-		s.mu.Unlock()
-		maintenance.Audit("components", "install", start, "组件正在安装")
-		fail(w, 409, "组件正在安装")
+	if !s.beginTask(w, "components", "") {
 		return
 	}
+	s.mu.Lock()
 	s.installation = native.Installation{Running: true}
 	s.notify()
 	s.mu.Unlock()
@@ -52,6 +49,9 @@ func (s *Server) components(w http.ResponseWriter, r *http.Request) {
 			}
 			s.mu.Lock()
 			s.installation = frame
+			s.task.Stage = frame.Group
+			s.task.Index = frame.Index
+			s.task.Total = frame.Total
 			s.notify()
 			s.mu.Unlock()
 		}
@@ -64,6 +64,7 @@ func (s *Server) components(w http.ResponseWriter, r *http.Request) {
 	s.installation.Error = reason
 	s.notify()
 	s.mu.Unlock()
+	s.finishTask(reason, 0)
 	s.notifyStorage()
 	maintenance.Audit("components", "install", start, reason)
 	if !ok {

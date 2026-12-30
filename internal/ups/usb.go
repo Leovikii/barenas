@@ -89,10 +89,11 @@ func prepareUSB(ctx context.Context, vendor, product string) error {
 	if !native.Command(ctx, udev, "settle", "--timeout=5") {
 		return errors.New("等待 UPS 的 udev 规则生效失败")
 	}
-	if after, err := findUSB(root, vendor, product); err != nil || after != d {
+	after, err := findUSB(root, vendor, product)
+	if err != nil {
 		return missingUSB
 	}
-	if !d.ready(uint32(gid)) {
+	if !after.ready(uint32(gid)) {
 		return errors.New("nut 组仍无法读写 UPS，请检查 USB 设备权限")
 	}
 	return nil

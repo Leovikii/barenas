@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -45,6 +46,7 @@ func smartArgs(d Device, c Check) []string {
 		args = append(args, "-n", "standby,3,5")
 	case d.Transport == "nvme" && nvme.MatchString(d.Name):
 		args = append(args, "-d", "nvme")
+		d.Name = d.Name[:strings.LastIndexByte(d.Name, 'n')]
 	default:
 		return nil
 	}

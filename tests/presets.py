@@ -24,6 +24,11 @@ for name, paths in expected.items():
     model = json.loads(subprocess.check_output(command + ["--format", "json"], env=env))
     assert list(model["services"]) == [name]
     service = model["services"][name]
+    if name in ("qbittorrent", "peerbanhelper"):
+        assert service["network_mode"] == "host" and not service.get("ports") and not service.get("networks")
+    else:
+        port = 5001 if name == "dockge" else 5244
+        assert not service.get("network_mode") and [(int(p["published"]), p["target"]) for p in service["ports"]] == [(port, port)]
     if name in ("qbittorrent","openlist"):
         assert service["environment"]["UMASK"] == "002"
     if name == "qbittorrent":

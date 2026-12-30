@@ -26,7 +26,7 @@ import { size } from "./size";
 export function AppModal(
   props: Pick<
     ModalProps,
-    "title" | "children" | "size" | "opened" | "onClose"
+    "title" | "children" | "size" | "opened" | "onClose" | "keepMounted"
   > & { anchored?: boolean },
 ) {
   const { t } = useLocale();
@@ -41,6 +41,8 @@ export function AppModal(
   return (
     <Modal
       opened={opened}
+      keepMounted={props.keepMounted}
+      keepMountedMode="display-none"
       onClose={onClose}
       onExitTransitionEnd={() => {
         last.current = null;
@@ -120,9 +122,11 @@ export function EmptyState({
   );
 }
 export function Capacity({
+  extra,
   usedBytes,
   availableBytes,
 }: {
+  extra?: React.ReactNode;
   usedBytes: number;
   availableBytes: number;
 }) {
@@ -135,6 +139,7 @@ export function Capacity({
         color="green"
         value={total ? (100 * usedBytes) / total : 0}
       />
+      {extra}
       <small>
         {t("已用")} {size(usedBytes)} / {size(total)}
       </small>

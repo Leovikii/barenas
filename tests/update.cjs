@@ -23,7 +23,9 @@ async function run() {
     await page.getByText("当前已是最新版本").waitFor();
     await page.getByRole("switch", { name: "包含预览版" }).press("Space");
     await click("更新");
-    const target = await page.getByRole("dialog").locator("b").innerText();
+    const target = (
+      await page.getByRole("dialog").locator("b").innerText()
+    ).split(" → ")[1];
     assert.match(target, /^[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$/);
     const reload = page.waitForEvent("framenavigated", {
       predicate: (f) => f === page.mainFrame(),

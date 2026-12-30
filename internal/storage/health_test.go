@@ -20,6 +20,10 @@ func TestSmart(t *testing.T) {
 	if smartArgs(d, c) != nil {
 		t.Fatal("unknown bridge")
 	}
+	d.Name, c.Name, d.Transport = "nvme12n34", "nvme12n34", "nvme"
+	if !slices.Equal(smartArgs(d, c), []string{"-j", "-d", "nvme", "-a", "-l", "selftest", "/dev/nvme12"}) {
+		t.Fatal("expected controller")
+	}
 	if parseHealth([]byte(`{"smartctl":{"exit_status":3}}`)).State != "休眠" {
 		t.Fatal("standby")
 	}

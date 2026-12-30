@@ -19,8 +19,9 @@ var invalid = errors.New("预设无效")
 var badPath = errors.New("挂载目录不可用，请核对磁盘、目录及 create_host_path: false")
 var names = []string{"dockge", "qbittorrent", "peerbanhelper", "openlist"}
 
+func IsPreset(name string) bool { return slices.Contains(names, name) }
 func preset(r Request, targets []storage.Target) (string, error) {
-	if r.Subpath != "" && r.Template != "qbittorrent" || !slices.Contains(names, r.Template) || r.Template != "qbittorrent" && (r.Cache != "" || r.Disk != "" && r.Template != "openlist") {
+	if r.Subpath != "" && r.Template != "qbittorrent" || !IsPreset(r.Template) || r.Template != "qbittorrent" && (r.Cache != "" || r.Disk != "" && r.Template != "openlist") {
 		return "", invalid
 	}
 	for _, path := range []string{r.Disk, r.Cache} {
@@ -86,15 +87,44 @@ func (p project) run(ctx context.Context, args ...string) ([]byte, error) {
 		cmd.Stdin = strings.NewReader(p.yaml)
 	}
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/nonexistent", "COMPOSE_DISABLE_ENV_FILE=1"}
-	return cmd.Output()
+	out, err := cmd.Output()
+	if err != nil && args[0] == "up" {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return nil, diagnosis(string(exit.Stderr))
+		}
+		return nil, diagnosis("")
+	}
+	return out, err
 }
 
+// Only return fixed summaries. Compose stderr may contain registry credentials and signed URLs.
+func diagnosis(stderr string) error {
+	s := strings.ToLower(stderr)
+	for _, d := range []struct{ match, reason string }{
+		{"port is already allocated", "容器启动失败，端口已占用"},
+		{"address already in use", "容器启动失败，端口已占用"},
+		{"pull access denied", "镜像拉取失败，请检查镜像访问权限"},
+		{"manifest unknown", "镜像拉取失败，请检查镜像标签"},
+		{"failed to resolve reference", "镜像拉取失败，请检查仓库和网络"},
+		{"failed to create task", "容器启动失败，请检查 Docker 日志"},
+		{"failed to create container", "容器创建失败，请检查 Docker 日志"},
+		{"failed to pull", "镜像拉取失败，请检查 Docker 日志"},
+	} {
+		if strings.Contains(s, d.match) {
+			return errors.New(d.reason)
+		}
+	}
+	return errors.New("Compose 部署失败，原因未确认，请查看日志")
+}
 func (p project) validate(ctx context.Context, targets []storage.Target, own *Item) ([]string, error) {
 	var model struct {
 		Services map[string]struct {
-			Image   string
-			Volumes []struct{ Source, Target string }
-			Ports   []struct{ Published, Protocol string }
+			Image       string
+			NetworkMode string `json:"network_mode"`
+			Networks    map[string]any
+			Volumes     []struct{ Source, Target string }
+			Ports       []struct{ Published, Protocol string }
 		}
 	}
 	out, err := p.run(ctx, "config", "--format", "json")
@@ -104,6 +134,18 @@ func (p project) validate(ctx context.Context, targets []storage.Target, own *It
 	service := model.Services[p.name]
 	if service.Image == "" || len(service.Volumes) == 0 {
 		return nil, invalid
+	}
+	if hostPorts[p.name] != "" {
+		port := webPort(p.name)
+		if port == "" {
+			return nil, errors.New("无法确认 WebUI 端口，请检查应用配置")
+		}
+		if service.NetworkMode != "host" || len(service.Ports)+len(service.Networks) != 0 {
+			return nil, invalid
+		}
+		if portBusy(port, "tcp") && (own == nil || own.State != "running" || !(ownsPort(own.Ports, port, "tcp") || own.hostListener(ctx, port))) {
+			return nil, errors.New("预设端口已占用")
+		}
 	}
 	for _, port := range service.Ports {
 		if portBusy(port.Published, port.Protocol) && (own == nil || own.State != "running" || !ownsPort(own.Ports, port.Published, port.Protocol)) {
