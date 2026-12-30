@@ -16,6 +16,7 @@ const ResultPath = "/run/barenas-update.json"
 
 type Result struct {
 	Version string
+	Stage   string
 	Error   string
 }
 
@@ -39,7 +40,12 @@ func Worker(ctx context.Context, tag string) bool {
 		return false
 	}
 	result := Result{Version: tag}
-	result.Error = install(ctx, tag)
+	result.Error = install(ctx, tag, func(stage string) bool {
+		result.Stage = stage
+		data, err := json.Marshal(result)
+		return err == nil && native.WriteFile(ResultPath, data, 0644, nil) == nil
+	})
+	result.Stage = ""
 	data, err := json.Marshal(result)
 	return err == nil && native.WriteFile(ResultPath, data, 0644, nil) == nil && result.Error == ""
 }
@@ -70,7 +76,10 @@ func verify(ctx context.Context, path, tag, arch string) bool {
 	return err == nil && len(out) > 0 && exec.CommandContext(ctx, "/usr/bin/dpkg", "--compare-versions", v, "gt", string(out)).Run() == nil
 }
 
-func install(ctx context.Context, tag string) string {
+func install(ctx context.Context, tag string, report func(string) bool) string {
+	if !report("download") {
+		return "无法创建更新文件"
+	}
 	arch, e := architecture(ctx)
 	var body strings.Builder
 	var r Release
@@ -98,11 +107,17 @@ func install(ctx context.Context, tag string) string {
 	if f.Close() != nil || e != nil {
 		return "下载更新包失败"
 	}
+	if !report("verify") {
+		return "无法创建更新文件"
+	}
 	if !checksum(sums.String(), name, fmt.Sprintf("%x", h.Sum(nil))) {
 		return "更新包 SHA-256 校验失败"
 	}
 	if !verify(ctx, path, tag, arch) {
 		return "更新包名称、架构或版本校验失败"
+	}
+	if !report("install") {
+		return "无法创建更新文件"
 	}
 	cmd := exec.CommandContext(ctx, "/usr/bin/apt-get", "install", "--no-remove", "-y", path)
 	cmd.Stdout = os.Stdout

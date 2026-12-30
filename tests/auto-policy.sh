@@ -94,46 +94,10 @@ test "$(cat "$rtc")" = 42
 test ! -e "$work/record"
 NUT=0
 rm "$work/upsc"
-mkdir -p "$work/block/sda"
-lsblk(){ echo "$TRAN"; }
-smartctl(){
-    echo "$*" >>"$work/probes"
-    return 90
-}
-ready
-(TRAN=usb; main)
-test -s "$work/record" && test ! -e "$work/probes" || exit 1
-rm "$work/record"
-for TRAN in sas ""; do
-    ready
-    (main)
-    grep -q 硬盘接口 "$work/reason"
-    test ! -e "$work/probes"
-done
-TRAN=sata
-ready
-(main)
-grep -Fxq -- "-d sat -n standby,90,91 -c /dev/sda" "$work/probes"
-test -s "$work/record"
-rm "$work/record"
-for status in 91 127; do
-    ready
-    (smartctl(){ return "$status"; }; main)
-    grep -q 硬盘状态未知 "$work/reason"
-    test ! -e "$work/record"
-done
-ready
-(smartctl(){ echo "Self-test execution status: completed"; return 8; }; main)
-test -s "$work/record"
-rm "$work/record"
-rmdir "$work/block/sda"
-mkdir "$work/block/nvme0n2"
-ready
-(main)
-grep -Fxq -- "-d nvme -l selftest /dev/nvme0n2" "$work/probes"
-grep -q NVMe自检状态未知 "$work/reason"
-rmdir "$work/block/nvme0n2"
-echo "PASS explicit SMART transport, standby, unsupported devices and missing tools"
+! grep -q "smartctl " "$work/script" || exit 1
+test "$(PROC=smartctl; main)" = "blocked: 维护或传输中"
+test -z "$(PROC=smartctl; main)"
+test "$(ss(){ echo \":445 established\"; }; main)" = "blocked: SSH或共享连接"
 ready
 (HOSTS=192.168.0.2; ping(){ return 0; }; main)
 grep -q 指定设备在线 "$work/reason"

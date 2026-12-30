@@ -36,14 +36,16 @@ function systemLanguage(): Locale {
 
 // Only BareNAS messages reach this lookup. Keep paths, identifiers and native output intact.
 function english(value: string): string {
+  if (
+    value.includes("。") &&
+    !Object.hasOwn(en, value) &&
+    value.split("。").every((x) => Object.hasOwn(en, x))
+  )
+    return value.split("。").map(english).join(" ");
   if (Object.hasOwn(en, value)) return en[value as Key];
   const progress = value.match(/^([a-z0-9_-]+ — )(部署中)$/);
   if (progress) return progress[1] + english(progress[2]);
   return value
-    .replace(
-      /^部署失败，可重试。备份位于 /,
-      "Deployment failed. Retry when ready. Backup saved in ",
-    )
     .replace(
       /^请检查宿主 UID (\d+) 是否被占用及 users 组编号是否为 100$/,
       "Check that host UID $1 is unused and the users group ID is 100.",

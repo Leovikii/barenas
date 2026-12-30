@@ -10,6 +10,16 @@ async function main() {
     page.setDefaultTimeout(45000);
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).click();
+    async function install() {
+      const done = page.waitForResponse(
+        (r) =>
+          r.request().method() === "POST" && r.url().endsWith("/components"),
+        { timeout: 235000 },
+      );
+      await click("确认安装");
+      const result = await done;
+      assert(result.ok(), await result.text());
+    }
     async function apply(label = "确认") {
       const [r] = await Promise.all([
         page.waitForResponse(
@@ -144,7 +154,7 @@ async function main() {
     await click("电源管理");
     if (create) {
       await click("连接 USB UPS");
-      await click("确认安装");
+      await install();
       await page
         .getByRole("dialog")
         .waitFor({ state: "hidden", timeout: 235000 });
@@ -218,7 +228,7 @@ async function main() {
       }
       await setIdle(0);
       await click("应用");
-      await click("确认安装");
+      await install();
       await page
         .getByRole("switch", { name: "自动休眠" })
         .waitFor({ timeout: 235000 });
@@ -239,6 +249,11 @@ async function main() {
         ).Failed.includes("hd-idle")
       )
         throw Error("disabled hd-idle failure");
+      await page
+        .locator(".mantine-Modal-content input:checked")
+        .first()
+        .waitFor({ state: "attached" });
+      assert(await page.getByRole("switch", { name: "自动休眠" }).isChecked());
       console.log("PASS no standby timers before applying disk settings");
       await apply();
       for (let i = 1; i < count; i++) {
@@ -282,7 +297,7 @@ async function main() {
         await page.getByRole("button", { name: "检测网络唤醒" }).isVisible()
       ) {
         await click("检测网络唤醒");
-        await click("确认安装");
+        await install();
         await page
           .getByRole("dialog")
           .waitFor({ state: "hidden", timeout: 235000 });

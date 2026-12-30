@@ -8,9 +8,31 @@ import (
 	"time"
 )
 
-type permissionJob struct {
-	storage.Permissions
-	storage.Progress
+type taskState struct {
+	ID                         int64
+	Kind, Target, Stage, Error string
+	Running                    bool
+	Index, Total, Skipped      int
+}
+
+func (s *Server) beginTask(w http.ResponseWriter, kind, target string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.task.Running {
+		fail(w, 409, "已有任务正在执行")
+		return false
+	}
+	s.task = taskState{ID: s.task.ID + 1, Kind: kind, Target: target, Running: true}
+	s.notify()
+	return true
+}
+func (s *Server) finishTask(reason string, skipped int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.task.Running = false
+	s.task.Error = reason
+	s.task.Skipped = skipped
+	s.notify()
 }
 
 func (s *Server) permissions(w http.ResponseWriter, r *http.Request) {
@@ -22,19 +44,14 @@ func (s *Server) permissions(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "请检查子目录和 users 组")
 		return
 	}
-	s.mu.Lock()
-	if s.permission != nil && !s.permission.Done {
-		s.mu.Unlock()
-		fail(w, 409, "已有存储操作在执行")
+	path := req.Path
+	if req.Subpath != "" {
+		path += "/" + req.Subpath
+	}
+	if !s.beginTask(w, "permissions", path) {
 		return
 	}
-	publish := func(p storage.Progress) {
-		s.permission = &permissionJob{req, p}
-		s.notify()
-	}
 	var p storage.Progress
-	publish(p)
-	s.mu.Unlock()
 	start := time.Now()
 	ok := exchange(w, r, map[string]any{"permissions": req}, 24*time.Hour+time.Minute, func(d *json.Decoder) error {
 		for {
@@ -45,7 +62,8 @@ func (s *Server) permissions(w http.ResponseWriter, r *http.Request) {
 				return nil
 			}
 			s.mu.Lock()
-			publish(p)
+			s.task.Index = p.Processed
+			s.notify()
 			s.mu.Unlock()
 		}
 	})
@@ -53,9 +71,7 @@ func (s *Server) permissions(w http.ResponseWriter, r *http.Request) {
 		p.Done = true
 		p.Error = "操作结果未知，请刷新后检查"
 	}
-	s.mu.Lock()
-	publish(p)
-	s.mu.Unlock()
+	s.finishTask(p.Error, p.Skipped)
 	log.Printf("storage permissions duration=%s processed=%d changed=%d skipped=%d error=%q", time.Since(start), p.Processed, p.Changed, p.Skipped, p.Error)
 	if ok {
 		send(w, 200, p)

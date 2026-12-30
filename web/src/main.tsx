@@ -1,4 +1,4 @@
-import { permissionEvent } from "./Permissions";
+import { TaskMenu, taskEvent, useTask } from "./Task";
 import { useUpdate } from "./Update";
 import {
   CardGrid,
@@ -8,7 +8,7 @@ import {
   notify,
   Notice,
 } from "./feedback";
-import { Components, status, componentEvent } from "./Components";
+import { Components, status } from "./Components";
 import { type Services, usePools, useServices, memberPaths } from "./spaces";
 import { useLocale, LanguagePicker, LanguageProvider } from "./locale";
 import { requestLeave, Drafts, useWorkspace, useLeavePrompt } from "./draft";
@@ -571,7 +571,8 @@ function Dashboard({ user }: { user: string }) {
   const [online, connect] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [{ page, tab, index, logSource }, show] = useState(currentRoute);
-  const [dockerStage, setDockerStage] = useState("");
+  const running = useTask()?.Running;
+  const writable = online && !running;
   const [busy, saving] = useState(false),
     [err, error] = useState(""),
     [dialog, open] = useState("");
@@ -646,13 +647,8 @@ function Dashboard({ user }: { user: string }) {
     events.addEventListener("system.suspend", (e) =>
       setSuspend(e.data === "true"),
     );
-    events.addEventListener("components.progress", componentEvent);
-    events.addEventListener("permissions.progress", permissionEvent);
-    events.addEventListener("docker.progress", (event) =>
-      setDockerStage(event.data),
-    );
+    events.addEventListener("task.progress", taskEvent);
     events.onopen = () => {
-      setDockerStage("");
       void queries.invalidateQueries({ queryKey: ["components"] });
       void syncStorage();
       connect(true);
@@ -795,13 +791,14 @@ function Dashboard({ user }: { user: string }) {
                 {t("○ 连接中")}
               </div>
             )}
+            <TaskMenu navigate={navigate} route={page + "/" + tab} />
             <Menu position="bottom-end">
               <Menu.Target>
                 <ActionIcon
                   variant="subtle"
                   aria-label={t("系统电源")}
                   className="system-power"
-                  disabled={!online || busy}
+                  disabled={!writable || busy}
                 >
                   <IconPower size={20} />
                 </ActionIcon>
@@ -980,23 +977,19 @@ function Dashboard({ user }: { user: string }) {
                   <Suspense fallback={<LoadingState />}>
                     {tab === "ups" ? (
                       <Tabs.Panel value="ups">
-                        <UPS online={online} />
+                        <UPS online={writable} />
                       </Tabs.Panel>
                     ) : (
-                      <Power online={online} />
+                      <Power online={writable} />
                     )}
                   </Suspense>
                 ) : page === "docker" ? (
                   <Suspense fallback={<LoadingState />}>
-                    <Docker
-                      navigate={navigate}
-                      online={online}
-                      stage={dockerStage}
-                    />
+                    <Docker navigate={navigate} online={writable} />
                   </Suspense>
                 ) : page === "shares" ? (
                   <Suspense fallback={<LoadingState />}>
-                    <Shares navigate={navigate} online={online} />
+                    <Shares navigate={navigate} online={writable} />
                   </Suspense>
                 ) : page === "storage" ? (
                   <Suspense fallback={<LoadingState />}>
@@ -1004,7 +997,7 @@ function Dashboard({ user }: { user: string }) {
                       key={tab}
                       navigate={navigate}
                       page={tab === "merged" ? "merged" : "disks"}
-                      online={online}
+                      online={writable}
                     />
                   </Suspense>
                 ) : page === "settings" ? (
@@ -1037,7 +1030,7 @@ function Dashboard({ user }: { user: string }) {
                           </Paper>
                           {update.card}
                         </Stack>
-                        {tab === "general" && <Components online={online} />}
+                        {tab === "general" && <Components online={writable} />}
                       </CardGrid>
                     </Tabs.Panel>
                     <Tabs.Panel value="maintenance">
@@ -1131,7 +1124,8 @@ function Dashboard({ user }: { user: string }) {
                   {t("取消")}
                 </Button>
                 <Button
-                  disabled={!online}
+                  color={dialog === "poweroff" ? "red" : undefined}
+                  disabled={!writable}
                   loading={busy}
                   onClick={() =>
                     perform(async () => {

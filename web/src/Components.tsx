@@ -1,3 +1,4 @@
+import { startTask, taskFailure } from "./Task";
 import { AppModal, LoadingState, notify } from "./feedback";
 import type { ReactNode } from "react";
 import {
@@ -44,44 +45,6 @@ function validJob(v: Installation) {
     v.Total <= 4
   );
 }
-const jobKey = ["component-progress"];
-export function componentEvent(e: MessageEvent) {
-  let job: Installation;
-  try {
-    job = JSON.parse(e.data);
-  } catch {
-    return;
-  }
-  if (!validJob(job)) return;
-  queries.setQueryData(jobKey, job);
-  if (!job.Running)
-    void queries.invalidateQueries({ queryKey: ["components"] });
-}
-function useInstallation() {
-  const { data } = useQuery<Installation>({ queryKey: jobKey, enabled: false });
-  return data;
-}
-function InstallProgress({ job }: { job: Installation }) {
-  const { t, msg } = useLocale();
-  if (!job.Running)
-    return job.Error ? <Alert color="red">{msg(job.Error)}</Alert> : null;
-  return (
-    <Text role="status">
-      {job.Index
-        ? t("正在安装") +
-          " " +
-          msg(labels[job.Group]) +
-          " (" +
-          job.Index +
-          "/" +
-          job.Total +
-          ")"
-        : job.Group === "update"
-          ? t("正在更新软件包索引")
-          : t("组件正在安装")}
-    </Text>
-  );
-}
 type Status = {
   Installation?: Installation;
   Groups: { ID: string; Packages: string[] }[];
@@ -108,7 +71,7 @@ export async function status(): Promise<Status> {
     !Object.values(s.Features).every(strings)
   )
     throw Error("组件状态无效");
-  if (s.Installation) queries.setQueryData(jobKey, s.Installation);
+
   return s;
 }
 function selection(s: Status, Features: string[]) {
@@ -183,7 +146,6 @@ function Packages({ plan }: { plan: Plan }) {
 }
 
 export function useAction(online: boolean) {
-  const job = useInstallation();
   const { t, msg } = useLocale();
   const [step, set] = useState<{
     summary?: ReactNode;
@@ -193,7 +155,8 @@ export function useAction(online: boolean) {
 
     run: () => Promise<void>;
   }>();
-  const [busy, pending] = useState(false),
+  const [phase, pending] = useState<boolean | "install">(false),
+    busy = !!phase,
     [error, report] = useState("");
   function back() {
     requestAnimationFrame(() =>
@@ -255,14 +218,21 @@ export function useAction(online: boolean) {
   }
   async function confirm() {
     if (!step || busy || !online) return;
-    pending(true);
+    pending(step.plan ? "install" : true);
     report("");
+    if (step.plan) {
+      back();
+      startTask("components");
+    }
     try {
       await step.run();
-      notify(step.plan ? "已安装" : step.success);
-      back();
+      if (!step.plan) {
+        notify(step.success);
+        back();
+      }
     } catch (e) {
-      report((e as Error).message);
+      if (step.plan) taskFailure(e);
+      else report((e as Error).message);
     } finally {
       pending(false);
     }
@@ -271,7 +241,6 @@ export function useAction(online: boolean) {
     <Stack>
       {step.summary}
       {step.plan && <Packages plan={step.plan} />}
-      {step.plan && job?.Running && <InstallProgress job={job} />}
 
       {error && (
         <Alert color="red">
@@ -289,7 +258,7 @@ export function useAction(online: boolean) {
           {t("返回")}
         </Button>
         <Button
-          disabled={!online || !!(step.plan && (error || job?.Running))}
+          disabled={!online || !!(step.plan && error)}
           loading={busy}
           onClick={confirm}
         >
@@ -298,23 +267,21 @@ export function useAction(online: boolean) {
       </Group>
     </Stack>
   );
-  function modal(
-    editor?: {
-      title: string;
-      close: () => void;
-      form: ReactNode;
-      prompt?: ReactNode;
-      anchored?: boolean;
-      size: "sm" | "md" | "lg";
-    },
-    progress?: ReactNode,
-  ) {
+  function modal(editor?: {
+    title: string;
+    close: () => void;
+    form: ReactNode;
+    prompt?: ReactNode;
+    anchored?: boolean;
+    size: "sm" | "md" | "lg";
+  }) {
     return (
       <AppModal
         anchored={!step?.plan && editor?.anchored}
         size={step?.plan ? "md" : (editor?.size ?? "sm")}
         title={step?.plan ? t("安装组件") : panel ? t("确认") : editor?.title}
-        opened={!!panel || !!editor}
+        keepMounted={!!editor}
+        opened={phase !== "install" && (!!panel || !!editor)}
         onClose={() => {
           if (!busy) {
             if (panel) back();
@@ -325,7 +292,6 @@ export function useAction(online: boolean) {
         {editor?.prompt}
         <div hidden={!!panel}>{editor?.form}</div>
         {panel}
-        {progress}
       </AppModal>
     );
   }
@@ -351,8 +317,8 @@ export function Components({ online }: { online: boolean }) {
   );
   const [failure, report] = useState("");
   const { run, modal, busy: submitting } = useAction(online);
-  const job = useInstallation();
-  const busy = submitting || !!job?.Running;
+
+  const busy = submitting || !!s?.Installation?.Running;
   const features =
     s?.Groups.filter(
       (g) =>
@@ -383,7 +349,6 @@ export function Components({ online }: { online: boolean }) {
           <IconPackages className="module-icon" />
           {t("系统组件")}
         </b>
-        {job && !submitting && <InstallProgress job={job} />}
         {error ? (
           <Alert color="red">{msg(error.message)}</Alert>
         ) : !s ? (

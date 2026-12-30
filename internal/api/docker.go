@@ -27,14 +27,28 @@ func (s *Server) docker(w http.ResponseWriter, r *http.Request) {
 		}
 		defer s.notifyStorage()
 	}
+	deploy := req.Action == "deploy" || req.Action == "redeploy"
+	if deploy && !docker.IsPreset(req.Template) {
+		fail(w, 400, "预设无效")
+		return
+	}
+	if deploy && !s.beginTask(w, "docker", req.Template) {
+		return
+	}
 	start := time.Now()
 	var state docker.State
 	if !exchange(w, r, map[string]any{"docker": req}, 315*time.Second, func(d *json.Decoder) error {
 		return s.readDocker(d, &state)
 	}) {
+		if deploy {
+			s.finishTask("操作结果未知，请刷新后检查", 0)
+		}
 		return
 	}
 	if r.Method == "POST" {
+		if deploy {
+			s.finishTask(state.Error, 0)
+		}
 		maintenance.Audit("docker", req.Action, start, state.Error)
 	}
 	if state.Error != "" {
@@ -45,17 +59,6 @@ func (s *Server) docker(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) readDocker(d *json.Decoder, state *docker.State) error {
-	var last *string
-	defer func() {
-		if last != nil {
-			s.mu.Lock()
-			if s.dockerStage == last {
-				s.dockerStage = nil
-				s.notify()
-			}
-			s.mu.Unlock()
-		}
-	}()
 	for {
 		var frame docker.State
 		if err := d.Decode(&frame); err != nil {
@@ -65,9 +68,9 @@ func (s *Server) readDocker(d *json.Decoder, state *docker.State) error {
 			*state = frame
 			return nil
 		}
-		last = &frame.Stage
+
 		s.mu.Lock()
-		s.dockerStage = last
+		s.task.Stage = frame.Stage
 		s.notify()
 		s.mu.Unlock()
 	}

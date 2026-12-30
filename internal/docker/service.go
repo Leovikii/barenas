@@ -22,6 +22,7 @@ type Request struct {
 type Item struct {
 	Name, State, Ports     string
 	project, service, file string
+	HostPort               string `json:",omitempty"`
 	App                    string `json:",omitempty"`
 }
 type State struct {
@@ -143,6 +144,19 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 			} else {
 				s.Presets[name] = status(name, s.Containers)
 			}
+			if s.Presets[name] == "retry" {
+				_, settings, ok := current(name)
+				if !ok || settings.Revision == "" {
+					s.Presets[name] = "conflict"
+					continue
+				}
+				settings.Retry = true
+				if s.Settings == nil {
+					s.Settings = map[string]Settings{}
+				}
+				s.Settings[name] = settings
+				continue
+			}
 			if s.Presets[name] != "deployed" {
 				continue
 			}
@@ -154,6 +168,12 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 			for i, c := range s.Containers {
 				if c.project == name && c.service == name {
 					s.Containers[i].App = name
+					if strings.Contains(old.yaml, hostMode) {
+						s.Containers[i].Ports = ""
+						if port := webPort(name); c.State == "running" && c.hostListener(ctx, port) {
+							s.Containers[i].HostPort = port
+						}
+					}
 				}
 			}
 			if r.Action == "presets" && settings.Revision != "" && (name == "qbittorrent" || name == "openlist") && old.matchesMounts(ctx, s.Containers) {
@@ -203,6 +223,9 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 	if e != nil {
 		return e
 	}
+	if !IsPreset(r.Template) {
+		return invalid
+	}
 	if err := checkUser(appUID[r.Template]); err != nil {
 		return err
 	}
@@ -218,7 +241,8 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 	if r.Action == "redeploy" {
 		return p.redeploy(ctx, r, targets, items, progress)
 	}
-	if status(p.name, items) != "" {
+	state := status(p.name, items)
+	if state != "" && state != "retry" {
 		return conflict
 	}
 	paths, e := p.validate(ctx, targets, nil)
@@ -226,6 +250,22 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 		return e
 	}
 	progress(p.name + " — 部署中")
+	if state == "retry" {
+		old, _, ok := current(p.name)
+		if !ok || old != p {
+			return conflict
+		}
+		for _, path := range paths {
+			uid := appUID[p.name]
+			if path == root+p.name+"/modcache" {
+				uid = 0
+			}
+			if err := checkDirectory(ctx, path, uid, false, root+p.name, targets); err != nil {
+				return err
+			}
+		}
+		return p.launch(ctx)
+	}
 	return p.deploy(ctx, paths, targets)
 }
 
@@ -234,6 +274,11 @@ func status(name string, items []Item) string {
 		return state
 	}
 	if !vacant(name) {
+		if p, s, ok := current(name); ok && s.Revision != "" {
+			if y, e := preset(Request{Template: name, Disk: s.Disk, Cache: s.Cache, Subpath: s.Subpath}, []storage.Target{{Path: s.Disk}, {Path: s.Cache}}); e == nil && y == p.yaml {
+				return "retry"
+			}
+		}
 		return "conflict"
 	}
 	return ""
@@ -271,7 +316,7 @@ func parseContainers(out string) ([]Item, error) {
 				ports = append(ports, port)
 			}
 		}
-		items = append(items, Item{row[0], row[1], strings.Join(ports, ", "), row[3], row[4], row[5], ""})
+		items = append(items, Item{row[0], row[1], strings.Join(ports, ", "), row[3], row[4], row[5], "", ""})
 	}
 	slices.SortFunc(items, func(a, b Item) int { return strings.Compare(a.Name, b.Name) })
 	return items, nil

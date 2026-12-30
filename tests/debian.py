@@ -77,9 +77,13 @@ if remote:
     args[args.index("-nic")+1] += ",hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:18080-:18080"
 if presets:
     # The outer network namespace has only loopback, for the local web seed.
-    args[args.index("-nic")+1] = "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:80-:80,hostfwd=tcp:127.0.0.1:8080-:8080"
+    args[args.index("-nic")+1] = "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:80-:80,hostfwd=tcp:127.0.0.1:8080-:8080,hostfwd=tcp:127.0.0.1:9898-:9898"
+    for port in (36881,36882):
+        for proto in ("tcp","udp"):
+            args[args.index("-nic")+1] += f",hostfwd={proto}:127.0.0.1:{port}-:{port}"
     args[args.index("-m")+1] = "3072"
-    args += ["-cpu","host" if "kvm" in args else "max","-smp","2"]
+    # HotSpot in the PeerBanHelper image intermittently segfaults under multi-vCPU TCG.
+    args += ["-cpu","host" if "kvm" in args else "max","-smp","2" if "kvm" in args else "1"]
     for app in ("qbittorrent","openlist","peerbanhelper","dockge"):
         args += ["-drive",f"file={Path(presets) / (app+'.tar')},format=raw,if=virtio,readonly=on"]
     extra=tempfile.NamedTemporaryFile()
@@ -242,13 +246,13 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                 try:
                     subprocess.run(["node","tests/ups.cjs" if ups_only else "tests/docker.cjs" if docker_only else "tests/samba.cjs",phase], input=json.dumps(passwd).encode(),check=True,timeout=380)
                 except subprocess.SubprocessError:
-                    send("set +e; tail -16 /var/log/apt/term.log; journalctl -b -n 40; echo diagnose-ok" if docker_only or ups_only else "systemctl is-active smbd; pdbedit -L; testparm -s 2>&1 | tail -30; tail -16 /var/log/apt/term.log; journalctl --no-pager -b -n 30; echo diagnose-ok")
+                    send("set +e; ss -Hlnte --cgroup; docker ps -a; tail -16 /var/log/apt/term.log; journalctl -b -n 40; echo diagnose-ok" if docker_only or ups_only else "systemctl is-active smbd; pdbedit -L; testparm -s 2>&1 | tail -30; tail -16 /var/log/apt/term.log; journalctl --no-pager -b -n 30; echo diagnose-ok")
                     wait(b"diagnose-ok")
                     raise
             if presets:
                 send("""dev=/dev/disk/by-id/wwn-0x5000000000000002; test "$(lsblk -dn -o WWN "$dev")" = 0x5000000000000002; mkfs.ext4 -q "$dev"; udevadm settle""")
                 send("""mkdir /srv/data2; echo UUID=$(blkid -s UUID -o value "$dev") /srv/data2 ext4 defaults,nofail,nodev,nosuid 0 0 >>/etc/fstab; systemctl daemon-reload; systemctl start srv-data2.mount; mountpoint /srv/data2""")
-                send("test $(blockdev --getsize64 /dev/vdh) = 6442450944; mkfs.ext4 -q /dev/vdh; mkdir /var/lib/containerd; mount /dev/vdh /var/lib/containerd; echo images-ready-ok")
+                send("test $(blockdev --getsize64 /dev/vdh) = 6442450944; mkfs.ext4 -q /dev/vdh; mkdir /var/lib/containerd; echo UUID=$(blkid -s UUID -o value /dev/vdh) /var/lib/containerd ext4 defaults 0 0 >>/etc/fstab; systemctl daemon-reload; mount /var/lib/containerd; echo images-ready-ok")
                 wait(b"images-ready-ok")
             if samba_only:
                 send("useradd -m -s /bin/bash writer; getent passwd writer >/root/writer-entry")
@@ -284,7 +288,12 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                 # Only the isolated guest forces local images. Delegate to its real Compose plugin.
                 send("""mkdir -p /usr/local/lib/docker/cli-plugins; plugin=/usr/local/lib/docker/cli-plugins/docker-compose; printf '%s\\n' '#!/bin/sh' 'case "$*" in *"/opt/docker/qbittorrent/compose.yml up -d --wait") test -f /opt/docker/qbittorrent/modcache/vuetorrent.vuetorrent-lsio-mod.latest.tar.xz || cp /opt/vue.tar.gz /opt/docker/qbittorrent/modcache/vuetorrent.vuetorrent-lsio-mod.latest.tar.xz;; esac' 'case "$*" in *" up -d --wait") set -- "$@" --pull never;; esac' 'exec /usr/libexec/docker/cli-plugins/docker-compose "$@"' >"$plugin"; chmod +x "$plugin"; echo plugin-ok""")
                 wait(b"plugin-ok")
+                from docker_errors import conflicts
+                conflicts(send,wait,passwd)
                 ui("deploy")
+                for app in ("qbittorrent","peerbanhelper"):
+                    send(f"cd /opt/docker/{app}; id=$(docker compose ps -q); test $(docker inspect -f '{{{{.HostConfig.NetworkMode}}}}' $id) = host; test $(docker inspect -f '{{{{len .HostConfig.PortBindings}}}}' $id) = 0; echo host-mode-ok")
+                    wait(b"host-mode-ok")
         if ups_only:
             send("systemctl stop nut-driver-enumerator.path; cd /etc/nut; echo MODE=standalone >nut.conf; printf '[fixture]\\n driver = dummy-ups\\n port = /etc/nut/data.dev\\n' >ups.conf")
             send("printf 'ups.status: OL CHRG\\nbattery.charge: 98\\nbattery.runtime: 1200\\n' >data.dev; printf '[fixture]\\n password = mockpass\\n upsmon primary\\n' >upsd.users")
@@ -392,7 +401,7 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                     if not secret: raise RuntimeError("qBittorrent startup failed")
                     from qbit import simulate
                     try:
-                        simulate(secret.group(1).decode(),send,wait,pool=pool)
+                        verify_link=simulate(secret.group(1).decode(),send,wait,pool=pool)
                     except Exception as error:
                         qbit_failed=True
                         import traceback
@@ -472,8 +481,8 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             api(selection,"components",disconnect_after="for i in $(seq 1 50); do test -s /tmp/update-count && break; sleep .2; done; test -s /tmp/update-count")
             job=api(path="components")["Installation"]
             assert job["Running"] and job["Total"]==2, job
-            api(selection,"components",expected="组件正在安装")
-            api(dict(Action="reboot"),"system/power",expected="请等待存储或组件操作完成")
+            api(selection,"components",expected="已有任务正在执行")
+            api(dict(Action="reboot"),"system/power",expected="已有任务正在执行")
             for _ in range(120):
                 result=api(path="components")
                 if not result["Installation"]["Running"]:
@@ -604,6 +613,11 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             send("""cd /etc/nut; sed -i 's/OL CHRG/OB/;s/charge: 98/charge: 9.5/' data.dev; sleep 6; upsc fixture ups.status | grep OB; systemctl start barenas-ups.service; sleep 2; upsc fixture ups.status | grep FSD; echo fsd-ok""")
             wait(b"fsd-ok")
         elif docker_only:
+            if presets:
+                independent()
+                send("mountpoint /var/lib/containerd; mountpoint /srv/data2; systemctl is-active docker; echo standalone-ok")
+                wait(b"standalone-ok")
+                verify_link()
             send("systemctl is-active docker; test -f /opt/docker/qbittorrent/compose.yml")
         elif samba_only:
             send("mountpoint /srv/data1; systemctl is-active smbd")

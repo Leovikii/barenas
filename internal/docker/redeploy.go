@@ -18,11 +18,23 @@ import (
 	"time"
 )
 
-type Settings struct{ Disk, Cache, Revision, Subpath string }
+type Settings struct {
+	Disk, Cache, Revision, Subpath string
+	// PRE_RELEASE_COMPAT W33: expose pre-Alpha.3 bridge state for confirmation. Remove before 0.1.0.
+	Bridge, Retry bool
+}
 
 var sources = regexp.MustCompile(`(?m)^        source: (/srv/[a-zA-Z0-9][a-zA-Z0-9_]{0,47})(?:/(.+))?\n        target: (/storage|/downloads_temp)$`)
 
 var published = regexp.MustCompile(`(?m)^      - "([0-9]{1,5}):([0-9]{1,5})(/(tcp|udp))?"$`)
+
+const hostMode = "    network_mode: host\n"
+
+// PRE_RELEASE_COMPAT W33: match Alpha.1/2 qBittorrent and PeerBanHelper ports. Remove before 0.1.0.
+var bridgePorts = map[string]string{
+	"qbittorrent":   "    ports:\n      - \"8080:8080\"\n      - \"6881:6881\"\n      - \"6881:6881/udp\"\n",
+	"peerbanhelper": "    ports:\n      - \"9898:9898\"\n",
+}
 
 // Only a host port override may differ, and makes the project read-only.
 func recognize(name, y string) (Settings, bool) {
@@ -43,12 +55,17 @@ func recognize(name, y string) (Settings, bool) {
 	if err != nil {
 		return Settings{}, false
 	}
-	// Recognize the published presets without rewriting their configuration on discovery.
+	// PRE_RELEASE_COMPAT W28: recognize Alpha.1 OpenList and qBittorrent without explicit IDs. Remove before 0.1.0.
 	if name == "openlist" && !strings.Contains(y, "    user: ") {
 		expected = strings.Replace(expected, "    user: \"912:100\"\n    environment:\n      UMASK: \"002\"\n", "", 1)
 	}
 	if name == "qbittorrent" && r.Subpath == "Downloads" && !strings.Contains(y, "      PUID: ") {
 		expected = strings.Replace(expected, "      PUID: \"911\"\n      PGID: \"100\"\n      UMASK: \"002\"\n", "", 1)
+	}
+	// PRE_RELEASE_COMPAT W33: recognize Alpha.1/2 bridge projects without rewriting them. Remove before 0.1.0.
+	bridge := bridgePorts[name] != "" && !strings.Contains(y, hostMode)
+	if bridge {
+		expected = strings.Replace(expected, hostMode, bridgePorts[name], 1)
 	}
 	if expected != y {
 		normalized := published.ReplaceAllStringFunc(y, func(line string) string {
@@ -64,7 +81,7 @@ func recognize(name, y string) (Settings, bool) {
 		}
 		return Settings{}, false
 	}
-	return Settings{r.Disk, r.Cache, fmt.Sprintf("%x", sha256.Sum256([]byte(y))), r.Subpath}, true
+	return Settings{r.Disk, r.Cache, fmt.Sprintf("%x", sha256.Sum256([]byte(y))), r.Subpath, bridge, false}, true
 }
 func current(name string) (project, Settings, bool) {
 	dir := root + name
@@ -169,41 +186,45 @@ func (p project) redeploy(ctx context.Context, r Request, targets []storage.Targ
 			return nil
 		})
 	}
-	if err = native.WriteFile(file+".bak", []byte(old.yaml), 0600, nil); err != nil {
-		return conflict
-	}
 	if err = replace(old, p); err != nil {
 		return conflict
 	}
 	progress(p.name + " — 部署中")
 	up, cancel := context.WithTimeout(ctx, 160*time.Second)
 	defer cancel()
-	if _, err = p.run(up, "up", "-d", "--wait"); err == nil {
-		return p.checkUI(ctx)
+	err = p.start(ctx, up)
+	if err == nil {
+		return nil
 	}
 	if replace(p, old) != nil {
-		return errors.New("重新部署失败，请检查项目和备份")
+		return fmt.Errorf("%w。原配置未恢复，请通过 SSH 检查项目", err)
 	}
 	rollback, stop := native.Rollback()
 	defer stop()
-	if _, err = old.run(rollback, "up", "-d", "--wait"); err != nil {
-		return errors.New("配置已恢复，请检查容器状态")
+	if _, e := old.run(rollback, "up", "-d", "--wait"); e != nil {
+		return fmt.Errorf("%w。配置已恢复，请检查容器状态", err)
 	}
-	return errors.New("重新部署失败，已恢复原配置")
+	return fmt.Errorf("%w。重新部署失败，已恢复原配置", err)
 }
 func (p project) checkUI(ctx context.Context) error {
-	if p.name != "qbittorrent" {
+	if hostPorts[p.name] == "" {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 65*time.Second)
 	defer cancel()
 	for {
-		if _, err := p.run(ctx, "exec", "-T", p.name, "test", "-r", "/vuetorrent/public/index.html"); err == nil {
-			return nil
+		port := webPort(p.name)
+		if port != "" && portBusy(port, "tcp") && p.listening(ctx, port) {
+			if p.name != "qbittorrent" {
+				return nil
+			}
+			if _, err := p.run(ctx, "exec", "-T", p.name, "test", "-r", "/vuetorrent/public/index.html"); err == nil {
+				return nil
+			}
 		}
 		select {
 		case <-ctx.Done():
-			return errors.New("容器已创建，VueTorrent 未就绪，请检查 GHCR 连接和容器日志")
+			return errors.New("WebUI 未就绪，请检查监听端口和容器日志")
 		case <-time.After(2 * time.Second):
 		}
 	}

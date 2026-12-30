@@ -12,6 +12,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { call, Failure, queries } from "./api";
 import { AppModal } from "./feedback";
+import { startTask, taskFailure, useTask } from "./Task";
 import { useLocale } from "./locale";
 
 type Status = {
@@ -47,7 +48,13 @@ export function useUpdate(version: string | undefined, online: boolean) {
     refetchOnMount: "always",
   });
   const [target, confirm] = useState("");
+  const task = useTask();
   const [pending, setPending] = useState("");
+  useEffect(() => {
+    if (task?.Running && task.Kind === "update" && task.Target)
+      setPending(task.Target);
+    if (task?.Kind === "update" && task.Error) setPending("");
+  }, [task?.ID, task?.Kind, task?.Running, task?.Target, task?.Error]);
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState("");
   useEffect(() => {
@@ -56,12 +63,22 @@ export function useUpdate(version: string | undefined, online: boolean) {
       location.reload();
       return;
     }
+    if (
+      data?.result.Version === pending &&
+      data.result.Error &&
+      online &&
+      task?.Stage === "install"
+    ) {
+      taskFailure(new Failure(409, data.result.Error));
+      setPending("");
+      return;
+    }
     const timer = setTimeout(() => {
       setPending("");
-      fail("无法确认更新结果，请刷新");
+      taskFailure(new Failure(503, "无法确认更新结果，请刷新"));
     }, 635000);
     return () => clearTimeout(timer);
-  }, [version, pending]);
+  }, [version, pending, data?.result, task?.Stage, online]);
   async function change(preview?: boolean) {
     setBusy(true);
     fail("");
@@ -82,13 +99,14 @@ export function useUpdate(version: string | undefined, online: boolean) {
   async function apply() {
     const version = target;
     confirm("");
+    startTask("update", version);
     setPending(version);
     fail("");
     try {
       await call("update/apply", "POST", { version });
     } catch (e) {
       if (e instanceof Failure) {
-        fail(e.message);
+        taskFailure(e);
         setPending("");
         return;
       }
@@ -96,7 +114,7 @@ export function useUpdate(version: string | undefined, online: boolean) {
       try {
         const { result } = status(await call("update"));
         if (result.Version === version && result.Error) {
-          fail(result.Error);
+          taskFailure(new Failure(409, result.Error));
           setPending("");
         }
       } catch {
@@ -105,7 +123,7 @@ export function useUpdate(version: string | undefined, online: boolean) {
     }
   }
   const available = data?.version;
-  const disabled = !online || busy || isFetching || !!pending;
+  const disabled = !online || task?.Running || busy || isFetching || !!pending;
   return {
     available,
     card: (
@@ -121,15 +139,13 @@ export function useUpdate(version: string | undefined, online: boolean) {
           <div>
             {t("软件更新")}
             <Text size="sm" c="dimmed" role="status">
-              {pending
-                ? t("正在更新并重启服务…")
-                : busy || isFetching
-                  ? t("正在检查更新…")
-                  : available
-                    ? t("发现新版本") + " " + available
-                    : data?.checked
-                      ? t("当前已是最新版本")
-                      : t("尚未检查")}
+              {busy || isFetching
+                ? t("正在检查更新…")
+                : available
+                  ? t("发现新版本") + " " + available
+                  : data?.checked
+                    ? t("当前已是最新版本")
+                    : t("尚未检查")}
             </Text>
           </div>
           <Button
@@ -145,23 +161,13 @@ export function useUpdate(version: string | undefined, online: boolean) {
             </Text>
           )}
           {available && (
-            <Stack gap="xs" w="100%">
-              <Group justify="space-between">
-                <Badge tt="none">
-                  {available.includes("-") ? t("预览版") : t("正式版")}
-                </Badge>
-                <Button
-                  variant="light"
-                  disabled={disabled}
-                  onClick={() => confirm(available)}
-                >
-                  {t("更新")}
-                </Button>
-              </Group>
-              <Text size="sm" style={{ overflowWrap: "anywhere" }}>
-                {data.summary}
-              </Text>
-            </Stack>
+            <Button
+              variant="light"
+              disabled={disabled}
+              onClick={() => confirm(available)}
+            >
+              {t("更新")}
+            </Button>
           )}
         </div>
         <div className="setting-line">
@@ -197,7 +203,21 @@ export function useUpdate(version: string | undefined, online: boolean) {
           onClose={() => confirm("")}
         >
           <Stack>
-            <b>{target}</b>
+            <b>
+              {version} → {target}
+            </b>
+            <Badge>{target.includes("-") ? t("预览版") : t("正式版")}</Badge>
+            <Text
+              size="sm"
+              style={{
+                maxHeight: "35vh",
+                overflow: "auto",
+                whiteSpace: "pre-wrap",
+                overflowWrap: "anywhere",
+              }}
+            >
+              {data?.summary}
+            </Text>
             <Text>
               {t(
                 "从官方 GitHub Release 下载并验证 SHA-256。BareNAS 将短暂重启，原生服务继续运行。",

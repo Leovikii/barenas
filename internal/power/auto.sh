@@ -4,7 +4,10 @@ dir=/run/barenas-auto
 rtc=/sys/class/rtc/rtc0/wakealarm
 block() {
     rm -f "$dir/since"
-    echo "$1" >"$dir/reason"
+    if [ ! -s "$dir/reason" ] || [ "$(cat "$dir/reason")" != "$1" ]; then
+        echo "$1" >"$dir/reason"
+        echo "blocked: $1"
+    fi
     exit 0
 }
 window() {
@@ -46,24 +49,6 @@ check() {
     for ip in $HOSTS; do
         ping -n -c 1 -W 2 "$ip" >/dev/null && block 指定设备在线
         [ "$?" = 1 ] || block 设备状态未知
-    done
-    for disk in /sys/block/sd* /sys/block/nvme*n[0-9]*; do
-        [ -d "$disk" ] || continue
-        name=${disk##*/}
-        case "$name" in
-            nvme*)
-                info=$(LC_ALL=C smartctl -d nvme -l selftest "/dev/$name") || [ "$(($? & 7))" = 0 ] || block NVMe自检状态未知
-                echo "$info" | grep -qi "Self-test status: No self-test in progress" || block NVMe自检状态未知
-                continue ;;
-        esac
-        case "$(lsblk -dnro TRAN "/dev/$name")" in sata) ;; usb) continue ;; *) block 硬盘接口未确认 ;; esac
-        info=$(LC_ALL=C smartctl -d sat -n standby,90,91 -c "/dev/$name") || {
-            rc=$?
-            [ "$rc" = 90 ] && continue
-            [ "$((rc & 7))" = 0 ] || block 硬盘状态未知
-        }
-        echo "$info" | grep -qi 'Self-test execution status:' || block 自检状态未知
-        if echo "$info" | grep -qi 'in progress'; then block 自检运行中; fi
     done
 }
 main() {

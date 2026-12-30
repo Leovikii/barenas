@@ -36,18 +36,10 @@ export const en = {
   正在统一权限: "Aligning permissions",
   统一权限完成: "Permissions aligned",
   "统一权限完成，部分项目已跳过": "Permissions aligned with skipped items",
-  "将此目录及其内容的属组改为 users，所有组成员均可读写。保留属主，目录增加进入和组继承权限。":
-    "Set the group of this folder and its contents to users. All group members gain read and write access. Keep owners and enable folder traversal and group inheritance.",
-  "跳过符号链接、跨盘挂载、硬链接、特殊项和扩展 ACL。请勿选择含私人数据的目录。":
-    "Skip symlinks, nested mounts, hard links, special entries and extended ACLs. Exclude private data.",
   "统一权限已中断，部分项目可能已修改":
     "Interrupted. Some permissions may have changed.",
   "无法处理所选目录，请检查挂载、权限和 ACL":
     "Cannot process this folder. Check mounts, permissions and ACLs.",
-  已处理: "Processed",
-  已修改: "Changed",
-  已跳过: "Skipped",
-  转入后台: "Run in background",
   关于: "About",
   软件更新: "Software update",
   "正在更新并重启服务…": "Updating and restarting…",
@@ -156,6 +148,41 @@ export const en = {
   "至少 8 位，仅限英文字母、数字和半角标点，不含空格":
     "At least 8 characters. Use English letters, digits or ASCII punctuation. No spaces.",
   阈值: "Threshold",
+  // PRE_RELEASE_COMPAT W33: Alpha.1/2 bridge switch warning. Remove before 0.1.0.
+  "切换至 Host 将移除端口映射并短暂中断服务。":
+    "Switching to Host removes port mappings and briefly interrupts service. ",
+  "Host 模式共享宿主网络，请仅向可信网络开放管理端口。":
+    "Host mode shares the host network. Restrict management ports to trusted networks.",
+  "BT 入站端口由 qBittorrent 管理。":
+    "qBittorrent manages its incoming BT port.",
+  "项目已保留，未发现容器，可手动重试":
+    "Project kept. No container found. Retry manually.",
+  "请保留现场，通过 SSH 检查容器和项目":
+    "Keep the files and inspect the container and project via SSH.",
+  "原配置未恢复，请通过 SSH 检查项目":
+    "Rollback failed. Inspect the project via SSH.",
+  "容器启动失败，端口已占用": "Container start failed. Port in use.",
+  "镜像拉取失败，请检查镜像访问权限":
+    "Image pull failed. Check registry access.",
+  "镜像拉取失败，请检查镜像标签": "Image pull failed. Check the image tag.",
+  "镜像拉取失败，请检查仓库和网络":
+    "Image pull failed. Check registry and network.",
+  "镜像拉取失败，请检查 Docker 日志": "Image pull failed. Check Docker logs.",
+  "容器创建失败，请检查 Docker 日志":
+    "Container creation failed. Check Docker logs.",
+  "容器启动失败，请检查 Docker 日志":
+    "Container start failed. Check Docker logs.",
+  "Compose 部署失败，原因未确认，请查看日志":
+    "Compose deployment failed. Cause unknown. Check logs.",
+  已有任务正在执行: "Another task is running.",
+  返回部署表单: "Return to deployment",
+  关闭: "Close",
+  "校验 SHA-256": "Verifying SHA-256",
+  下载安装包: "Downloading package",
+  "将 {path} 下目录和文件的属组统一为 users 并设为组可读写。":
+    "Set the group of folders and files under {path} to users and grant the group read and write access.",
+  选择预设: "Choose preset",
+  秒: "sec",
   自定义: "Custom",
   "初始化已完成，可在系统设置的常规设置中重新显示引导":
     "Setup complete. You can reopen the checklist in Settings under General.",
@@ -174,14 +201,12 @@ export const en = {
   重新部署: "Redeploy",
   "重新部署会中断服务，原文件不会自动迁移":
     "Redeploying interrupts service. Existing files will not be moved.",
-  "重新部署失败，请检查项目和备份":
-    "Redeployment failed. Check the project and backup.",
   "配置已恢复，请检查容器状态":
     "Configuration restored. Check container status.",
   "重新部署失败，已恢复原配置":
     "Redeployment failed. Original configuration restored.",
-  "容器已创建，VueTorrent 未就绪，请检查 GHCR 连接和容器日志":
-    "Container created. VueTorrent is not ready. Check GHCR connectivity and container logs.",
+  "WebUI 未就绪，请检查监听端口和容器日志":
+    "WebUI not ready. Check the listening port and container logs.",
   网络接口: "Network interfaces",
   协商速率: "Link speed",
   已连接: "Connected",
@@ -363,9 +388,9 @@ export const en = {
   不挂载: "No mount",
   无法读取容器列表: "Cannot list containers",
   预设无效: "Invalid preset",
+  "无法确认 WebUI 端口，请检查应用配置":
+    "Cannot verify the WebUI port. Check application settings.",
   预设端口已占用: "Preset port in use",
-  "部署失败，配置已保留，请通过 SSH 检查":
-    "Deployment failed. Configuration kept. Check via SSH.",
   "Dockge 通过 Docker socket 获得宿主机 root 权限。部署后立即创建管理员。":
     "Dockge gets host root access via the Docker socket. Create an admin immediately.",
   已退出: "Exited",

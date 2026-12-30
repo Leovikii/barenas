@@ -1,11 +1,12 @@
 """Exercise the real Web API inside the isolated QEMU test network."""
 from hashlib import sha1, sha256
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from urllib.parse import urlencode
 import json
 import re
+import secrets
 import socket
 import struct
 import time
@@ -82,6 +83,27 @@ def simulate(password,send,wait,base="",restart=None,full=False,pool=False):
         assert response.status==200 and "javascript" in response.getheader("Content-Type") and len(response.read())>100
         conn.close()
         print("PASS VueTorrent WebUI, static asset and authenticated API",flush=True)
+        # Credentials live only in the disposable, loopback-only VM.
+        cfg=dict(type="qbittorrent", name="fixture", endpoint="http://127.0.0.1:8080",
+                 username="admin", password=password, apiKey="", basicAuth=dict(username="",password=""),
+                 httpVersion="HTTP_1_1", incrementBan=True, verifySsl=True, ignorePrivate=True, paused=False)
+        token=secrets.token_hex(24)
+        downloader=dict(id="fixture",config=cfg)
+        def pbh(path, data=None):
+            conn=HTTPConnection("127.0.0.1",9898,timeout=45)
+            try:
+                conn.request("POST" if data else "GET","/api/"+path,json.dumps(data) if data else None,
+                             {"Content-Type":"application/json","User-Agent":"BareNAS integration test",
+                              "Authorization":"Bearer "+token})
+                response=conn.getresponse()
+                assert response.status in (200,201), response.status
+                result=json.load(response)
+                assert result["success"]
+                return result.get("data")
+            finally:
+                conn.close()
+        pbh("oobe/testDownloader",downloader)
+        print("PASS PeerBanHelper authenticated to loopback qBittorrent",flush=True)
     categories=json.loads(api("torrents/categories"))
     print("qbit",api("app/version"),{k:prefs.get(k) for k in ("save_path","temp_path","temp_path_enabled","auto_tmm_enabled")},list(categories),flush=True)
     assert prefs["temp_path_enabled"] and prefs["temp_path"].rstrip("/")==base+"/downloads_temp"
@@ -190,6 +212,43 @@ def simulate(password,send,wait,base="",restart=None,full=False,pool=False):
         send("echo categories-ok")
         wait(b"categories-ok")
         server.shutdown()
+        if not base:
+            def inbound(port,tasks):
+                with socket.create_connection(("127.0.0.1",port),timeout=8) as peer:
+                    info_hash=next(t["hash"] for t in tasks if t["state"]!="queuedUP")
+                    peer.sendall(b"\x13BitTorrent protocol"+bytes(8)+bytes.fromhex(info_hash)+b"-BN0001-012345678901")
+                    assert peer.recv(20,socket.MSG_WAITALL)==b"\x13BitTorrent protocol"
+                    for _ in range(10):
+                        peers=json.loads(api("sync/torrentPeers?hash="+info_hash))["peers"]
+                        if any(p["ip"]=="10.0.2.2" and "I" in p["flags"] for p in peers.values()):
+                            break
+                        time.sleep(.3)
+                    else:
+                        raise AssertionError("expected isolated QEMU peer address")
+                with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as udp:
+                    udp.settimeout(3)
+                    ping=encode({"a":{"id":b"local-test-peer-1234"},"q":"ping","t":"bn","y":"q"})
+                    for _ in range(6):
+                        udp.sendto(ping,("127.0.0.1",port))
+                        try:
+                            reply,source=udp.recvfrom(2048)
+                        except TimeoutError:
+                            continue
+                        if source==("127.0.0.1",port) and b"1:t2:bn" in reply and b"1:y1:r" in reply:
+                            break
+                    else:
+                        raise AssertionError(f"no DHT ping response on UDP {port}")
+                print("PASS TCP peer handshake and UDP DHT reply",port,flush=True)
+            for port in (36881,36882):
+                api("app/setPreferences",{"json":json.dumps({"listen_port":port})})
+                for _ in range(25):
+                    if json.loads(api("app/preferences"))["listen_port"]==port:
+                        break
+                    time.sleep(.4)
+                else:
+                    raise AssertionError("port did not change")
+                time.sleep(2)
+                inbound(port,tasks)
         if base:
 
             # Leave a single active seed so queue rotation cannot race the handshake.
@@ -205,3 +264,41 @@ def simulate(password,send,wait,base="",restart=None,full=False,pool=False):
                 raise AssertionError("single seed not ready")
             verify_upload(json.loads(api("app/preferences"))["listen_port"],active,data)
         print("PASS native categories and download paths",flush=True)
+        if base:
+            return
+        cfg["password"]=secrets.token_hex(18)
+        api("app/setPreferences",{"json":json.dumps({"web_ui_password":cfg["password"]})})
+        login(cfg["password"])
+        pbh("oobe/init",dict(token=token,downloader=downloader,btn=dict(enabled=False,submit=False),
+                            database=dict(type="sqlite")))
+        def healthy():
+            deadline=time.monotonic()+240
+            while time.monotonic()<deadline:
+                try:
+                    if pbh("downloaders/fixture/status")["lastStatus"]=="HEALTHY":
+                        return
+                # During boot Javalin can serve the HTML shell before this API is registered.
+                except (OSError,HTTPException,AssertionError,json.JSONDecodeError):
+                    pass
+                time.sleep(3)
+            raise AssertionError("PeerBanHelper downloader did not become healthy")
+        healthy()
+        print("PASS persisted PeerBanHelper downloader healthy",flush=True)
+        def verify_link():
+            healthy()
+            login(cfg["password"])
+            assert json.loads(api("app/preferences"))["listen_port"]==36882
+            expected={t["hash"] for t in tasks}
+            for _ in range(30):
+                restored=json.loads(api("torrents/info"))
+                if ({t["hash"] for t in restored}==expected
+                        and all(t["progress"]==1 for t in restored)
+                        and any(t["state"]=="stalledUP" for t in restored)):
+                    break
+                time.sleep(2)
+            else:
+                raise AssertionError([(t["state"],t["progress"]) for t in restored])
+            restored.sort(key=lambda t:t["state"]!="stalledUP")
+            inbound(36882,restored)
+            print("PASS downloader, torrents and BT port after uninstall and host reboot",flush=True)
+        return verify_link

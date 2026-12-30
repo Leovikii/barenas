@@ -27,6 +27,7 @@
 | 统一权限 / 正在统一权限 | Align permissions / Aligning permissions | 将已挂载数据卷下目录和文件的属组统一为 users 并设为组可读写 |
 | 放弃修改并离开 | Discard changes and leave | 放弃敏感草稿并继续导航 |
 | 筛选日志 / 清空视图 | Filter logs / Clear view | 仅影响当前视图 |
+| 查看日志 | View logs | 顶栏活跃任务失败浮层中的日志跳转按钮 |
 | 初始化清单 / 重新显示引导 | Setup checklist / Show setup checklist | 总览顶部可关闭的新手引导清单与设置页重开入口 |
 | 修改密码 / 退出所有设备 | Change password / Sign out all devices | 账号菜单 |
 | 电源操作 / 睡眠 / 重启 / 关机 | Power actions / Sleep / Reboot / Shut down | 顶栏全局主机电源菜单（区分服务重启 Restart） |
@@ -48,7 +49,8 @@
 | 尚未挂载数据盘 | No mounted data disks | qBittorrent 下载目录引导 |
 | 前往物理磁盘 | Go to physical disks | 缺少已挂载数据卷时的直达引导按钮 |
 | 阈值 | Threshold | UPS 提前关机条件的触发值 |
-| 自定义 | Custom | 预设数值下拉中展开自定义整数输入的选项 |
+| 自定义 | Custom | 预设数值下拉中原地切换为自定义整数输入的选项 |
+| 选择预设 | Choose preset | 自定义数值框右侧一键切回并展开预设下拉的无障碍名称 |
 | 关于 | About | 系统设置中的版本、自更新与项目署名卡片 |
 | 软件更新 / 检查更新 / 更新 | Software update / Check for updates / Update | 按需检查与执行原生 .deb 自更新 |
 | 包含预览版 | Include prereleases | 检查更新时是否包含 Alpha / Beta 等预发布版本 |

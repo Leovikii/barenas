@@ -61,41 +61,34 @@ func (p project) deploy(ctx context.Context, paths []string, targets []storage.T
 			return badPath
 		}
 	}
-	original, err := os.Lstat(stage)
-	if err != nil {
-		return conflict
-	}
 	if unix.Renameat2(unix.AT_FDCWD, stage, unix.AT_FDCWD, dir, unix.RENAME_NOREPLACE) != nil {
 		return conflict
 	}
 	published = true
+	return p.launch(ctx)
+}
+func (p project) launch(ctx context.Context) error {
 	// Leave time to check for partially created containers after a pull timeout.
 	up, cancel := context.WithTimeout(ctx, 185*time.Second)
 	defer cancel()
-	if _, err = p.run(up, "up", "-d", "--wait"); err == nil {
-		return p.checkUI(ctx)
+	err := p.start(ctx, up)
+	if err == nil {
+		return nil
 	}
 	rollback, stop := native.Rollback()
 	defer stop()
-	items, err := containers(rollback)
-	if err == nil && containerStatus(p.name, items) == "" && p.backup(dir, stage, original) {
-		return fmt.Errorf("部署失败，可重试。备份位于 %s", stage)
+	items, e := containers(rollback)
+	actual, _, ok := current(p.name)
+	if e == nil && containerStatus(p.name, items) == "" && ok && actual == p {
+		return fmt.Errorf("%w。项目已保留，未发现容器，可手动重试", err)
 	}
-	return errors.New("部署失败，配置已保留，请通过 SSH 检查")
+	return fmt.Errorf("%w。请保留现场，通过 SSH 检查容器和项目", err)
 }
-
-func (p project) backup(dir, stage string, original os.FileInfo) bool {
-	current, err := os.Lstat(dir)
-	if err != nil || !os.SameFile(original, current) {
-		return false
+func (p project) start(ctx, up context.Context) error {
+	if _, err := p.run(up, "up", "-d", "--wait"); err != nil {
+		return err
 	}
-	file := dir + "/compose.yml"
-	info, err := os.Lstat(file)
-	if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(p.yaml)) {
-		return false
-	}
-	data, err := os.ReadFile(file)
-	return err == nil && string(data) == p.yaml && unix.Renameat2(unix.AT_FDCWD, dir, unix.AT_FDCWD, stage, unix.RENAME_NOREPLACE) == nil
+	return p.checkUI(ctx)
 }
 func vacant(name string) bool {
 	info, e := os.Lstat(strings.TrimSuffix(root, "/"))

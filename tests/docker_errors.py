@@ -1,6 +1,19 @@
 from guest_api import connect
 
 
+def conflicts(send,wait,password):
+    api,guest=connect(send,wait,password,"docker")
+    for name,port in (("qbittorrent",8080),("peerbanhelper",9898)):
+        guest("""perl -MIO::Socket::INET -e 'my $s=IO::Socket::INET->new(LocalPort=>%d,Listen=>4) or die; sleep 90' & listener=$!; sleep 1""" % port)
+        req=dict(Action="deploy",Template=name)
+        if name=="qbittorrent":
+            req["Disk"]="/srv/data1"
+        api(req,expected="端口已占用")
+        guest('kill "$listener"')
+    guest("""perl -MIO::Socket::INET -e 'my $s=IO::Socket::INET->new(LocalPort=>6881,Listen=>4) or die; sleep 360' & listener=$!; sleep 1""")
+    print("PASS web port conflicts",flush=True)
+
+
 def exercise(send, wait, password):
     api, guest = connect(send, wait, password, "docker")
     guest("test -s /etc/apt/keyrings/barenas-docker.asc; test -s /etc/apt/sources.list.d/barenas-docker.sources; test $(stat -c %a /etc/apt/keyrings) = 755")
@@ -19,9 +32,9 @@ def exercise(send, wait, password):
     api(dockge, expected="端口已占用")
     guest('kill "$listener"')
     for _ in range(2):
-        api(dockge, expected="部署失败，可重试")
-    guest('test "$(find /opt/docker -path "/opt/docker/.dockge-*/compose.yml" | wc -l)" = 2')
-    guest("test ! -e /opt/docker/dockge; ! runuser -u barenas -- docker ps || exit 1")
+        api(dockge, expected="可手动重试")
+    guest('test "$(find /opt/docker -path "/opt/docker/.dockge-*/compose.yml" | wc -l)" = 0')
+    guest("test -s /opt/docker/dockge/compose.yml; ! runuser -u barenas -- docker ps || exit 1")
 
     print("PASS missing mounts, conflicts, pull retry and socket isolation", flush=True)
 
@@ -47,7 +60,7 @@ def redeploy(send,wait,password):
             return api(path="docker?presets")["Settings"][name]
         before=settings()
         assert before["Disk"]=="/srv/data1"
-        old=dict(before,Template=name,Action="redeploy")
+        old=dict({k:before[k] for k in ('Revision','Disk','Cache','Subpath')},Template=name,Action="redeploy")
         moved=dict(old,Disk="/srv/data2",Subpath="Media" if name=="qbittorrent" else "")
         if name=="qbittorrent":
             api(dict(old,Disk="/srv/data2"),expected="下载缓存与完成目录不能重叠")
@@ -61,13 +74,56 @@ def redeploy(send,wait,password):
             guest("test -f /opt/docker/failed-up; cmp compose.yml /tmp/original.yml")
             assert settings()==before
             print("PASS failed redeployment rollback",flush=True)
+            guest("""sed -i '2i case "$*" in *" up -d --wait") if test -f /opt/docker/fail-both; then exit 1; fi;; esac' /usr/local/lib/docker/cli-plugins/docker-compose; touch /opt/docker/fail-both""")
+            api(moved,expected="配置已恢复，请检查容器状态")
+            guest("rm /opt/docker/fail-both; cmp compose.yml /tmp/original.yml; grep -qx keep data-marker")
+            assert settings()==before
+            print("PASS failed container rollback retains original Compose",flush=True)
+        else:
+            guest("""sed -i '2i case "$*" in *" exec -T qbittorrent test -r "*) if test -f /opt/docker/fail-ready; then exit 1; fi;; esac' /usr/local/lib/docker/cli-plugins/docker-compose; touch /opt/docker/fail-ready""")
+            api(moved,expected="WebUI 未就绪")
+            guest("rm /opt/docker/fail-ready; cmp compose.yml /tmp/original.yml; grep -qx keep data-marker")
+            assert settings()==before
+            print("PASS readiness timeout and rollback",flush=True)
         api(moved)
         assert settings()["Disk"]=="/srv/data2"
         api(old,expected="项目已变化")
         api(dict(old,Revision=settings()["Revision"]))
-        guest("grep -qx keep data-marker; test -s compose.yml.bak")
+        guest("grep -qx keep data-marker; test ! -e compose.yml.bak")
         assert settings()==before
-    guest("cd /opt/docker/qbittorrent; docker compose exec -T qbittorrent cat /vuetorrent/version.txt")
+    # PRE_RELEASE_COMPAT W33: Alpha.1/2 bridge switch, rollback and rediscovery. Remove before 0.1.0.
+    guest("kill $listener || true")
+    guest("""cd /opt/docker/qbittorrent; cp compose.yml /tmp/host.yml; sed -i '/network_mode: host/c\\    ports:\\n      - "8080:8080"\\n      - "6881:6881"\\n      - "6881:6881/udp"' compose.yml; docker compose up -d --wait </dev/null""")
+    bridge=settings()
+    assert bridge["Bridge"] and bridge["Revision"]!=before["Revision"]
+    guest("grep -q ports: compose.yml")
+    switch=dict(old,Revision=bridge["Revision"])
+    guest("touch /opt/docker/fail-up")
+    api(switch,expected="已恢复原配置")
+    assert settings()==bridge
+    guest("docker compose port qbittorrent 8080 | grep -q ':8080$'")
+    api(switch)
+    assert settings()==before
+    guest("cmp compose.yml /tmp/host.yml; grep -qx keep data-marker")
+    print("PASS explicit bridge to host switch",flush=True)
+    guest("""cd /opt/docker/peerbanhelper; echo keep > data/marker; cp compose.yml /tmp/pbh.yml; sed -i '/network_mode: host/c\\    ports:\\n      - "9898:9898"' compose.yml; docker compose up -d --wait </dev/null""")
+    def peerban():
+        state=api(path="docker?presets")
+        assert "peerbanhelper" not in (state["Settings"] or {})
+        return next(c for c in state["Containers"] if c.get("App")=="peerbanhelper")
+    assert "9898->9898/tcp" in peerban()["Ports"]
+    guest("cp /tmp/pbh.yml compose.yml; docker compose up -d --wait </dev/null; grep -qx keep data/marker; cd /opt/docker/qbittorrent")
+    import time
+    for _ in range(45):
+        if peerban().get("HostPort")=="9898":
+            break
+        time.sleep(2)
+    else:
+        raise AssertionError("PeerBanHelper host listener not rediscovered")
+    # Javalin listens before the first-run API routes are registered.
+    guest("""cd /opt/docker/peerbanhelper; for i in $(seq 1 60); do docker compose logs --no-color 2>&1 | grep -q 'initialize required' && break; sleep 2; done; docker compose logs --no-color 2>&1 | grep -q 'initialize required'; cd /opt/docker/qbittorrent""")
+    print("PASS native PeerBanHelper bridge to host rediscovery",flush=True)
+    guest("cd /opt/docker/qbittorrent; docker compose exec -T qbittorrent cat /vuetorrent/version.txt </dev/null")
     print("PASS redeploy and stale revision, offline VueTorrent",flush=True)
     guest("docker image inspect --format '{{.Id}}' lscr.io/linuxserver/qbittorrent:latest")
     guest("docker run --pull never -d --name uncached --network none -e DOCKER_MODS=ghcr.io/vuetorrent/vuetorrent-lsio-mod:latest lscr.io/linuxserver/qbittorrent:latest")

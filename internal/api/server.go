@@ -6,6 +6,7 @@ import (
 	"barenas/internal/native"
 	"barenas/internal/power"
 	"barenas/internal/storage"
+	"barenas/internal/update"
 	"context"
 	"encoding/json"
 	"errors"
@@ -39,11 +40,11 @@ type Server struct {
 	healthCache     map[string]storage.Health
 	plans           map[string]preview
 	storageRevision uint64
-	dockerStage     *string
+	task            taskState
 	installation    native.Installation
-	permission      *permissionJob
-	services        func() monitor.Services
-	servicesUntil   time.Time
+
+	services      func() monitor.Services
+	servicesUntil time.Time
 }
 
 func New(dir string, files fs.FS) (*Server, error) {
@@ -295,6 +296,16 @@ func (s *Server) handler() http.Handler {
 				return
 			}
 		}
+		switch r.Method + " " + strings.TrimPrefix(r.URL.Path, prefix) {
+		case "POST /system/power", "POST /storage", "POST /storage/apply", "POST /storage/preview", "POST /power", "POST /shares", "POST /ups", "POST /docker":
+			s.mu.Lock()
+			busy := s.task.Running
+			s.mu.Unlock()
+			if busy {
+				fail(w, 409, "已有任务正在执行")
+				return
+			}
+		}
 		api.ServeHTTP(w, r)
 	})
 }
@@ -303,57 +314,39 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	rc := http.NewResponseController(w)
 	var last time.Time
 	var storageRev, updateRev uint64
-	var stage *string
-	var installation native.Installation
+	var previous taskState
 	first := true
-	var permission *permissionJob
 	for {
 		s.mu.Lock()
 		x, signal := s.sample, s.changed
 		nextUpdate := s.updateRevision
 		nextStorage := s.storageRevision
-		nextStage := s.dockerStage
-		nextInstall := s.installation
-		nextPermission := s.permission
+		next := s.task
 		valid := s.auth.Sessions[key(r)].After(time.Now())
 		s.mu.Unlock()
 		if !valid {
 			return
 		}
 		rc.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		if permission != nextPermission {
-			permission = nextPermission
-			data, e := json.Marshal(permission)
-			if e != nil {
+		if next.Kind == "update" && next.Running {
+			var result update.Result
+			if config.Read(update.ResultPath, &result) == nil && result.Version == next.Target && result.Stage != "" {
+				next.Stage = result.Stage
+			}
+		}
+		if first || previous != next {
+			previous = next
+			data, err := json.Marshal(next)
+			if err != nil {
 				return
 			}
-			if _, e = fmt.Fprintf(w, "event: permissions.progress\ndata: %s\n\n", data); e != nil {
+			if _, err = fmt.Fprintf(w, "event: task.progress\ndata: %s\n\n", data); err != nil {
 				return
 			}
 		}
 		if first {
 			first = false
 			if _, e := fmt.Fprintf(w, "event: system.suspend\ndata: %t\n\n", power.CanSuspend()); e != nil {
-				return
-			}
-		}
-		if installation != nextInstall {
-			installation = nextInstall
-			data, e := json.Marshal(installation)
-			if e != nil {
-				return
-			}
-			if _, e = fmt.Fprintf(w, "event: components.progress\ndata: %s\n\n", data); e != nil {
-				return
-			}
-		}
-		if stage != nextStage {
-			stage = nextStage
-			message := ""
-			if stage != nil {
-				message = *stage
-			}
-			if _, e := fmt.Fprintf(w, "event: docker.progress\ndata: %s\n\n", message); e != nil {
 				return
 			}
 		}

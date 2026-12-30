@@ -48,13 +48,13 @@ func TestPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	var direct Progress
-	direct.visit(t.Context(), int(d.Fd()), "private", os.Getgid(), func() {})
+	direct.visit(t.Context(), int(d.Fd()), "private", os.Getgid(), false, func() {})
 	if direct.Skipped != 1 || direct.Changed != 0 {
 		t.Fatal(direct)
 	}
 	for _, want := range []int{3, 0} {
 		var count Progress
-		count.visit(t.Context(), int(d.Fd()), ".", os.Getgid(), func() {})
+		count.visit(t.Context(), int(d.Fd()), ".", os.Getgid(), false, func() {})
 		if count.Changed != want || count.Skipped != 5 || count.Processed != 8 {
 			t.Fatal(count)
 		}
@@ -64,6 +64,12 @@ func TestPermissions(t *testing.T) {
 		if err != nil || st.Mode()&(os.ModeSetgid|0777) != mode {
 			t.Fatal(name, st, err)
 		}
+	}
+	var whole Progress
+	whole.visit(t.Context(), int(d.Fd()), ".", os.Getgid(), true, func() {})
+	st, err := os.Stat(root + "/other")
+	if err != nil || st.Mode().Perm() != 0660 || whole.Skipped != 3 || whole.Changed != 1 {
+		t.Fatal(whole, err)
 	}
 }
 
@@ -91,7 +97,7 @@ func TestSkipACL(t *testing.T) {
 	}
 	defer d.Close()
 	var p Progress
-	p.visit(t.Context(), int(d.Fd()), ".", os.Getgid(), func() {})
+	p.visit(t.Context(), int(d.Fd()), ".", os.Getgid(), false, func() {})
 	st, err := os.Stat(path)
 	if err != nil || p.Processed != 2 || p.Skipped != 1 || st.Mode().Perm() != 0600 {
 		t.Fatal(p, st, err)

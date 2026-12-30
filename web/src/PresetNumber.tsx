@@ -1,4 +1,4 @@
-import { NumberInput, Select } from "@mantine/core";
+import { ActionIcon, Group, NumberInput, Select } from "@mantine/core";
 import { useState } from "react";
 import { useLocale } from "./locale";
 
@@ -41,61 +41,88 @@ export function PresetNumber({
   const { t } = useLocale();
   const [custom, setCustom] = useState(false);
   const preset = options[kind];
+  const [choosing, choose] = useState(false);
   const manual = custom || !preset.includes(value);
   const min = kind === "Minimum" ? 0 : kind === "Shutdown" ? 5 : 1;
   const max = limits[kind];
-  return (
-    <>
-      <Select
-        error={!manual && !disabled ? error : undefined}
-        label={label}
+  const unit =
+    kind === "Minimum"
+      ? "GiB"
+      : kind === "Charge"
+        ? "%"
+        : kind === "Delay" || kind === "Runtime"
+          ? t("秒")
+          : t("分钟");
+  if (manual && !choosing)
+    return (
+      <NumberInput
+        label={inputLabel}
+        hideControls
+        autoFocus={custom}
+        rightSectionWidth={82}
+        rightSection={
+          <Group gap={4} wrap="nowrap">
+            <small>{unit}</small>
+            <ActionIcon
+              aria-label={t("选择预设")}
+              variant="subtle"
+              disabled={disabled}
+              onClick={() => choose(true)}
+            >
+              ▾
+            </ActionIcon>
+          </Group>
+        }
+        allowDecimal={false}
+        allowNegative={false}
+        clampBehavior="none"
+        min={min}
+        max={max}
         disabled={disabled}
-        allowDeselect={false}
-        value={manual ? "custom" : String(value)}
-        data={[
-          ...preset.map((n) => ({
-            value: String(n),
-            label:
-              kind === "Minimum"
-                ? n + " GiB"
-                : kind === "Charge"
-                  ? n + "%"
-                  : (["Idle", "Shutdown", "Interval"].includes(kind)
-                      ? n
-                      : n / 60) + t(" 分钟"),
-          })),
-          { value: "custom", label: t("自定义") },
-        ]}
+        value={Number.isFinite(value) ? value : ""}
+        error={
+          disabled
+            ? undefined
+            : !Number.isInteger(value) || value < min || value > max
+              ? t("请输入数值") + " (" + min + "–" + max + ")"
+              : error
+        }
         onChange={(v) => {
-          if (!v) return;
-          setCustom(v === "custom");
-          if (v !== "custom") onChange(Number(v));
+          setCustom(true);
+          onChange(v === "" ? NaN : Number(v));
         }}
       />
-      {manual && (
-        <NumberInput
-          label={inputLabel}
-          hideControls
-          allowDecimal={false}
-          allowNegative={false}
-          clampBehavior="none"
-          min={min}
-          max={max}
-          disabled={disabled}
-          value={Number.isFinite(value) ? value : ""}
-          error={
-            disabled
-              ? undefined
-              : !Number.isInteger(value) || value < min || value > max
-                ? t("请输入数值") + " (" + min + "–" + max + ")"
-                : error
-          }
-          onChange={(v) => {
-            setCustom(true);
-            onChange(v === "" ? NaN : Number(v));
-          }}
-        />
-      )}
-    </>
+    );
+  return (
+    <Select
+      autoFocus={choosing}
+      defaultDropdownOpened={choosing}
+      onDropdownClose={() => choose(false)}
+      error={!manual && !disabled ? error : undefined}
+      label={label}
+      disabled={disabled}
+      allowDeselect={false}
+      value={manual ? "custom" : String(value)}
+      data={[
+        ...preset.map((n) => ({
+          value: String(n),
+          label:
+            kind === "Minimum"
+              ? n + " GiB"
+              : kind === "Charge"
+                ? n + "%"
+                : (["Idle", "Shutdown", "Interval"].includes(kind)
+                    ? n
+                    : n / 60) + t(" 分钟"),
+        })),
+        { value: "custom", label: t("自定义") },
+      ]}
+      onChange={(v) => {
+        if (!v) return;
+        choose(false);
+        setCustom(v === "custom");
+        if (v !== "custom") onChange(Number(v));
+      }}
+    />
   );
 }

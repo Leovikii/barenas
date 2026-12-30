@@ -58,7 +58,7 @@ func (r Permissions) Apply(ctx context.Context, report func(Progress)) error {
 	}
 	var count Progress
 	last := time.Now()
-	count.visit(ctx, root, path, 100, func() {
+	count.visit(ctx, root, path, 100, r.Subpath == "", func() {
 		if time.Since(last) >= 500*time.Millisecond {
 			report(count)
 			last = time.Now()
@@ -74,7 +74,7 @@ func (r Permissions) Apply(ctx context.Context, report func(Progress)) error {
 	return nil
 }
 
-func (p *Progress) visit(ctx context.Context, parent int, name string, gid int, tick func()) {
+func (p *Progress) visit(ctx context.Context, parent int, name string, gid int, whole bool, tick func()) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -92,7 +92,7 @@ func (p *Progress) visit(ctx context.Context, parent int, name string, gid int, 
 	var st unix.Stat_t
 	err = unix.Fstat(fd, &st)
 	dir := st.Mode&unix.S_IFMT == unix.S_IFDIR
-	if err != nil || p.Processed == 1 && !dir || st.Mode&05000 != 0 || !dir && (st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 || st.Mode&02000 != 0) {
+	if err != nil || p.Processed == 1 && !dir || st.Mode&05000 != 0 || !dir && (st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 && !whole || st.Mode&02000 != 0) {
 		unix.Close(fd)
 		p.Skipped++
 		return
@@ -133,7 +133,7 @@ func (p *Progress) visit(ctx context.Context, parent int, name string, gid int, 
 	for ctx.Err() == nil {
 		names, err := f.Readdirnames(128)
 		for _, child := range names {
-			p.visit(ctx, fd, child, gid, tick)
+			p.visit(ctx, fd, child, gid, whole, tick)
 		}
 		if err != nil {
 			if err != io.EOF {

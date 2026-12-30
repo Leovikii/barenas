@@ -182,6 +182,15 @@ async function main() {
     const page = await browser.newPage({ locale: "zh-CN" });
     const english = await browser.newContext({ locale: "en-GB" });
     const en = await english.newPage();
+    for (const client of [page, en])
+      await client.addInitScript(() => {
+        window.EventSource = class extends EventSource {
+          constructor(...args) {
+            super(...args);
+            window.events = this;
+          }
+        };
+      });
     en.setDefaultTimeout(6000);
     await en.goto(url);
     await en.getByRole("heading", { name: "Create admin" }).waitFor();
@@ -331,6 +340,10 @@ async function main() {
     });
     await page.getByRole("button", { name: "确认更新" }).click();
     await page.getByText("更新包 SHA-256 校验失败").waitFor();
+    await page
+      .locator(".mantine-Popover-dropdown")
+      .getByRole("button", { name: "关闭" })
+      .click();
     await page.getByRole("button", { name: "更新", exact: true }).click();
     await page.keyboard.press("Escape");
     await page.getByRole("dialog").waitFor({ state: "hidden" });
@@ -434,6 +447,20 @@ async function main() {
     );
     await en.keyboard.press("Escape");
     await en.getByRole("dialog").waitFor({ state: "hidden" });
+    await en.locator(".system-power").click();
+    await en.getByRole("menuitem", { name: "Shut down" }).click();
+    const powerDialog = en.getByRole("dialog");
+    await en.waitForFunction(
+      () => document.activeElement?.textContent === "Cancel",
+    );
+    assert.match(
+      await powerDialog
+        .getByRole("button", { name: "Shut down" })
+        .getAttribute("style"),
+      /red/,
+    );
+    await en.keyboard.press("Escape");
+    await powerDialog.waitFor({ state: "hidden" });
     await en.getByText(/^Temperature /).waitFor();
     await en.screenshot({ path: "build/en-overview.png" });
     await en.getByRole("button", { name: "Settings", exact: true }).click();
@@ -465,9 +492,29 @@ async function main() {
     await page.getByRole("button", { name: "系统设置", exact: true }).click();
     await choices.first().waitFor();
     const clients = [
-      [page, "刷新", "正在安装 Docker (2/3)"],
-      [en, "Refresh", "Installing Docker (2/3)"],
+      [page, "刷新", "安装组件 2/3"],
+      [en, "Refresh", "Install components 2/3"],
     ];
+    const progress = (client, Running) =>
+      client.evaluate(
+        (Running) =>
+          window.events.dispatchEvent(
+            new MessageEvent("task.progress", {
+              data: JSON.stringify({
+                ID: 12,
+                Kind: "components",
+                Stage: "docker",
+                Target: "",
+                Index: 2,
+                Total: 3,
+                Running,
+                Error: "",
+                Skipped: 0,
+              }),
+            }),
+          ),
+        Running,
+      );
     let posts = 0;
     for (const [client, refresh, label] of clients) {
       await client.route("**/api/v1/components", async (route) => {
@@ -491,7 +538,12 @@ async function main() {
         });
       });
       await client.getByRole("button", { name: refresh, exact: true }).click();
+      await progress(client, true);
       await client.getByText(label, { exact: true }).waitFor();
+      assert.equal(
+        await client.locator(".mantine-Popover-dropdown:visible").count(),
+        0,
+      );
       assert(
         await client
           .getByRole("checkbox", { name: "Docker", exact: true })
@@ -499,6 +551,7 @@ async function main() {
       );
     }
     for (const [client, refresh, label] of clients) {
+      await progress(client, false);
       await client.unroute("**/api/v1/components");
       await client.getByRole("button", { name: refresh, exact: true }).click();
       await client
@@ -1126,8 +1179,12 @@ async function main() {
     await alignButton.focus();
     await page.keyboard.press("Enter");
     const alignDialog = page.getByRole("dialog");
-    await alignDialog.getByLabel("Subfolder (optional)").fill("TV Show");
-    await alignDialog.getByText("/srv/sda/TV Show", { exact: true }).waitFor();
+    assert.equal(
+      await alignDialog.getByLabel("Subfolder (optional)").count(),
+      0,
+    );
+    await alignDialog.getByText(/under \/srv\/sda to users/).waitFor();
+    assert.equal(await alignButton.locator("svg").count(), 1);
     await alignDialog.getByRole("button", { name: "Cancel" }).click();
     await alignDialog.waitFor({ state: "hidden" });
     console.log("PASS narrow permission dialog, keyboard and cancel");
@@ -1144,6 +1201,13 @@ async function main() {
       tran: "usb",
     };
     testVolumes.push(
+      {
+        ...multi,
+        name: "sdd",
+        wwn: "0x5000000000000004",
+        blocked: "system",
+        mountpoints: ["/"],
+      },
       multi,
       ...[1, 2].map((i) => ({
         ...multi,
@@ -1156,6 +1220,29 @@ async function main() {
     );
     await button("Refresh").click();
     const multiCard = page.locator('[data-device="sdc"]');
+    async function checkDiskLayout() {
+      await multiCard.waitFor();
+      assert.equal(await page.locator("[data-device]").count(), 5);
+      for (const width of [375, 1280]) {
+        await page.setViewportSize({ width, height: 760 });
+        await page.waitForFunction(() =>
+          [...document.querySelectorAll("[data-device]")].every((card) => {
+            const grid = card.closest(".card-grid");
+            const metadata = card.querySelector(".disk-meta");
+            const footer = card.querySelector(".disk-foot");
+            return (
+              getComputedStyle(grid).alignItems === "start" &&
+              metadata.getBoundingClientRect().bottom <=
+                footer.getBoundingClientRect().top &&
+              footer.scrollWidth <= footer.clientWidth &&
+              card.scrollWidth <= card.clientWidth
+            );
+          }),
+        );
+      }
+    }
+    await checkDiskLayout();
+    await page.setViewportSize({ width: 375, height: 760 });
     assert.equal(await multiCard.getByText("SMART").count(), 0);
     await multiCard.getByRole("button", { name: "Mount", exact: true }).click();
     const oneDialog = page.getByRole("dialog");
@@ -1183,6 +1270,7 @@ async function main() {
     await visit("Settings");
     await page.locator("#language").selectOption("zh-CN");
     await visit("存储管理");
+    await checkDiskLayout();
     await button("休眠设置").first().click();
     const idlePreset = page.getByRole("combobox", { name: "空闲时间" });
     assert.equal(await idlePreset.inputValue(), "30 分钟");
@@ -1209,6 +1297,10 @@ async function main() {
     assert(await button("应用").isEnabled());
     await idleSwitch.press("Space");
     await page.getByLabel("空闲时间（分钟）").fill("35");
+    await button("选择预设").click();
+    await page.getByRole("option", { name: "30 分钟" }).waitFor();
+    await page.keyboard.press("Escape");
+    assert.equal(await page.getByLabel("空闲时间（分钟）").inputValue(), "35");
     await button("应用").click();
     await page.getByRole("dialog").waitFor({ state: "hidden" });
     assert.deepEqual(writes.pop(), {
@@ -1527,12 +1619,23 @@ async function main() {
     );
     await page.route("**/api/v1/docker*", (route) =>
       route.request().method() === "POST"
-        ? route.fulfill({
-            status: 409,
-            json: {
-              error: "部署失败，可重试。备份位于 /opt/docker/.dockge-123",
-            },
-          })
+        ? route.request().postDataJSON().Action === "redeploy"
+          ? route.fulfill({
+              status: 409,
+              json: {
+                error: "目录权限不足",
+                blocks: [
+                  { code: "permissions", name: "2755", path: "/srv/b/TV Show" },
+                ],
+              },
+            })
+          : route.fulfill({
+              status: 409,
+              json: {
+                error:
+                  "Compose 部署失败，原因未确认，请查看日志。项目已保留，未发现容器，可手动重试",
+              },
+            })
         : route.fulfill({ json: fixture }),
     );
     const focused = async (locator) =>
@@ -1578,16 +1681,22 @@ async function main() {
       await page.getByText(/Docker socket/).waitFor();
       await button("确认部署").click();
       await page
-        .getByText("部署失败，可重试。备份位于 /opt/docker/.dockge-123")
+        .getByText(
+          "Compose 部署失败，原因未确认，请查看日志。项目已保留，未发现容器，可手动重试",
+        )
         .waitFor();
+      await button("返回部署表单").click();
       await Promise.all([
         page.waitForRequest(
           (r) => r.method() === "POST" && r.url().endsWith("/docker"),
         ),
         button("确认部署").click(),
       ]);
-      await page.getByText(/部署失败，可重试/).waitFor();
-      await page.keyboard.press("Escape");
+      await page
+        .locator(".mantine-Popover-dropdown")
+        .getByText(/可手动重试/)
+        .waitFor();
+      await button("关闭").click();
       await page.getByRole("dialog").waitFor({ state: "hidden" });
       await button("部署").nth(1).click();
       await page
@@ -1659,8 +1768,8 @@ async function main() {
         await condition.click();
         await page.getByRole("option", { name: mode }).click();
         const threshold = page.getByRole("combobox", { name: "阈值" });
-        assert.equal(await threshold.inputValue(), choice);
         if (choice !== "自定义") {
+          assert.equal(await threshold.inputValue(), choice);
           await threshold.click();
           await page.getByRole("option", { name: "自定义" }).click();
         }
@@ -1721,6 +1830,7 @@ async function main() {
       await page.unroute("**/api/v1/ups");
     }
     const saved = structuredClone(fixture);
+    // PRE_RELEASE_COMPAT W33: Alpha.1/2 qBittorrent and PeerBanHelper bridge fixtures. Remove before 0.1.0.
     for (const [App, State, Ports] of [
       ["dockge", "running", "127.0.0.1:5001->5001/tcp"],
       [
@@ -1798,6 +1908,8 @@ async function main() {
     await button("编辑").click();
     await page.getByText("/srv/a", { exact: true }).waitFor();
     assert(await button("重新部署").isDisabled());
+    await page.getByLabel("子目录（选填）").fill("TV Show");
+    await page.getByText(/\/srv\/a → \/srv\/a\/TV Show/).waitFor();
     await page.getByLabel("存储空间").filter({ visible: true }).first().click();
     await page.getByRole("option", { name: /^\/srv\/b / }).click();
     await page.getByLabel("子目录（选填）").fill("TV Show");
@@ -1813,6 +1925,17 @@ async function main() {
       Cache: "/srv/b",
       Revision: "first",
     });
+    const repair = button("统一权限 /srv/b/TV Show");
+    await repair.waitFor();
+    assert.equal(await repair.getAttribute("data-variant"), "default");
+    await repair.press("Enter");
+    await page.getByText(/将 \/srv\/b\/TV Show 下目录和文件/).waitFor();
+    assert.equal(await page.getByLabel("子目录（选填）").count(), 0);
+    await button("取消").click();
+    assert.equal(
+      await page.getByLabel("子目录（选填）").inputValue(),
+      "TV Show",
+    );
     await button("取消").click();
     await visit("总览");
     const app = page.locator("a.app-link");
@@ -1898,6 +2021,23 @@ async function main() {
     assert(
       motion.every(([x, noScroll]) => noScroll && !x.includes("translateY")),
     );
+    for (const [name, port] of [
+      ["qbittorrent", "8080"],
+      ["peerbanhelper", "9898"],
+    ]) {
+      const c = fixture.Containers.find((c) => c.App === name);
+      c.HostPort = port;
+      c.Ports = "";
+    }
+    await page
+      .getByRole("navigation")
+      .getByRole("button", { name: "Docker", exact: true })
+      .click();
+    await page.locator('.preset a[href$=":9898/"]').waitFor();
+    assert.equal(await open.count(), 2);
+    await visit("总览");
+    await page.locator('a.app-link[href$=":8080/"]').waitFor();
+    assert.equal(await app.count(), 2);
     delete fixture.Settings;
     Object.assign(fixture, saved);
     await visit("系统设置");
@@ -1938,10 +2078,10 @@ async function main() {
     await button("Confirm deployment").click();
     await page
       .getByText(
-        "Deployment failed. Retry when ready. Backup saved in /opt/docker/.dockge-123",
+        "Compose deployment failed. Cause unknown. Check logs. Project kept. No container found. Retry manually.",
       )
       .waitFor();
-    await button("Cancel").click();
+    await button("Close").click();
     await page.route("**/api/v1/docker", (route) =>
       route.request().method() === "POST"
         ? route.fulfill({ status: 409, json: { error: "Docker 已停止" } })
@@ -1950,7 +2090,7 @@ async function main() {
     await button("Deploy").first().click();
     await button("Confirm deployment").click();
     await page.getByText("Docker is stopped").waitFor();
-    await button("Cancel").click();
+    await button("Close").click();
     proc.kill();
     await once(proc, "exit");
     await page.locator(".offline").waitFor();

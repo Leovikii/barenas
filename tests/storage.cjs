@@ -96,7 +96,7 @@ async function main() {
     const smart = page.getByRole("button", { name: "SMART", exact: true });
     await smart.first().click();
     await install("health");
-    await page.keyboard.press("Escape");
+    await dialog.getByRole("button", { name: "关闭窗口" }).click();
     await dialog.waitFor({ state: "hidden" });
     if (process.env.VM_NVME) {
       const nvme = (await rows()).filter(
