@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -270,7 +271,7 @@ type slowStream struct {
 func (s slowStream) Flush() { <-s.release }
 
 func TestDockerRejectsProjectManagement(t *testing.T) {
-	for _, body := range []string{`{"Action":"save"}`, `{"Action":"update"}`, `{"Action":"delete"}`, `{"Action":"deploy","Template":"dockge","yaml":"services: {}"}`, `{"Action":"deploy","env":"COMPOSE_FILE=other"}`} {
+	for _, body := range []string{`{"Action":"redeploy","Template":"qbittorrent","Credentials":{"Username":"admin","Password":"test!1234"}}`, `{"Action":"deploy","Template":"qbittorrent","Credentials":{"Username":"name=bad","Password":"test!1234"}}`, `{"Action":"save"}`, `{"Action":"update"}`, `{"Action":"delete"}`, `{"Action":"deploy","Template":"dockge","yaml":"services: {}"}`, `{"Action":"deploy","env":"COMPOSE_FILE=other"}`} {
 		w := httptest.NewRecorder()
 		new(Server).docker(w, httptest.NewRequest("POST", "/docker", strings.NewReader(body)))
 		if w.Code != 400 {
@@ -304,7 +305,7 @@ func TestDockerProgress(t *testing.T) {
 		if err := <-done; err != nil || state.Error != "failed" {
 			t.Fatal(err, state.Error)
 		}
-		s.finishTask(state.Error, 0)
+		s.finishTask(state.Error, nil)
 		synctest.Wait()
 		if !strings.Contains(w.Body.String(), "\"Error\":\"failed\"") || strings.Contains(w.Body.String(), "SECRET") {
 			t.Fatal("missing reset or leaked config")
@@ -460,5 +461,37 @@ func TestPasswordAndReset(t *testing.T) {
 	s.localHandler().ServeHTTP(w, httptest.NewRequest("DELETE", "/account", nil))
 	if w.Code != 200 || s.auth.Name != "" || request(h, "GET", "/session", "", a).Code != 401 {
 		t.Fatal("local reset")
+	}
+}
+
+func TestPermissionTask(t *testing.T) {
+	s := &Server{changed: make(chan struct{})}
+	w := httptest.NewRecorder()
+	if !s.beginTask(w, "permissions", "/srv/data/private") {
+		t.Fatal("start")
+	}
+	p := storage.Progress{Processed: 12, Changed: 3, Skipped: 2, Partial: 1, Reasons: map[string]int{"access": 1, "partial": 1}}
+	s.finishTask("", &p)
+	if s.task.Running || s.task.Index != 12 || s.task.Changed != 3 || s.task.Skipped != 2 || s.task.Partial != 1 {
+		t.Fatal(s.task)
+	}
+	if !s.beginTask(w, "permissions", "/srv/data") || s.task.Index+s.task.Changed+s.task.Skipped+s.task.Partial != 0 {
+		t.Fatal("stale counts")
+	}
+	var buf strings.Builder
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&buf)
+	req := storage.Permissions{Target: storage.Target{Path: "/srv/data"}, Subpath: "private"}
+	p.Error = "private"
+	auditPermissions(req, p, time.Second)
+	line := buf.String()
+	if strings.Contains(line, "private") || !strings.Contains(line, "scope=subdirectory") || !strings.Contains(line, "processed=12 changed=3 skipped=2 failed=true reasons=map[access:1 partial:1]") {
+		t.Fatal(line)
+	}
+	buf.Reset()
+	req.Subpath = ""
+	auditPermissions(req, storage.Progress{}, time.Second)
+	if strings.Contains(buf.String(), "reasons") || !strings.Contains(buf.String(), "scope=volume") {
+		t.Fatal(buf.String())
 	}
 }

@@ -1,5 +1,7 @@
 const { chromium } = require("playwright");
 const password = JSON.parse(require("fs").readFileSync(0, "utf8"));
+const qbitOnly = process.env.VM_QBIT;
+const username = qbitOnly ? "operator" : "admin";
 const pool = process.env.VM_POOL;
 const create = process.argv[2] === "create";
 async function main() {
@@ -109,6 +111,8 @@ async function main() {
       .waitFor();
     await click("取消");
     if (create) return;
+    const fillLogin = () =>
+      page.getByLabel("WebUI 密码", { exact: true }).fill("Qb!" + password);
     for (const name of ["qBittorrent", "OpenList", "PeerBanHelper", "Dockge"]) {
       await deploy(name);
       if (name === "qBittorrent" || name === "OpenList") {
@@ -135,6 +139,7 @@ async function main() {
       }
       if (name === "qBittorrent" && !pool) {
         const dialog = page.locator(".mantine-Modal-content");
+        await fillLogin();
         await click("确认部署");
         await click("返回部署表单");
         await dialog.getByText(/Anime.*2755/).waitFor();
@@ -164,6 +169,10 @@ async function main() {
           await page.getByRole("option", { name: new RegExp(disk) }).click();
         }
       }
+      if (name === "qBittorrent") {
+        await page.getByLabel("WebUI 用户名", { exact: true }).fill(username);
+        await fillLogin();
+      }
       const res = page.waitForResponse(
         (r) =>
           r.url().endsWith("/v1/docker") && r.request().method() === "POST",
@@ -184,6 +193,20 @@ async function main() {
         await click("刷新");
       }
       await link.waitFor();
+      if (name === "qBittorrent") {
+        const vue = await b.newPage();
+        await vue.goto("http://127.0.0.1:8080/");
+        await vue.locator("input[type=password]").waitFor();
+        await vue.locator("input:visible").first().fill(username);
+        await vue.locator("input[type=password]").fill("Qb!" + password);
+        await vue.locator("input[type=password]").press("Enter");
+        await vue.waitForFunction(
+          async () => (await fetch("/api/v2/app/version")).ok,
+        );
+        await vue.close();
+        console.log("PASS VueTorrent login");
+        if (qbitOnly) return;
+      }
       console.log("PASS deployed", name);
     }
   } finally {

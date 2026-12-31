@@ -529,15 +529,7 @@ export default function Shares({
                   <Badge color="green">{t("读写")}</Badge>
                   {sh.writers.join(t("、")) || "—"}
                 </Group>
-                <Group className="card-foot" justify="end">
-                  <Button
-                    variant="subtle"
-                    leftSection={<IconEdit size={15} />}
-                    disabled={disabled}
-                    onClick={() => open("edit", sh)}
-                  >
-                    {t("编辑")}
-                  </Button>
+                <Group className="card-foot" justify="space-between">
                   <Button
                     variant="light"
                     color="red"
@@ -546,6 +538,14 @@ export default function Shares({
                     onClick={() => open("delete", sh)}
                   >
                     {t("解除共享")}
+                  </Button>
+                  <Button
+                    variant="subtle"
+                    leftSection={<IconEdit size={15} />}
+                    disabled={disabled}
+                    onClick={() => open("edit", sh)}
+                  >
+                    {t("编辑")}
                   </Button>
                 </Group>
               </Paper>
@@ -571,14 +571,6 @@ export default function Shares({
                   </b>
                   <Group justify="end">
                     <Button
-                      variant="subtle"
-                      leftSection={<IconKey size={15} />}
-                      disabled={disabled}
-                      onClick={() => open("password", empty, user)}
-                    >
-                      {t("修改密码")}
-                    </Button>
-                    <Button
                       variant="light"
                       color="red"
                       leftSection={<IconUserMinus size={15} />}
@@ -586,6 +578,14 @@ export default function Shares({
                       onClick={() => open("remove-user", empty, user)}
                     >
                       {t("移除")}
+                    </Button>
+                    <Button
+                      variant="subtle"
+                      leftSection={<IconKey size={15} />}
+                      disabled={disabled}
+                      onClick={() => open("password", empty, user)}
+                    >
+                      {t("修改密码")}
                     </Button>
                   </Group>
                 </div>

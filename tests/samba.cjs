@@ -54,11 +54,22 @@ async function main() {
       await page.locator(".mantine-Modal-content").waitFor({ state: "hidden" });
       await page
         .locator("header button")
-        .filter({ hasText: "统一权限" })
+        .filter({ hasText: "已检查" })
         .waitFor();
       const result = await (await done).json();
       assert(result.Processed >= 20002 && result.Changed >= 20001);
       assert(result.Skipped >= 2);
+      assert(!("Reasons" in result));
+      await page
+        .locator(".notice")
+        .getByText(
+          "已修改 " +
+            result.Changed.toLocaleString("zh-CN") +
+            " 项权限，跳过 " +
+            result.Skipped +
+            " 项",
+        )
+        .waitFor();
       assert.equal(result.Error, "");
       await dialog.waitFor({ state: "hidden" });
       await align.click();

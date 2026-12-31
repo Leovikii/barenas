@@ -56,6 +56,7 @@ Description=NAS idle shutdown check
 After=network.target
 
 [Service]
+SyslogIdentifier=barenas-auto
 Type=oneshot
 RuntimeDirectory=barenas-auto
 RuntimeDirectoryPreserve=yes

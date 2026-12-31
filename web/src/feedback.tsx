@@ -139,10 +139,12 @@ export function Capacity({
         color="green"
         value={total ? (100 * usedBytes) / total : 0}
       />
-      {extra}
-      <small>
-        {t("已用")} {size(usedBytes)} / {size(total)}
-      </small>
+      <div className="capacity-label">
+        <small>
+          {t("已用")} {size(usedBytes)} / {size(total)}
+        </small>
+        {extra}
+      </div>
     </div>
   );
 }

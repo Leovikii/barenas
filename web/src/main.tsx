@@ -38,6 +38,10 @@ import { useForm } from "@mantine/form";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import {
   IconMenu2,
+  IconMoon,
+  IconKey,
+  IconLogout,
+  IconDevicesOff,
   IconListCheck,
   IconLayoutDashboard,
   IconSettings,
@@ -222,6 +226,8 @@ function serviceSource(unit: string) {
   if (/^(smbd|wsdd2)/.test(unit)) return "samba";
   if (/^(docker|containerd)/.test(unit)) return "docker";
   if (/^nut-/.test(unit)) return "ups";
+  if (unit.startsWith("barenas-auto")) return "auto";
+  if (unit.startsWith("barenas-ups")) return "ups";
   if (/^hd-idle/.test(unit)) return "idle";
   return unit.startsWith("barenas") ? "barenas" : "system";
 }
@@ -792,30 +798,38 @@ function Dashboard({ user }: { user: string }) {
               </div>
             )}
             <TaskMenu navigate={navigate} route={page + "/" + tab} />
-            <Menu position="bottom-end">
+            <Menu width={168} position="bottom-end">
               <Menu.Target>
-                <ActionIcon
+                <Button
                   variant="subtle"
                   aria-label={t("系统电源")}
-                  className="system-power"
+                  className="system-power top-control"
                   disabled={!writable || busy}
                 >
-                  <IconPower size={20} />
-                </ActionIcon>
+                  <IconPower size={18} />
+                  <span>{t("电源")}</span>
+                  <IconChevronDown size={15} />
+                </Button>
               </Menu.Target>
               <Menu.Dropdown>
                 <Menu.Item
+                  leftSection={<IconMoon size={16} />}
                   disabled={!suspend || !online}
                   onClick={() => open("suspend")}
                 >
                   {t("睡眠")}
                   {!suspend && " (" + t("此设备不支持睡眠") + ")"}
                 </Menu.Item>
-                <Menu.Item disabled={!online} onClick={() => open("reboot")}>
+                <Menu.Item
+                  leftSection={<IconRefresh size={16} />}
+                  disabled={!online}
+                  onClick={() => open("reboot")}
+                >
                   {t("重启")}
                 </Menu.Item>
                 <Menu.Divider />
                 <Menu.Item
+                  leftSection={<IconPower size={16} />}
                   color="red"
                   disabled={!online}
                   onClick={() => open("poweroff")}
@@ -825,22 +839,29 @@ function Dashboard({ user }: { user: string }) {
               </Menu.Dropdown>
             </Menu>
           </Group>
-          <Menu position="bottom-end">
+          <Menu width={180} position="bottom-end">
             <Menu.Target>
-              <button className="user">
+              <button aria-label={user} className="user top-control">
                 <IconUser size={17} />
-                {user}
+                <span>{user}</span>
                 <IconChevronDown size={15} />
               </button>
             </Menu.Target>
             <Menu.Dropdown>
-              <Menu.Item onClick={() => open("修改密码")}>
+              <Menu.Item
+                leftSection={<IconKey size={16} />}
+                onClick={() => open("修改密码")}
+              >
                 {t("修改密码")}
               </Menu.Item>
-              <Menu.Item onClick={() => open("退出所有设备")}>
+              <Menu.Item
+                leftSection={<IconDevicesOff size={16} />}
+                onClick={() => open("退出所有设备")}
+              >
                 {t("退出所有设备")}
               </Menu.Item>
               <Menu.Item
+                leftSection={<IconLogout size={16} />}
                 onClick={() =>
                   perform(async () => {
                     await call("session", "DELETE");

@@ -329,6 +329,68 @@ async function main() {
       }),
     );
     await page.getByRole("button", { name: "检查更新" }).click();
+    const layoutCheck = async (client, checkLabel, updateLabel) => {
+      const original = client.viewportSize();
+      const check = client.getByRole("button", {
+        name: checkLabel,
+        exact: true,
+      });
+      const update = client.getByRole("button", {
+        name: updateLabel,
+        exact: true,
+      });
+      await update.waitFor();
+      for (const width of [375, 1280]) {
+        await client.setViewportSize({ width, height: 760 });
+        assert(
+          await check.evaluate((el) => {
+            const group = el.parentElement,
+              line = group.closest(".setting-line");
+            return (
+              group.querySelectorAll("button").length === 2 &&
+              Math.abs(
+                group.getBoundingClientRect().right -
+                  line.getBoundingClientRect().right,
+              ) < 2 &&
+              group.scrollWidth <= group.clientWidth
+            );
+          }),
+        );
+      }
+      await client.setViewportSize(original);
+    };
+    async function checkUpdateError(client, label) {
+      const original = client.viewportSize();
+      await client.route(
+        "**/api/v1/update/check",
+        (r) => r.fulfill({ status: 409, json: { error: "请求失败" } }),
+        { times: 1 },
+      );
+      const check = client.getByRole("button", { name: label, exact: true });
+      await check.click();
+      const error = client
+        .locator(".setting-line + [role=alert]")
+        .filter({ hasText: /请求失败|Request failed/ });
+      await error.waitFor();
+      for (const width of [375, 1280]) {
+        await client.setViewportSize({ width, height: 760 });
+        const b = await check.boundingBox(),
+          e = await error.boundingBox();
+        assert(e.y >= b.y + b.height && e.x + e.width <= width + 1);
+        assert.notEqual(
+          await error.evaluate((el) => getComputedStyle(el).userSelect),
+          "none",
+        );
+        assert.equal(
+          await check.evaluate((el) => getComputedStyle(el).userSelect),
+          "none",
+        );
+      }
+      await client.setViewportSize(original);
+    }
+    await checkUpdateError(page, "检查更新");
+    await page.getByRole("button", { name: "检查更新" }).click();
+    await layoutCheck(page, "检查更新", "更新");
     await page.getByRole("button", { name: "更新", exact: true }).click();
     await page.getByRole("dialog", { name: "确认更新" }).waitFor();
     await page.route("**/api/v1/update/apply", (r) => {
@@ -470,7 +532,20 @@ async function main() {
     await en.getByRole("tab", { name: "General" }).waitFor();
     await page.getByText(/^温度 /).waitFor();
     await en.setViewportSize({ width: 375, height: 760 });
-    await en.getByRole("button", { name: "Check for updates" }).waitFor();
+    await checkUpdateError(en, "Check for updates");
+    await en.route("**/api/v1/update/check", (r) =>
+      r.fulfill({
+        json: {
+          version: "0.2.0-beta.1",
+          summary: "Test release",
+          includePrerelease: true,
+          checked: true,
+          result: { Version: "", Error: "" },
+        },
+      }),
+    );
+    await en.getByRole("button", { name: "Check for updates" }).click();
+    await layoutCheck(en, "Check for updates", "Update");
     await en
       .getByRole("switch", { name: "Include prereleases" })
       .waitFor({ state: "attached" });
@@ -510,6 +585,8 @@ async function main() {
                 Running,
                 Error: "",
                 Skipped: 0,
+                Changed: 0,
+                Partial: 0,
               }),
             }),
           ),
@@ -558,6 +635,164 @@ async function main() {
         .getByText(label, { exact: true })
         .waitFor({ state: "hidden" });
     }
+    for (const [client, , label] of clients) {
+      const zh = label.startsWith("安装");
+      const size = client.viewportSize();
+      await client.evaluate(() => {
+        window.notices = [];
+        window.addEventListener("barenas:notice", (e) =>
+          window.notices.push(e.detail),
+        );
+      });
+      const emit = (
+        id,
+        running,
+        changed = 0,
+        skipped = 0,
+        partial = 0,
+        error = "",
+      ) =>
+        client.evaluate(
+          (data) =>
+            window.events.dispatchEvent(
+              new MessageEvent("task.progress", { data: JSON.stringify(data) }),
+            ),
+          {
+            ID: id,
+            Kind: "permissions",
+            Target: "/srv/test",
+            Stage: "",
+            Index: 4280,
+            Total: 0,
+            Running: running,
+            Changed: changed,
+            Skipped: skipped,
+            Partial: partial,
+            Error: error,
+          },
+        );
+      for (const width of [375, 1280]) {
+        await client.setViewportSize({ width, height: 760 });
+        for (const [selector, expected] of [
+          [".system-power", 168],
+          ["button.user", 180],
+        ]) {
+          const control = client.locator("header " + selector);
+          if (selector === ".system-power")
+            assert.equal(
+              await control.locator(".mantine-Button-label span").isVisible(),
+              width === 1280,
+            );
+          await control.press("Enter");
+          const menu = client.getByRole("menu");
+          await menu.waitFor();
+          await client.waitForTimeout(220);
+          const box = await menu.boundingBox();
+          assert(
+            Math.abs(box.width - expected) < 1 &&
+              box.x >= 0 &&
+              box.x + box.width <= width + 1,
+            JSON.stringify(box),
+          );
+          assert.equal(await menu.locator("[role=menuitem] svg").count(), 3);
+          await client.keyboard.press("Escape");
+          await menu.waitFor({ state: "hidden" });
+        }
+        let id = 20 + width;
+        for (const [changed, skipped, partial, cn, english] of [
+          [
+            0,
+            0,
+            0,
+            "权限已符合要求",
+            "Permissions already meet the requirements",
+          ],
+          [1, 0, 0, "已修改 1 项权限", "Updated permissions for 1 item"],
+          [
+            36,
+            3,
+            0,
+            "已修改 36 项权限，跳过 3 项",
+            "Updated permissions for 36 items, skipped 3 items",
+          ],
+          [
+            0,
+            1,
+            0,
+            "未修改权限，跳过 1 项",
+            "No permissions changed, skipped 1 item",
+          ],
+          [
+            0,
+            1,
+            1,
+            "跳过 1 项，其中 1 项仅修改了属组",
+            "Skipped 1 item, group changed but mode failed for 1 item",
+          ],
+        ]) {
+          id++;
+          await emit(id, true);
+          const trigger = client.locator(".task-control");
+          await trigger
+            .getByText(zh ? "已检查 4,280" : "Checked 4,280")
+            .waitFor();
+          if (!changed && !skipped) {
+            const dims = await client
+              .locator("header .top-control")
+              .evaluateAll((els) =>
+                els.map((el) => [
+                  el.offsetHeight,
+                  el.getBoundingClientRect().right <= innerWidth,
+                  el.querySelector(".mantine-Button-label")?.scrollWidth || 0,
+                  el.clientWidth,
+                ]),
+              );
+            assert(
+              dims.length === 3 &&
+                dims.every(
+                  ([h, inside, w, max]) => h === 36 && inside && w <= max,
+                ),
+              JSON.stringify(dims),
+            );
+            await trigger.press("Enter");
+            await client
+              .getByText(zh ? "已检查 4,280 项" : "4,280 items checked", {
+                exact: true,
+              })
+              .waitFor();
+            await client.getByText("/srv/test", { exact: true }).waitFor();
+            await trigger.click();
+          }
+          const n = await client.evaluate(() => window.notices.length);
+          await emit(id, false, changed, skipped, partial);
+          await emit(id, false, changed, skipped, partial);
+          const notices = await client.evaluate(() => window.notices);
+          assert.equal(notices.length, n + 1);
+          assert.deepEqual(notices.at(-1), {
+            message: zh ? cn : english,
+            color: skipped ? "yellow" : "green",
+          });
+        }
+        for (const error of [
+          "统一权限已中断，部分项目可能已修改",
+          "请求失败",
+        ]) {
+          const n = await client.evaluate(() => window.notices.length);
+          await emit(++id, true);
+          await emit(id, false, 0, 0, 0, error);
+          await client.locator(".mantine-Popover-dropdown:visible").waitFor();
+          assert.equal(await client.evaluate(() => window.notices.length), n);
+          await client
+            .getByRole("button", { name: zh ? "关闭" : "Close", exact: true })
+            .last()
+            .click();
+        }
+      }
+      await client.setViewportSize(size);
+    }
+    console.log(
+      "PASS permission outcomes, replay, errors, keyboard and header in two locales",
+    );
     assert.equal(posts, 0);
     await page.getByRole("button", { name: "总览", exact: true }).click();
     console.log(
@@ -676,6 +911,29 @@ async function main() {
     }
     for (const cdp of networks) await cdp.detach();
     const button = (name) => page.getByRole("button", { name, exact: true });
+    async function checkLogin(login, pw, submit) {
+      assert.equal(await login.inputValue(), "admin");
+      assert.equal(await pw.inputValue(), "");
+      assert(await submit.isDisabled());
+      const errors = page.getByRole("dialog").locator('[aria-invalid="true"]');
+      assert.equal(await errors.count(), 0);
+      await login.fill("bad=name");
+      await pw.fill("short");
+      assert.equal(await errors.count(), 2);
+      for (const field of [login, pw]) {
+        const id = await field.getAttribute("aria-describedby");
+        const rule = await page.locator("#" + id).innerText();
+        assert(rule.length > 0);
+        assert.equal(await page.getByText(rule, { exact: true }).count(), 1);
+      }
+      await pw.fill("fixture!42");
+      assert.equal(await errors.count(), 1);
+      assert(await submit.isDisabled());
+      await login.fill("admin");
+      assert.equal(await errors.count(), 0);
+      assert(await submit.isEnabled());
+      await pw.fill("");
+    }
     const tab = (name) => page.getByRole("tab", { name, exact: true });
     const menu = button("打开导航");
     async function visit(name) {
@@ -1095,7 +1353,7 @@ async function main() {
         Model: i ? "B" : "Long drive model",
         ID: Name,
         State: "休眠",
-        Minutes: 30,
+        Minutes: i ? 0 : 30,
       })),
       Links: ["eth0", "eth1"].map((Name) => ({
         Name,
@@ -1173,6 +1431,20 @@ async function main() {
       "light",
     );
     const sleeping = page.locator('[data-device="sda"]');
+    const blockedFormat = sleeping.locator(".disk-foot span[tabindex]");
+    await sleeping.getByRole("button", { name: "Align permissions" }).focus();
+    await page.keyboard.press("Shift+Tab");
+    assert(await blockedFormat.evaluate((el) => el === document.activeElement));
+    const tooltip = page
+      .getByRole("tooltip")
+      .filter({ hasText: "Unmount before formatting" });
+    await tooltip.waitFor();
+    await page.keyboard.press("Tab");
+    await tooltip.waitFor({ state: "hidden" });
+    await blockedFormat.hover();
+    await tooltip.waitFor();
+    await page.mouse.move(1, 1);
+    await page.getByRole("tooltip").waitFor({ state: "hidden" });
     const alignButton = sleeping.getByRole("button", {
       name: "Align permissions",
     });
@@ -1189,7 +1461,8 @@ async function main() {
     await alignDialog.waitFor({ state: "hidden" });
     console.log("PASS narrow permission dialog, keyboard and cancel");
     await sleeping.getByText("In standby", { exact: true }).waitFor();
-    await sleeping.getByText("Standby after 30 min").waitFor();
+    await sleeping.getByText("Standby 30m").waitFor();
+    await button("Standby").waitFor();
     await page.screenshot({ path: "build/disks34-en.png", fullPage: true });
     const multi = {
       ...testVolumes[0],
@@ -1206,8 +1479,24 @@ async function main() {
         name: "sdd",
         wwn: "0x5000000000000004",
         blocked: "system",
+        canFormat: false,
         mountpoints: ["/"],
       },
+      {
+        ...multi,
+        name: "mmcblk0",
+        uuid: "mmc",
+        fstype: "ext4",
+        blocked: "unsupported",
+        canFormat: false,
+      },
+      {
+        ...multi,
+        name: "sde",
+        blocked: "fstab",
+        wwn: "very-long-id".repeat(8),
+      },
+      { ...multi, name: "sdf", blocked: "busy" },
       multi,
       ...[1, 2].map((i) => ({
         ...multi,
@@ -1221,15 +1510,61 @@ async function main() {
     await button("Refresh").click();
     const multiCard = page.locator('[data-device="sdc"]');
     async function checkDiskLayout() {
+      for (const [drive, tone] of [
+        ["sda", "rose"],
+        ["sdb", "gray"],
+      ]) {
+        const moon = page.locator(
+          '[data-device="' +
+            drive +
+            '"] .disk-foot button:has(.tabler-icon-moon)',
+        );
+        const [color, expected, bg] = await moon.evaluate((el, tone) => {
+          const probe = document.createElement("span");
+          probe.style.color = "var(--mantine-color-" + tone + "-light-color)";
+          el.append(probe);
+          const expected = getComputedStyle(probe).color;
+          probe.remove();
+          let panel = el;
+          while (getComputedStyle(panel).backgroundColor === "rgba(0, 0, 0, 0)")
+            panel = panel.parentElement;
+          return [
+            getComputedStyle(el).color,
+            expected,
+            getComputedStyle(panel).backgroundColor,
+          ];
+        }, tone);
+        assert.equal(color, expected);
+        const luminance = (rgb) =>
+          rgb.match(/\d+/g).reduce((sum, n, i) => {
+            const c = Number(n) / 255;
+            return (
+              sum +
+              [0.2126, 0.7152, 0.0722][i] *
+                (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+            );
+          }, 0);
+        const ratio = (luminance(color) + 0.05) / (luminance(bg) + 0.05);
+        console.log("Sleep", tone, color, bg, ratio.toFixed(2));
+        assert(ratio >= 4.5);
+      }
       await multiCard.waitFor();
-      assert.equal(await page.locator("[data-device]").count(), 5);
+      assert.equal(await page.locator("[data-device]").count(), 8);
       for (const width of [375, 1280]) {
         await page.setViewportSize({ width, height: 760 });
         await page.waitForFunction(() =>
           [...document.querySelectorAll("[data-device]")].every((card) => {
+            if (
+              ["sde", "sdf"].includes(card.dataset.device) &&
+              (!card.querySelector(".disk-foot button:disabled") ||
+                !card.querySelector(".disk-foot span[tabindex]"))
+            )
+              return false;
             const grid = card.closest(".card-grid");
             const metadata = card.querySelector(".disk-meta");
             const footer = card.querySelector(".disk-foot");
+            if (["sdd", "mmcblk0"].includes(card.dataset.device))
+              return !footer;
             return (
               getComputedStyle(grid).alignItems === "start" &&
               metadata.getBoundingClientRect().bottom <=
@@ -1256,7 +1591,7 @@ async function main() {
     assert(await button("Save").isDisabled());
     await button("Cancel").click();
     await oneDialog.waitFor({ state: "hidden" });
-    await button("Standby settings").first().click();
+    await button("Standby 30m").first().click();
     const standby = page.getByRole("switch", { name: "Automatic standby" });
     await standby.press("Space");
     assert.equal(await standby.isChecked(), false);
@@ -1271,7 +1606,8 @@ async function main() {
     await page.locator("#language").selectOption("zh-CN");
     await visit("存储管理");
     await checkDiskLayout();
-    await button("休眠设置").first().click();
+    await button("休眠设置").waitFor();
+    await button("休眠 30 分钟").first().click();
     const idlePreset = page.getByRole("combobox", { name: "空闲时间" });
     assert.equal(await idlePreset.inputValue(), "30 分钟");
     await idlePreset.click();
@@ -1306,19 +1642,33 @@ async function main() {
     assert.deepEqual(writes.pop(), {
       Action: "idle",
       Revision: "d",
-      Timers: { sda: 35, sdb: 30 },
+      Timers: { sda: 35, sdb: 0 },
     });
     await button("休眠日志").click();
     await page.waitForURL("**/#settings/logs");
     assert.equal(
       await page.getByRole("combobox", { name: "日志来源" }).inputValue(),
-      "休眠与关机",
+      "硬盘休眠",
     );
+    const sourceList = page.getByRole("combobox", { name: "日志来源" });
+    await sourceList.click();
+    await page.getByRole("option").last().waitFor();
+    assert.deepEqual(await page.getByRole("option").allTextContents(), [
+      "BareNAS",
+      "系统",
+      "硬盘休眠",
+      "磁盘维护",
+      "文件共享",
+      "Docker",
+      "UPS",
+      "定时开关机",
+    ]);
+    await page.keyboard.press("Escape");
     await page.reload();
     await selected("系统日志");
     assert.equal(
       await page.getByRole("combobox", { name: "日志来源" }).inputValue(),
-      "休眠与关机",
+      "硬盘休眠",
     );
     await visit("电源管理");
     await tab("定时开关机").click();
@@ -1531,7 +1881,7 @@ async function main() {
     testVolumes.push(
       ...["c", "d"].map((name) => ({
         ...testVolumes[0],
-        name,
+        name: "sd" + name + "1",
         uuid: name,
         mountpoints: ["/srv/" + name],
       })),
@@ -1663,6 +2013,9 @@ async function main() {
       await page.emulateMedia({ reducedMotion: "no-preference" });
       await button("部署").nth(1).click();
       await page.getByText("/srv/media", { exact: true }).waitFor();
+      const login = page.getByLabel("WebUI 用户名", { exact: true }),
+        pw = page.getByLabel("WebUI 密码", { exact: true });
+      await checkLogin(login, pw, button("确认部署"));
       await page
         .getByText("/opt/docker/qbittorrent/incomplete", { exact: true })
         .waitFor();
@@ -1902,11 +2255,23 @@ async function main() {
       );
     }
     await icons();
+    assert.equal(
+      await page
+        .locator(".preset")
+        .filter({ hasText: "PeerBanHelper" })
+        .locator(".card-foot")
+        .count(),
+      0,
+    );
     const expected = "http://" + new URL(page.url()).hostname + ":18080/";
     assert.equal(await open.getAttribute("href"), expected);
     assert.equal(await page.locator("table a").count(), 0);
     await button("编辑").click();
     await page.getByText("/srv/a", { exact: true }).waitFor();
+    assert.equal(
+      await page.getByLabel("WebUI 密码", { exact: true }).count(),
+      0,
+    );
     assert(await button("重新部署").isDisabled());
     await page.getByLabel("子目录（选填）").fill("TV Show");
     await page.getByText(/\/srv\/a → \/srv\/a\/TV Show/).waitFor();
@@ -2059,6 +2424,17 @@ async function main() {
     await visit("Docker");
     await page.getByText("Built-in apps").waitFor();
     await page.getByRole("switch", { name: "Docker service" }).waitFor();
+    for (const width of [375, 1280]) {
+      await page.setViewportSize({ width, height: 760 });
+      await button("Deploy").nth(1).press("Enter");
+      const login = page.getByLabel("WebUI username", { exact: true });
+      assert.equal(await login.inputValue(), "admin");
+      await login.press("Tab");
+      const pw = page.getByLabel("WebUI password", { exact: true });
+      await checkLogin(login, pw, button("Confirm deployment"));
+      await button("Cancel").click();
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
+    }
     await button("Deploy").last().click();
     await page
       .getByLabel("Local storage")

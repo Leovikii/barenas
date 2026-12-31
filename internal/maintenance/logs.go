@@ -1,7 +1,6 @@
 package maintenance
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"io"
@@ -34,6 +33,7 @@ type Request struct {
 	Cursor string
 }
 type Batch struct {
+	newest string
 	Lines  []string
 	Cursor string
 	Error  string
@@ -41,41 +41,65 @@ type Batch struct {
 
 var cursor = regexp.MustCompile("^[a-zA-Z0-9;=_-]{1,512}$")
 
-func page(data []byte) Batch {
+func entry(d *json.Decoder) (string, string, error) {
+	var record struct {
+		ManagerUnit string `json:"UNIT"`
+		Priority    string `json:"PRIORITY"`
+
+		Cursor     string `json:"__CURSOR"`
+		Timestamp  string `json:"__REALTIME_TIMESTAMP"`
+		Identifier string `json:"SYSLOG_IDENTIFIER"`
+		Unit       string `json:"_SYSTEMD_UNIT"`
+		PID        string `json:"_PID"`
+		Message    any    `json:"MESSAGE"`
+	}
+	if err := d.Decode(&record); err != nil {
+		return "", "", err
+	}
+	if !cursor.MatchString(record.Cursor) {
+		return "", "", io.ErrUnexpectedEOF
+	}
+	u := record.ManagerUnit
+	if record.PID == "1" && (record.Priority == "5" || record.Priority == "6" || record.Priority == "7") && (u == "barenas-auto.service" || u == "barenas-ups.service" || strings.HasPrefix(u, "barenas-helper@")) {
+		return "", record.Cursor, nil
+	}
+	stamp, err := strconv.ParseInt(record.Timestamp, 10, 64)
+	if err != nil {
+		return "", "", err
+	}
+	text, ok := record.Message.(string)
+	if !ok {
+		text = "[记录过长]"
+	}
+	name := record.Identifier
+	if name == "" {
+		name = record.Unit
+	}
+	if record.PID != "" {
+		name += "[" + record.PID + "]"
+	}
+	return Redact(time.UnixMicro(stamp).Format(time.RFC3339) + " " + name + ": " + text), record.Cursor, nil
+}
+func page(data io.Reader) Batch {
 	b := Batch{Lines: []string{}}
-	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
-		if line == "" {
-			continue
+	d := json.NewDecoder(data)
+	for {
+		line, id, err := entry(d)
+		if err == io.EOF {
+			break
 		}
-		var record struct {
-			Cursor     string `json:"__CURSOR"`
-			Timestamp  string `json:"__REALTIME_TIMESTAMP"`
-			Identifier string `json:"SYSLOG_IDENTIFIER"`
-			Unit       string `json:"_SYSTEMD_UNIT"`
-			PID        string `json:"_PID"`
-			Message    any    `json:"MESSAGE"`
-		}
-		if json.Unmarshal([]byte(line), &record) != nil || !cursor.MatchString(record.Cursor) {
-			return Batch{Error: "日志格式错误"}
-		}
-		stamp, err := strconv.ParseInt(record.Timestamp, 10, 64)
 		if err != nil {
 			return Batch{Error: "日志格式错误"}
 		}
-		text, ok := record.Message.(string)
-		if !ok {
-			text = "[记录过长]"
+		if b.newest == "" {
+			b.newest = id
 		}
-		name := record.Identifier
-		if name == "" {
-			name = record.Unit
+		if line == "" {
+			continue
 		}
-		if record.PID != "" {
-			name += "[" + record.PID + "]"
-		}
-		b.Lines = append(b.Lines, Redact(time.UnixMicro(stamp).Format(time.RFC3339)+" "+name+": "+text))
+		b.Lines = append(b.Lines, line)
 		if len(b.Lines) == 100 {
-			b.Cursor = record.Cursor
+			b.Cursor = id
 			break
 		}
 	}
@@ -103,20 +127,21 @@ func args(r Request) []string {
 		"samba":       {"smbd", "wsdd2"},
 		"docker":      {"docker", "containerd"},
 		"ups":         {"nut-monitor", "nut-server", "nut-driver-enumerator", "nut-driver@*", "barenas-ups"},
-		"idle":        {"hd-idle", "barenas-auto"},
+		"idle":        {"hd-idle"},
+		"auto":        {"barenas-auto"},
 		"maintenance": {"xfs_scrub_all", "xfs_scrub@*", "fstrim"},
 	}[r.Source]
 	if !ok {
 		return nil
 	}
-	a := []string{"--no-pager", "--quiet", "--no-hostname", "--lines=100"}
+	a := []string{"--no-pager", "--quiet", "--no-hostname", "--output=json", "--output-fields=MESSAGE,SYSLOG_IDENTIFIER,_PID,_SYSTEMD_UNIT,UNIT,PRIORITY"}
 	if r.Follow {
 		if r.Cursor != "" {
 			return nil
 		}
-		a = append(a, "--follow", "--output=short-iso")
+		a = append(a, "--follow", "--no-tail")
 	} else {
-		a = append(a, "--reverse", "--output=json", "--output-fields=MESSAGE,SYSLOG_IDENTIFIER,_PID,_SYSTEMD_UNIT")
+		a = append(a, "--reverse")
 		if r.Cursor != "" {
 			if !cursor.MatchString(r.Cursor) {
 				return nil
@@ -136,17 +161,34 @@ func Logs(ctx context.Context, r Request, w io.Writer) {
 		enc.Encode(Batch{Error: "日志来源无效"})
 		return
 	}
-	cmd := exec.CommandContext(ctx, "/usr/bin/journalctl", a...)
 	if r.Follow {
-		Stream(ctx, w, cmd, true)
+		// Start after the newest scanned record, including filtered service messages.
+		b := history(ctx, args(Request{Source: r.Source}))
+		if enc.Encode(b) != nil || b.Error != "" {
+			return
+		}
+		if b.newest != "" {
+			a = append(a, "--after-cursor="+b.newest)
+		}
+		Stream(ctx, w, exec.CommandContext(ctx, "/usr/bin/journalctl", a...), true)
 		return
 	}
-	data, err := cmd.Output()
-	if err != nil {
-		enc.Encode(Batch{Error: "无法读取日志"})
-		return
+	enc.Encode(history(ctx, a))
+}
+func history(ctx context.Context, a []string) Batch {
+	cmd := exec.CommandContext(ctx, "/usr/bin/journalctl", a...)
+	out, err := cmd.StdoutPipe()
+	if err != nil || cmd.Start() != nil {
+		return Batch{Error: "无法读取日志"}
 	}
-	enc.Encode(page(data))
+	b := page(out)
+	if b.Cursor != "" || b.Error != "" {
+		cmd.Process.Kill()
+	}
+	if cmd.Wait() != nil && b.Cursor == "" && b.Error == "" {
+		b.Error = "无法读取日志"
+	}
+	return b
 }
 func Stream(ctx context.Context, w io.Writer, cmd *exec.Cmd, follow bool) {
 	enc := json.NewEncoder(w)
@@ -165,39 +207,29 @@ func Stream(ctx context.Context, w io.Writer, cmd *exec.Cmd, follow bool) {
 	defer func() { cancel(); <-finished }()
 	go func() {
 		defer close(finished)
-		reader := bufio.NewReader(out)
+		reader := json.NewDecoder(out)
 		var e error
 		for {
-			part, more, err := reader.ReadLine()
-			if err != nil {
-				if err != io.EOF {
-					e = err
-				}
+			line, _, err := entry(reader)
+			if err == io.EOF {
 				break
 			}
-			line := string(part)
-			if more {
-				line = "[记录过长]"
-				for more {
-					_, more, err = reader.ReadLine()
-					if err != nil {
-						e = err
-						break
-					}
-				}
+			if err != nil {
+				e = err
+				break
+			}
+			if line == "" {
+				continue
 			}
 			select {
-			case lines <- Redact(line):
+			case lines <- line:
 			case <-ctx.Done():
 				cmd.Wait()
 				return
 			}
-			if e != nil {
-				break
-			}
 		}
 		if e != nil {
-			cancel()
+			cmd.Process.Kill()
 		}
 		if err := cmd.Wait(); err != nil {
 			e = err

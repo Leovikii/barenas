@@ -3,16 +3,17 @@ package api
 import (
 	"barenas/internal/storage"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"time"
 )
 
 type taskState struct {
-	ID                         int64
-	Kind, Target, Stage, Error string
-	Running                    bool
-	Index, Total, Skipped      int
+	ID                                      int64
+	Kind, Target, Stage, Error              string
+	Running                                 bool
+	Index, Total, Changed, Skipped, Partial int
 }
 
 func (s *Server) beginTask(w http.ResponseWriter, kind, target string) bool {
@@ -26,12 +27,17 @@ func (s *Server) beginTask(w http.ResponseWriter, kind, target string) bool {
 	s.notify()
 	return true
 }
-func (s *Server) finishTask(reason string, skipped int) {
+func (s *Server) finishTask(reason string, p *storage.Progress) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.task.Running = false
 	s.task.Error = reason
-	s.task.Skipped = skipped
+	if p != nil {
+		s.task.Index = p.Processed
+		s.task.Skipped = p.Skipped
+		s.task.Changed = p.Changed
+		s.task.Partial = p.Partial
+	}
 	s.notify()
 }
 
@@ -71,9 +77,21 @@ func (s *Server) permissions(w http.ResponseWriter, r *http.Request) {
 		p.Done = true
 		p.Error = "操作结果未知，请刷新后检查"
 	}
-	s.finishTask(p.Error, p.Skipped)
-	log.Printf("storage permissions duration=%s processed=%d changed=%d skipped=%d error=%q", time.Since(start), p.Processed, p.Changed, p.Skipped, p.Error)
+	s.finishTask(p.Error, &p)
+	auditPermissions(req, p, time.Since(start))
+	p.Reasons = nil
 	if ok {
 		send(w, 200, p)
 	}
+}
+func auditPermissions(req storage.Permissions, p storage.Progress, duration time.Duration) {
+	scope := "volume"
+	if req.Subpath != "" {
+		scope = "subdirectory"
+	}
+	reasons := ""
+	if p.Skipped > 0 {
+		reasons = fmt.Sprintf(" reasons=%v", p.Reasons)
+	}
+	log.Printf("storage permissions mount=%q scope=%s duration=%s processed=%d changed=%d skipped=%d failed=%t%s", req.Path, scope, duration, p.Processed, p.Changed, p.Skipped, p.Error != "", reasons)
 }

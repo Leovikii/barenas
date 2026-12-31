@@ -7,6 +7,25 @@ if [ "$1" = configure ]; then
     for script in auto.sh protect.sh; do
         install -m644 "/usr/share/barenas/$script" "$policy/$script.new"
         mv -f "$policy/$script.new" "$policy/$script"
+
+        # PRE_RELEASE_COMPAT W43: label Alpha.3 policy logs on upgrade. Remove before 0.1.0.
+        [ -n "${2:-}" ] || continue
+        case "$script" in
+            auto.sh) name=barenas-auto ;;
+            protect.sh) name=barenas-ups ;;
+        esac
+        unit=/etc/systemd/system/$name.service
+        [ -f "$unit" ] && [ ! -L "$unit" ] || continue
+        line=$(awk -v start="ExecStart=/bin/sh $policy/$script" '
+            /^[[:space:]]*\[/ { service = $0 == "[Service]" }
+            /^[[:space:]]*SyslogIdentifier[[:space:]]*=/ { custom = 1 }
+            /^[[:space:]]*ExecStart[[:space:]]*=/ { count++ }
+            service && $0 == start { line = NR }
+            END { if (!custom && count == 1 && line) print line }
+        ' "$unit")
+        if [ -n "$line" ]; then
+            sed -i "${line}i SyslogIdentifier=$name" "$unit"
+        fi
     done
     systemd-sysusers /usr/lib/sysusers.d/barenas.conf
     deb-systemd-helper enable barenas.service >/dev/null

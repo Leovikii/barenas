@@ -4,6 +4,7 @@ After=nut-monitor.service
 Requisite=nut-monitor.service
 
 [Service]
+SyslogIdentifier=barenas-ups
 Type=oneshot
 EnvironmentFile=/etc/nut/barenas-limits
 RuntimeDirectory=barenas-ups

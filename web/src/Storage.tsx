@@ -30,6 +30,7 @@ import { useField, useMemory } from "./draft";
 import { useState } from "react";
 import {
   Button,
+  Tooltip,
   Checkbox,
   Text,
   TextInput,
@@ -176,6 +177,7 @@ export default function Storage({ page, online, navigate }: Props) {
   const options = data
     .filter(
       (d) =>
+        /^(sd[a-z]+[0-9]*|nvme[0-9]+n[0-9]+(p[0-9]+)?)$/.test(d.name) &&
         !d.ro &&
         d.uuid &&
         ["disk", "part"].includes(d.type) &&
@@ -297,7 +299,13 @@ export default function Storage({ page, online, navigate }: Props) {
           {!disks.length && <EmptyState>{t("未发现物理磁盘")}</EmptyState>}
           <CardGrid>
             {disks.map((d) => {
-              const choices = partitions(d.name);
+              const choices = d.blocked === "system" ? [] : partitions(d.name);
+              const reason = d.blocked || "";
+              const blocked = ["mounted", "busy", "fstab"].includes(reason);
+              const tip =
+                reason === "mounted"
+                  ? t("请先卸载后再格式化")
+                  : msg(disabledReasons[reason] || "");
               const mounted = choices.filter((v) => v.action === "unmount");
               const smart = !!d.wwn && ["sata", "nvme"].includes(d.tran);
               const mount = choices.some((v) => v.action === "mount");
@@ -324,7 +332,7 @@ export default function Storage({ page, online, navigate }: Props) {
                 >
                   WWN {d.wwn || "—"}{" "}
                   {!d.canFormat &&
-                    d.blocked !== "mounted" &&
+                    !blocked &&
                     msg(disabledReasons[d.blocked || ""] || "不支持")}
                 </Text>
               );
@@ -377,14 +385,6 @@ export default function Storage({ page, online, navigate }: Props) {
                           {t("休眠中")}
                         </Badge>
                       )}
-                      {timer && timer.Minutes > 0 && (
-                        <Badge size="md" color="gray">
-                          {t("空闲 {minutes} 分钟休眠").replace(
-                            "{minutes}",
-                            String(timer.Minutes),
-                          )}
-                        </Badge>
-                      )}
                     </Group>
                     {smart && (
                       <Button
@@ -406,9 +406,53 @@ export default function Storage({ page, online, navigate }: Props) {
                     </div>
                   ))}
                   {!capacities.length && metadata}
-                  <Group className="card-foot disk-foot" gap="xs" justify="end">
-                    {d.blocked !== "system" &&
-                      mounted.map((v) => (
+                  {(d.canFormat || blocked || timer || choices.length > 0) && (
+                    <Group
+                      className="card-foot disk-foot"
+                      gap="xs"
+                      justify="end"
+                    >
+                      {(d.canFormat || blocked) && (
+                        <Tooltip
+                          disabled={!blocked}
+                          label={tip}
+                          events={{ hover: true, focus: true, touch: true }}
+                        >
+                          <span
+                            style={{ marginRight: "auto" }}
+                            role={blocked ? "group" : undefined}
+                            tabIndex={blocked ? 0 : undefined}
+                            aria-label={
+                              blocked ? t("格式化") + " " + tip : undefined
+                            }
+                          >
+                            <Button
+                              variant={
+                                parts.length || d.fstype || !d.canFormat
+                                  ? "subtle"
+                                  : "light"
+                              }
+                              color="red"
+                              leftSection={<IconEraser size={15} />}
+                              size="xs"
+                              disabled={!online || !d.canFormat}
+                              onClick={() =>
+                                select({
+                                  name: d.name,
+                                  size: d.size,
+                                  id: d.wwn,
+                                  action: "format",
+                                  fs: "",
+                                  target: "",
+                                })
+                              }
+                            >
+                              {t("格式化")}
+                            </Button>
+                          </span>
+                        </Tooltip>
+                      )}
+                      {mounted.map((v) => (
                         <Button
                           key={v.target}
                           leftSection={<IconShieldCheck size={15} />}
@@ -421,61 +465,45 @@ export default function Storage({ page, online, navigate }: Props) {
                           {mounted.length > 1 && " " + v.target}
                         </Button>
                       ))}
-                    {d.blocked !== "system" && choices.length > 0 && (
-                      <Button
-                        variant={mount ? "light" : "subtle"}
-                        leftSection={
-                          mount ? (
-                            <IconPlug size={15} />
-                          ) : (
-                            <IconPlugOff size={15} />
-                          )
-                        }
-                        size="xs"
-                        disabled={!online}
-                        onClick={() => select(choices[0])}
-                      >
-                        {mount && unmount
-                          ? t("挂载或卸载")
-                          : mount
-                            ? t("挂载")
-                            : t("卸载")}
-                      </Button>
-                    )}
-                    {timer && (
-                      <Button
-                        size="xs"
-                        variant="subtle"
-                        leftSection={<IconMoon size={15} />}
-                        onClick={() => show({ idle: timer })}
-                      >
-                        {t("休眠设置")}
-                      </Button>
-                    )}
-                    <Button
-                      variant={
-                        parts.length || d.fstype || !d.canFormat
-                          ? "subtle"
-                          : "light"
-                      }
-                      color="red"
-                      leftSection={<IconEraser size={15} />}
-                      size="xs"
-                      disabled={!online || !d.canFormat}
-                      onClick={() =>
-                        select({
-                          name: d.name,
-                          size: d.size,
-                          id: d.wwn,
-                          action: "format",
-                          fs: "",
-                          target: "",
-                        })
-                      }
-                    >
-                      {t("格式化")}
-                    </Button>
-                  </Group>
+                      {timer && (
+                        <Button
+                          size="xs"
+                          color={timer.Minutes ? "rose" : "gray"}
+                          variant="subtle"
+                          leftSection={<IconMoon size={15} />}
+                          onClick={() => show({ idle: timer })}
+                        >
+                          {timer.Minutes
+                            ? t("休眠 {minutes} 分钟").replace(
+                                "{minutes}",
+                                String(timer.Minutes),
+                              )
+                            : t("休眠设置")}
+                        </Button>
+                      )}
+                      {choices.length > 0 && (
+                        <Button
+                          variant={mount ? "light" : "subtle"}
+                          leftSection={
+                            mount ? (
+                              <IconPlug size={15} />
+                            ) : (
+                              <IconPlugOff size={15} />
+                            )
+                          }
+                          size="xs"
+                          disabled={!online}
+                          onClick={() => select(choices[0])}
+                        >
+                          {mount && unmount
+                            ? t("挂载或卸载")
+                            : mount
+                              ? t("挂载")
+                              : t("卸载")}
+                        </Button>
+                      )}
+                    </Group>
+                  )}
                 </Paper>
               );
             })}
@@ -876,11 +904,8 @@ function Spaces({
                 </div>
               );
             })}
-            <Group className="card-foot" justify="end">
-              <Text size="sm" c="dimmed" mr="auto">
-                {p.members.length} {t("成员")}
-              </Text>
-              {(["update", "delete"] as const).map((a) => (
+            <Group className="card-foot" justify="space-between">
+              {(["delete", "update"] as const).map((a) => (
                 <Button
                   key={a}
                   variant={a === "update" ? "subtle" : "light"}

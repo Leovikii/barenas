@@ -13,13 +13,14 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { call } from "./api";
 const sources = {
-  system: "系统",
   barenas: "BareNAS",
+  system: "系统",
+  idle: "硬盘休眠",
+  maintenance: "磁盘维护",
   samba: "文件共享",
   docker: "Docker",
   ups: "UPS",
-  idle: "休眠与关机",
-  maintenance: "磁盘维护",
+  auto: "定时开关机",
 };
 export default function Logs({
   loading,

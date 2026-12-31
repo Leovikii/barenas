@@ -21,6 +21,10 @@ func (s *Server) docker(w http.ResponseWriter, r *http.Request) {
 			fail(w, 400, "请求格式错误")
 			return
 		}
+		if !req.ValidCredentials() {
+			fail(w, 400, "WebUI 用户名或密码无效")
+			return
+		}
 		if req.Action != "deploy" && req.Action != "redeploy" && req.Action != "enable" && req.Action != "disable" {
 			fail(w, 400, "请求格式错误")
 			return
@@ -41,13 +45,13 @@ func (s *Server) docker(w http.ResponseWriter, r *http.Request) {
 		return s.readDocker(d, &state)
 	}) {
 		if deploy {
-			s.finishTask("操作结果未知，请刷新后检查", 0)
+			s.finishTask("操作结果未知，请刷新后检查", nil)
 		}
 		return
 	}
 	if r.Method == "POST" {
 		if deploy {
-			s.finishTask(state.Error, 0)
+			s.finishTask(state.Error, nil)
 		}
 		maintenance.Audit("docker", req.Action, start, state.Error)
 	}

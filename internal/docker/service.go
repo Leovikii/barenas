@@ -18,6 +18,7 @@ import (
 
 type Request struct {
 	Action, Template, Disk, Cache, Revision, Subpath string
+	Credentials                                      *Credentials
 }
 type Item struct {
 	Name, State, Ports     string
@@ -119,6 +120,9 @@ func Handle(ctx context.Context, r Request, progress func(string)) State {
 	return s
 }
 func (s *State) handle(ctx context.Context, r Request, progress func(string)) error {
+	if !r.ValidCredentials() {
+		return invalid
+	}
 	if r.Action == "list" || r.Action == "presets" {
 		_, err := os.Stat("/usr/bin/dockerd")
 		_, pluginErr := os.Stat("/usr/libexec/docker/cli-plugins/docker-compose")
@@ -242,7 +246,10 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 		return p.redeploy(ctx, r, targets, items, progress)
 	}
 	state := status(p.name, items)
-	if state != "" && state != "retry" {
+	if state == "" && r.Template == "qbittorrent" && r.Credentials == nil {
+		return errors.New("WebUI 用户名或密码无效")
+	}
+	if state != "" && (state != "retry" || r.Credentials != nil) {
 		return conflict
 	}
 	paths, e := p.validate(ctx, targets, nil)
@@ -266,7 +273,7 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 		}
 		return p.launch(ctx)
 	}
-	return p.deploy(ctx, paths, targets)
+	return p.deploy(ctx, paths, targets, r.Credentials)
 }
 
 func status(name string, items []Item) string {

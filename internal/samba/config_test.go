@@ -16,9 +16,20 @@ func TestNativeConfig(t *testing.T) {
 	}
 	before := "[global]\n    server string = test\n[local]\n    path = /opt\n"
 	data := compose(before, []Share{share})
+	if strings.Count(data, tuning) != 1 {
+		t.Fatal(data)
+	}
 	base, shares, err := parse(data)
 	if err != nil || base != before || len(shares) != 1 || !slices.Equal(shares[0].Readers, share.Readers) || !slices.Equal(shares[0].Writers, share.Writers) || !strings.Contains(data, "root preexec close = yes") || !shares[0].Guest {
 		t.Fatal(data, shares, err)
+	}
+	// PRE_RELEASE_COMPAT W43: remove Alpha.3 upgrade fixture before 0.1.0.
+	if _, old, e := parse(before + render(shares)); e != nil || len(old) != 1 {
+		t.Fatal(e)
+	}
+	external := "[global]\n socket options = SO_KEEPALIVE\n"
+	if strings.Contains(compose(external, shares), tuning) {
+		t.Fatal("overrode socket options")
 	}
 	if _, _, err = parse(strings.Replace(data, "read only = yes", "read only = no", 1)); err == nil {
 		t.Fatal("unsupported external change")

@@ -64,7 +64,7 @@ func (s *Server) components(w http.ResponseWriter, r *http.Request) {
 	s.installation.Error = reason
 	s.notify()
 	s.mu.Unlock()
-	s.finishTask(reason, 0)
+	s.finishTask(reason, nil)
 	s.notifyStorage()
 	maintenance.Audit("components", "install", start, reason)
 	if !ok {

@@ -11,7 +11,8 @@ case "$DELAY:$CHARGE:$RUNTIME" in
     *) exit 1 ;;
 esac
 sample() {
-    upsc "$DEVICE@127.0.0.1" | awk '
+    readings=$(upsc "$DEVICE@127.0.0.1" 2>/dev/null) || { echo "upsc: failed" >&2; return 1; }
+    printf '%s\n' "$readings" | awk '
     /^ups.status: / {for(i=2;i<=NF;i++) flags[$i]=1}
     /^battery.charge: [0-9]+(\.[0-9]+)?$/ {charge=int($2)}
     /^battery.runtime: [0-9]+(\.[0-9]+)?$/ {runtime=int($2)}
