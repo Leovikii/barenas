@@ -74,7 +74,7 @@ jobs:
           pkg="barenas_${VERSION}_amd64.deb"
           test "$(dpkg-deb -f "$pkg" Version)" = "${VERSION/-/\~}"
           last=$(git describe --tags --match '[0-9]*' --abbrev=0 2>/dev/null || true)
-          git log --first-parent --grep="(#[0-9]\\+)$" --format='- %s' "${last:+$last..}HEAD" | sed -E 's/ \(#[0-9]+\)$//' > notes
+          git log --first-parent --merges --format='- %s' "${last:+$last..}HEAD" | sed -E 's/ \(#[0-9]+\)$//' > notes
           printf '\n    sha256sum -c SHA256SUMS && sudo apt install ./%s\n' "$pkg" >> notes
           flags=()
           if [[ "$VERSION" == *-* ]]; then flags+=(--prerelease); fi

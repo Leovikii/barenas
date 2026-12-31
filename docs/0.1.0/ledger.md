@@ -4,7 +4,7 @@
 
 ## Alpha.4 开发与验收
 
-2026-12-30 进入问题确认与计划阶段，基线与已发布版本为 `0.1.0-alpha.3`。2026-12-31 源码进入 `0.1.0-alpha.4`，见[候选包验收](alpha.4.md#候选包验收)。
+2026-12-30 进入问题确认与计划阶段，基线与已发布版本为 `0.1.0-alpha.3`。2026-12-31 源码进入 `0.1.0-alpha.4`，见[候选包验收](alpha.4.md#候选包验收)。发布后完成[实机复验](hardware.md#alpha4-发布版实机复验)，Samba 新参数及首次探测计时已验证，异常断联回收时长待实测。
 
 | 编号 | 范围 | 状态 | 依据与定稿方案 |
 | --- | --- | --- | --- |
@@ -34,7 +34,7 @@
 
 - [ ] **W28**　移除 [旧身份识别](../../internal/docker/redeploy.go) 和[对应样例](../../internal/docker/compose_test.go)。范围为 Alpha.1 未显式指定身份的 OpenList、qBittorrent 模板。保留拒绝未知身份的测试。
 - [ ] **W33**　移除 Alpha.1/2 qBittorrent 与 PeerBanHelper 的旧桥接模板识别、`Bridge` 字段、旧端口识别、切换确认与译文。同步清理 [Go 测试](../../internal/docker/compose_test.go)、[浏览器样例](../../tests/smoke.cjs)和[迁移测试](../../tests/docker_errors.py)。保留 Dockge、OpenList 的原生桥接、Host 监听核验、手动重试和常规失败回滚。
-- [ ] **W43**　正式版前移除 [Samba](../../internal/samba/config.go) 对未含受管 Keepalive 段的 Alpha.3 共享配置的兼容及[升级样例](../../internal/samba/config_test.go)。同时移除 [postinst](../../packaging/debian/postinst) 为 Alpha.3 策略服务补日志标识的升级逻辑及[虚拟机用例](../../tests/debian.py)，保留新建单元的日志标识。保留外部 socket options 和未知配置拒写测试，不删除用户共享。
+- [ ] **W43**　正式版前移除 [Samba](../../internal/samba/config.go) 对未含受管 Keepalive 段的 Alpha.3 共享配置的兼容及[升级样例](../../internal/samba/config_test.go)。同时移除 [postinst](../../packaging/debian/postinst) 为 Alpha.3 策略服务补日志标识的升级逻辑及[虚拟机用例](../../tests/debian.py)，保留新建单元的日志标识。保留外部 socket options 和未知配置拒写测试，不删除用户共享。实机两项迁移已核实，移除后仍须复测新装及已迁移配置接管。
 - [ ] **发布复核**　按[开发计划](plan.md#正式版发布前兼容逻辑清理)检查未标记分支，复测全新安装和原生项目接管，确认未知配置拒绝写入。执行 `sh tests/compat.sh`，并以正式版本号运行打包流程验证零残留。
 
 ## Alpha.2 开发与验收
