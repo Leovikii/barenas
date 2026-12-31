@@ -4,13 +4,17 @@ dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 sed "s|^state=.*|state=$dir/start|" internal/ups/protect.sh >"$dir/protect"
 cd "$dir"
-printf '#!/bin/sh\ncat sample\n' >upsc
+printf '#!/bin/sh\necho SSL >&2\ncat sample\nexit ${FAIL:-0}\n' >upsc
 printf '#!/bin/sh\necho "$@" >>actions\n' >upsmon
 chmod +x upsc upsmon
 export PATH="$dir:/usr/bin:/bin" DEVICE=fixture DELAY=60 CHARGE=0 RUNTIME=0
 if CHARGE=20 sh protect; then exit 1; fi
 printf 'ups.status: OB\n' >sample
-sh protect
+FAIL=1 sh protect 2>errors
+grep -qx "upsc: failed" errors
+test ! -f start
+sh protect 2>errors
+test ! -s errors
 test -s start && test ! -e actions
 for invalid in '' bad 08 99999999999999999999999; do
     printf '%s\n' "$invalid" >start

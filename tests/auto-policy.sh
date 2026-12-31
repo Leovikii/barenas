@@ -29,7 +29,9 @@ ps(){ echo "${PROC:-sleep}"; }
 ss(){ echo ""; }
 record_action(){ echo ok >"$work/record"; }
 : >"$rtc"
-(main)
+(main) >"$work/log"
+(main) >>"$work/log"
+test "$(grep -cx "idle: waiting 5m" "$work/log")" = 1
 test -s "$work/since"
 (PROC=fstrim; main)
 test ! -e "$work/since"
@@ -41,7 +43,8 @@ rm "$work/hold"
 read -r up rest </proc/uptime
 now=${up%.*}
 echo "$((now-301)) $now" >"$work/since"
-(main)
+(main) >"$work/log"
+grep -q "^poweroff: wake " "$work/log"
 test -s "$work/record" && test -s "$rtc"
 rm "$work/record"
 echo "$((now-301)) $now" >"$work/since"
@@ -105,3 +108,8 @@ ready
 (PROC=qbittorrent-nox; main)
 test -s "$work/record"
 echo "PASS midnight, maintenance, hold, RTC conflict, rollback, late UPS outage and simulated shutdown"
+
+( alarm=1; rtc="$work/missing"; cancel_alarm ) 2>"$work/err"
+grep -q "cancel_alarm: failed" "$work/err"
+( NUT=1; upsc(){ echo "Init SSL without certificate database" >&2; echo OL; }; mains ) 2>"$work/err"
+test ! -s "$work/err"

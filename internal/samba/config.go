@@ -20,8 +20,10 @@ type Share struct {
 }
 
 const begin = "# BareNAS shares\n"
+const tuning = "# BareNAS TCP keepalive\n[global]\n    socket options = TCP_NODELAY SO_KEEPALIVE TCP_KEEPIDLE=300 TCP_KEEPINTVL=60 TCP_KEEPCNT=3\n"
 const end = "# End BareNAS shares\n"
 
+var socketOption = regexp.MustCompile("(?im)^[ \\t]*socket[ \\t]+options[ \\t]*=")
 var sharePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
 var userPattern = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 var pathPattern = regexp.MustCompile(`^/srv/[a-zA-Z0-9][a-zA-Z0-9_]{0,47}$`)
@@ -119,6 +121,8 @@ func parse(data string) (string, []Share, error) {
 	if render(shares) != begin+body+end {
 		return "", nil, invalid
 	}
+	// PRE_RELEASE_COMPAT W43: Alpha.3 managed shares lack tuning. Require it before 0.1.0 unless externally configured.
+	before = strings.TrimSuffix(before, tuning)
 	return before + after, shares, nil
 }
 func compose(base string, shares []Share) string {
@@ -127,6 +131,9 @@ func compose(base string, shares []Share) string {
 	}
 	if !strings.HasSuffix(base, "\n") {
 		base += "\n"
+	}
+	if !socketOption.MatchString(base) {
+		base += tuning
 	}
 	return base + render(shares)
 }

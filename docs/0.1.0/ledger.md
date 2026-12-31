@@ -1,27 +1,40 @@
-# BareNAS 0.1.0-alpha.3 开发台账
+# BareNAS 0.1.0-alpha.4 开发台账
 
-[开发计划](plan.md) · [Alpha.3 问题与计划](alpha.3.md) · [Alpha.2 问题与验证](alpha.2.md) · [Alpha.1 实施与验证](alpha.1.md) · [实机清单](hardware.md) · [开发阶段记录](dev.md)
+[开发计划](plan.md) · [Alpha.4 问题与计划](alpha.4.md) · [Alpha.3 问题与计划](alpha.3.md) · [Alpha.2 问题与验证](alpha.2.md) · [Alpha.1 实施与验证](alpha.1.md) · [实机清单](hardware.md) · [开发阶段记录](dev.md)
 
-## Alpha.3 开发与验收
+## Alpha.4 开发与验收
 
-2026-12-30，源码版本为 `0.1.0-alpha.3`。见[候选包验收](alpha.3.md#候选包验收)与[实机隔离验证和剩余项目](hardware.md#alpha3-实机复验)。需要提权或现场配合的实机项目由设备管理员接手。
+2026-12-30 进入问题确认与计划阶段，基线与已发布版本为 `0.1.0-alpha.3`。2026-12-31 源码进入 `0.1.0-alpha.4`，见[候选包验收](alpha.4.md#候选包验收)。
 
 | 编号 | 范围 | 状态 | 依据与定稿方案 |
 | --- | --- | --- | --- |
-| W32 | A7、A9、A10 Alpha.2 审计收口修复 | 自动化通过，实机待验 | 见 [alpha.3.md](alpha.3.md)：重开「统一权限」不回显上次旧任务结果/报错；Docker 受阻恢复按钮取消无边框 `subtle`；「关机」最终确认按钮标红并明确动词；qBittorrent 仅改子目录重新部署补全路径差异提示；UPS `prepareUSB` 容忍 `settle` 期间 `devnum` 重连递增且复核 `nut` 组权限。 |
-| W33 | A7、A9、A11 qBittorrent 与 PeerBanHelper Host 网络 | 虚拟机复验通过，实机待验 | [W33](alpha.3.md#w33-qbittorrent-和-peerbanhelper-必须使用-host-网络) 两个预设强制 Host，移除端口映射，复用冲突检查和 WebUI 入口识别。验证同机联动、入站 Peer 地址与旧项目处理。卸载控制器后重启虚拟机，联动、六个任务与 BT 端口均恢复。双核软件模拟下 Java 异常退出见[复验说明](alpha.3.md#候选包验收)。Dockge、OpenList 保留桥接。 |
-| W34 | A9、A11 Docker 部署失败诊断 | 自动化通过 | [W34](alpha.3.md#w34-docker-部署失败诊断与手动重试) 显示失败阶段、脱敏原因、实际状态和处理建议。保留手动重试。首次失败不移入隐藏备份，重部署只用内存回滚。 |
-| W35 | A8、A10、A11 简化自动关机磁盘轮询、阻拦日志与 NVMe SMART 节点修复 | 自动化通过，实机待验 | [W35](alpha.3.md#w35-简化自动关机磁盘轮询补齐阻拦日志并修复-nvme-smart-查询节点) 实机确认 `smartmontools 7.4-3` 查 `/dev/nvme0n1` 报 `Invalid Field (0x4002)` 导致自动关机永久受阻。看齐 OMV `autoshutdown` 移除 `auto.sh` 每 5 分钟磁盘 `smartctl` 轮询（保留其余防护与前台进程拦截），`block()` 原因变化时写一行 journald 日志，并将 `health.go` NVMe 查询统一改为控制器节点 `/dev/nvme<N>`。 |
-| W36 | A5、A6、A7、A9、A11 顶栏活跃任务胶囊、自更新弹窗收敛与「统一权限」简化 | 自动化通过，实机待验 | [W36](alpha.3.md#w36-顶栏活跃任务胶囊自更新弹窗收敛与统一权限简化) 将组件安装、Docker 部署、自更新与统一权限的后台进度收敛为顶栏活跃任务胶囊（无队列、平时隐身、新发起与失败时自动展开无遮罩浮层，确认弹窗提交即关）；自更新日志迁入单层确认弹窗、接入阶段进度并在重启重连后自动重载网页；统一权限去掉子目录手输框与三联计数，整卷模式放行同卷普通硬链接，坚持不引入 POSIX ACL。 |
+| W39 | A9、A11 qBittorrent 首次部署设置 WebUI 账号与密码 | 候选包验证通过 | [W39](alpha.4.md#w39-qbittorrent-首次部署设置-webui-管理员账号与密码) 仅限首次部署 qBittorrent 时在弹窗输入 WebUI 用户名（默认 `admin`）与密码，后端以 `pbkdf2` 写入原生 `qBittorrent.conf`（`WebUI\Password_PBKDF2`），重部署不覆盖，零明文落盘与日志/SSE 泄漏；其余 3 个内置应用保留各自 WebUI 初始化引导。见[审计复验](alpha.4.md#alpha4-代码审计复验)。 |
+| W40 | A7 Alpha.3 审计视觉与顶栏控件优化 | 候选包验证通过 | [W40](alpha.4.md#w40-alpha3-审计视觉与对齐收口修复) 修复「关于」卡片发现新版本/报错时「检查更新」与「更新」未成组靠右；将物理磁盘容量行与 `WWN` 的 `float: right` 改为弹性换行；升级顶栏右侧电源/账户/活跃任务胶囊为 `36 px` 等高微底框按钮组并加宽菜单补齐图标；全局 CSS 禁选禁拖交互外壳并保留数据文本可复制。 |
+| W41 | A6、A7、A8、A11 统一权限进度与结果反馈 | 候选包验证通过 | [W41](alpha.4.md#w41-统一权限进度与结果反馈) 顶栏显示已检查数，完成通知区分实际修改与跳过。日志补充挂载路径、范围和跳过原因汇总。复验重复执行不改写已合规文件及其 `ctime`，外部改动仍能被发现。 |
+| W42 | A7、A8 物理磁盘状态化按钮、格式化入口收敛与全站底栏规范统一 | 候选包验证通过 | [W42](alpha.4.md#w42-物理磁盘状态化按钮格式化入口收敛与全站空底栏清理) 将 `空闲 N 分钟休眠` 徽章合入底栏按钮（开启态浅主色 `休眠 N 分钟`）；永久不可格盘隐藏 `格式化`，可解除阻断盘改为透明无底框禁用态 + 前置操作 `Tooltip`；过滤 `mmcblk*boot*`/`rpmb` 并对齐挂载白名单；全站资源卡底栏统一「左破坏性、右常规高频」（覆盖物理磁盘、合并存储、共享目录、共享用户）且无操作项时省略空底栏。见[审计复验](alpha.4.md#alpha4-代码审计复验)。 |
+| W43 | A9、A10、A11 自动关机动作日志、Samba 死链回收与全站日志全面降噪整理 | 候选包验证通过 | [W43](alpha.4.md#w43-自动关机动作日志samba-死链回收与全站日志全面降噪整理) `auto.sh`/`protect.sh` 补齐 `SyslogIdentifier` 并静音 `upsc` SSL 噪音，`auto.sh` 增补切入空闲、写入 RTC 关机与回滚失败日志；Samba `[global]` 配原生 TCP Keepalive 将半开死链回收从 ~2h11m 缩至 ~8m；系统日志拆分为按侧栏排序的 8 项来源，并在后端按 `journalctl` 结构化字段过滤高频自家辅助单元的常规启停刷屏。见[审计复验](alpha.4.md#alpha4-代码审计复验)。 |
+
+## Alpha.3 开发与验收
+
+2026-12-30，源码版本为 `0.1.0-alpha.3`。见[候选包验收](alpha.3.md#候选包验收)、[发布版实机复验](alpha.4.md#alpha3-发布版实机复验)和[剩余人工验收](alpha.4.md#剩余人工验收)。
+
+| 编号 | 范围 | 状态 | 依据与定稿方案 |
+| --- | --- | --- | --- |
+| W32 | A7、A9、A10 Alpha.2 审计收口修复 | 自动化通过，USB 重连待验 | 见 [alpha.3.md](alpha.3.md)：重开「统一权限」不回显上次旧任务结果/报错；Docker 受阻恢复按钮取消无边框 `subtle`；「关机」最终确认按钮标红并明确动词；qBittorrent 仅改子目录重新部署补全路径差异提示；UPS `prepareUSB` 容忍 `settle` 期间 `devnum` 重连递增且复核 `nut` 组权限。 |
+| W33 | A7、A9、A11 qBittorrent 与 PeerBanHelper Host 网络 | 实机监听通过，联动待验 | [W33](alpha.3.md#w33-qbittorrent-和-peerbanhelper-必须使用-host-网络) 两个预设强制 Host，移除端口映射，复用冲突检查和 WebUI 入口识别。验证同机联动、入站 Peer 地址与旧项目处理。卸载控制器后重启虚拟机，联动、六个任务与 BT 端口均恢复。双核软件模拟下 Java 异常退出见[复验说明](alpha.3.md#候选包验收)。Dockge、OpenList 保留桥接。 |
+| W34 | A9、A11 Docker 部署失败诊断 | 自动化通过，实机故障待验 | [W34](alpha.3.md#w34-docker-部署失败诊断与手动重试) 显示失败阶段、脱敏原因、实际状态和处理建议。保留手动重试。首次失败不移入隐藏备份，重部署只用内存回滚。 |
+| W35 | A8、A10、A11 简化自动关机磁盘轮询、阻拦日志与 NVMe SMART 节点修复 | 实机通过（含夜间自动关机与 RTC 唤醒） | [W35](alpha.3.md#w35-简化自动关机磁盘轮询补齐阻拦日志并修复-nvme-smart-查询节点) 实机确认 `smartmontools 7.4-3` 查 `/dev/nvme0n1` 报 `Invalid Field (0x4002)` 导致自动关机永久受阻。看齐 OMV `autoshutdown` 移除 `auto.sh` 每 5 分钟磁盘 `smartctl` 轮询（保留其余防护与前台进程拦截），`block()` 原因变化时写一行 journald 日志，并将 `health.go` NVMe 查询统一改为控制器节点 `/dev/nvme<N>`。2026-12-31 实机通过夜间自动关机与 RTC S5 准时开机。 |
+| W36 | A5、A6、A7、A9、A11 顶栏活跃任务胶囊、自更新弹窗收敛与「统一权限」简化 | 实机子目录通过，整卷与升级待验 | [W36](alpha.3.md#w36-顶栏活跃任务胶囊自更新弹窗收敛与统一权限简化) 将组件安装、Docker 部署、自更新与统一权限的后台进度收敛为顶栏活跃任务胶囊（无队列、平时隐身、新发起与失败时自动展开无遮罩浮层，确认弹窗提交即关）；自更新日志迁入单层确认弹窗、接入阶段进度并在重启重连后自动重载网页；统一权限去掉子目录手输框与三联计数，整卷模式放行同卷普通硬链接，坚持不引入 POSIX ACL。 |
 | W37 | A7 `PresetNumber` 原地单控件切换 | 自动化通过 | [W37](alpha.3.md#w37-presetnumber-改为原地单控件切换) 取消选「自定义」后下方叠放第二框，改为单行原地互斥切换 `Select` ↔ `<NumberInput hideControls />`（右侧带单位与 `▾` 按钮，点击直接切回并自动展开预设下拉，未选点空白保留原自定义值），保持双列网格严格齐平。 |
 | W38 | A7、A8 双列卡片自然高度、磁盘卡舒展排版与「统一权限」图标 | 自动化通过 | [W38](alpha.3.md#w38-全站双列卡片自然高度物理磁盘卡片舒展排版与统一权限图标补齐) 全站双列 `CardGrid` 统一 `align-items: start` 自然高度并清理等高特例 CSS；物理磁盘卡将 `WWN` 与底栏操作按钮分行避免挤压，并为「统一权限」按钮补齐 15 px Tabler 线性图标。 |
 
 ### 正式版前兼容清理清单
 
-以下两组 `PRE_RELEASE_COMPAT` 均须在 0.1.0 正式版前移除。除非用户明确要求保留，清单未核销不得发布正式版。清理仅涉及 BareNAS 代码，不改写或删除用户项目。
+以下三组 `PRE_RELEASE_COMPAT` 均须在 0.1.0 正式版前移除。除非用户明确要求保留，清单未核销不得发布正式版。清理仅涉及 BareNAS 代码，不改写或删除用户项目。
 
 - [ ] **W28**　移除 [旧身份识别](../../internal/docker/redeploy.go) 和[对应样例](../../internal/docker/compose_test.go)。范围为 Alpha.1 未显式指定身份的 OpenList、qBittorrent 模板。保留拒绝未知身份的测试。
 - [ ] **W33**　移除 Alpha.1/2 qBittorrent 与 PeerBanHelper 的旧桥接模板识别、`Bridge` 字段、旧端口识别、切换确认与译文。同步清理 [Go 测试](../../internal/docker/compose_test.go)、[浏览器样例](../../tests/smoke.cjs)和[迁移测试](../../tests/docker_errors.py)。保留 Dockge、OpenList 的原生桥接、Host 监听核验、手动重试和常规失败回滚。
+- [ ] **W43**　正式版前移除 [Samba](../../internal/samba/config.go) 对未含受管 Keepalive 段的 Alpha.3 共享配置的兼容及[升级样例](../../internal/samba/config_test.go)。同时移除 [postinst](../../packaging/debian/postinst) 为 Alpha.3 策略服务补日志标识的升级逻辑及[虚拟机用例](../../tests/debian.py)，保留新建单元的日志标识。保留外部 socket options 和未知配置拒写测试，不删除用户共享。
 - [ ] **发布复核**　按[开发计划](plan.md#正式版发布前兼容逻辑清理)检查未标记分支，复测全新安装和原生项目接管，确认未知配置拒绝写入。执行 `sh tests/compat.sh`，并以正式版本号运行打包流程验证零残留。
 
 ## Alpha.2 开发与验收

@@ -35,7 +35,7 @@ export const en = {
   统一权限: "Align permissions",
   正在统一权限: "Aligning permissions",
   统一权限完成: "Permissions aligned",
-  "统一权限完成，部分项目已跳过": "Permissions aligned with skipped items",
+  已检查: "Checked",
   "统一权限已中断，部分项目可能已修改":
     "Interrupted. Some permissions may have changed.",
   "无法处理所选目录，请检查挂载、权限和 ACL":
@@ -94,9 +94,10 @@ export const en = {
   合并存储: "Merged storage",
   新建合并: "New merged storage",
   休眠日志: "Standby logs",
-  休眠设置: "Standby settings",
+  休眠设置: "Standby",
+  请先卸载后再格式化: "Unmount before formatting",
   休眠中: "In standby",
-  "空闲 {minutes} 分钟休眠": "Standby after {minutes} min",
+  "休眠 {minutes} 分钟": "Standby {minutes}m",
   "至少选择 2 个成员": "Select at least 2 members",
   "至少保留 1 个成员": "Keep at least 1 member",
   挂载目录不能与成员路径相同: "The mount folder cannot match a member path",
@@ -300,6 +301,11 @@ export const en = {
   创建管理员: "Create admin",
   登录: "Sign in",
   用户名: "Username",
+  "WebUI 用户名": "WebUI username",
+  "WebUI 密码": "WebUI password",
+  "WebUI 用户名或密码无效": "Invalid WebUI username or password.",
+  "1–64 位英文字母、数字、点、短横线或下划线":
+    "1–64 English letters, digits, periods, hyphens or underscores",
   密码: "Password",
   创建并登录: "Create and sign in",
   "忘记密码？在 NAS 上运行 barenas reset-admin":
@@ -506,7 +512,7 @@ export const en = {
   监控中: "Monitoring",
 
   "启用 NUT 低电量关机": "Enable NUT low-battery shutdown",
-  休眠与关机: "Standby and shutdown",
+  硬盘休眠: "Disk standby",
   磁盘维护: "Disk maintenance",
   日志格式错误: "Invalid log data",
   日志连接中断: "Log stream interrupted",

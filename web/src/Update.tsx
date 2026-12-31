@@ -148,28 +148,30 @@ export function useUpdate(version: string | undefined, online: boolean) {
                     : t("尚未检查")}
             </Text>
           </div>
-          <Button
-            variant="default"
-            disabled={disabled}
-            onClick={() => change()}
-          >
-            {t("检查更新")}
-          </Button>
-          {(error || statusError instanceof Failure) && (
-            <Text role="alert" c="red" size="sm">
-              {msg(error || statusError?.message || "请求失败")}
-            </Text>
-          )}
-          {available && (
+          <Group gap="xs" ml="auto" justify="end">
             <Button
-              variant="light"
+              variant="default"
               disabled={disabled}
-              onClick={() => confirm(available)}
+              onClick={() => change()}
             >
-              {t("更新")}
+              {t("检查更新")}
             </Button>
-          )}
+            {available && (
+              <Button
+                variant="light"
+                disabled={disabled}
+                onClick={() => confirm(available)}
+              >
+                {t("更新")}
+              </Button>
+            )}
+          </Group>
         </div>
+        {(error || statusError instanceof Failure) && (
+          <Text role="alert" c="red" size="sm">
+            {msg(error || statusError?.message || "请求失败")}
+          </Text>
+        )}
         <div className="setting-line">
           <label htmlFor="previews">{t("包含预览版")}</label>
           <Switch

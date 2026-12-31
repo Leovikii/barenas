@@ -103,3 +103,59 @@ func TestSkipACL(t *testing.T) {
 		t.Fatal(p, st, err)
 	}
 }
+
+func TestRepeatAndFailures(t *testing.T) {
+	root := t.TempDir()
+	d, err := os.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	file := root + "/sample"
+	if err = os.WriteFile(file, []byte("ok"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, whole := range []bool{false, true} {
+		run := func() Progress {
+			var p Progress
+			p.visit(t.Context(), int(d.Fd()), ".", os.Getgid(), whole, func() {})
+			return p
+		}
+		run()
+		snapshot := func() (out [2]syscall.Stat_t) {
+			for i, path := range []string{root, file} {
+				if err := syscall.Stat(path, &out[i]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return
+		}
+		before := snapshot()
+		p := run()
+		after := snapshot()
+		if p.Processed != 2 || p.Changed != 0 || p.Skipped != 0 {
+			t.Fatal(p)
+		}
+		for i, v := range before {
+			a := after[i]
+			if v.Uid != a.Uid || v.Gid != a.Gid || v.Mode != a.Mode || v.Ctim != a.Ctim {
+				t.Fatal("unchanged file rewritten")
+			}
+		}
+		if err = os.Chmod(file, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if run().Changed != 1 {
+			t.Fatal("external change")
+		}
+	}
+	var p Progress
+	for _, group := range []bool{true, false} {
+		if p.applyMode(d, os.Getgid(), group, 02770, 0700, func(int, uint32) error { return unix.EPERM }) {
+			t.Fatal("unexpected success")
+		}
+	}
+	if p.Changed != 0 || p.Skipped != 2 || p.Partial != 1 || p.Reasons["partial"] != 1 || p.Reasons["write"] != 1 {
+		t.Fatal(p)
+	}
+}

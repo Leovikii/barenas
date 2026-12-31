@@ -8,6 +8,7 @@ def conflicts(send,wait,password):
         req=dict(Action="deploy",Template=name)
         if name=="qbittorrent":
             req["Disk"]="/srv/data1"
+            req["Credentials"]=dict(Username="admin", Password="Qb!"+password)
         api(req,expected="端口已占用")
         guest('kill "$listener"')
     guest("""perl -MIO::Socket::INET -e 'my $s=IO::Socket::INET->new(LocalPort=>6881,Listen=>4) or die; sleep 360' & listener=$!; sleep 1""")

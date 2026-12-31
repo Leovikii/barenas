@@ -30,3 +30,10 @@ func TestBlockedShares(t *testing.T) {
 		t.Fatal(b)
 	}
 }
+
+func TestEmmcHardware(t *testing.T) {
+	devices, err := parseDevices([]byte(`{"blockdevices":[{"name":"mmcblk0"},{"name":"mmcblk0boot0"},{"name":"mmcblk0boot1"},{"name":"mmcblk0rpmb"},{"name":"mmcblk0p1"}]}`))
+	if err != nil || len(devices) != 2 || devices[0].Name != "mmcblk0" || devices[1].Name != "mmcblk0p1" {
+		t.Fatal(devices, err)
+	}
+}

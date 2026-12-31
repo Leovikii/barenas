@@ -127,10 +127,10 @@ func (s *Server) applyUpdate(w http.ResponseWriter, r *http.Request) {
 	log.Print("开始更新 ", req.Version)
 	var result storage.Result
 	if !helper(w, r, map[string]string{"SelfUpdate": req.Version}, &result, 625*time.Second) {
-		s.finishTask("操作结果未知，请刷新后检查", 0)
+		s.finishTask("操作结果未知，请刷新后检查", nil)
 		return
 	}
-	s.finishTask(result.Error, 0)
+	s.finishTask(result.Error, nil)
 	log.Printf("更新 %s 成功=%t", req.Version, result.Error == "")
 	if result.Error != "" {
 		fail(w, 409, result.Error)

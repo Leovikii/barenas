@@ -11,6 +11,7 @@ import {
   Table,
   Text,
   TextInput,
+  PasswordInput,
 } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -22,7 +23,7 @@ import {
 import { startTask, taskFailure, type Recovery } from "./Task";
 import { useEffect, useState } from "react";
 import { Permissions } from "./Permissions";
-import { call, queries, Failure } from "./api";
+import { validPassword, call, queries, Failure } from "./api";
 import { useAction } from "./Components";
 import { ServiceHeader, useLeavePrompt } from "./draft";
 import { useLocale } from "./locale";
@@ -49,6 +50,7 @@ const states: Record<string, string> = {
   removing: "移除中",
   dead: "已失效",
 };
+type Login = { Username: string; Password: string };
 type Config = {
   Subpath: string;
   Disk: string;
@@ -285,6 +287,7 @@ export default function Docker({
     Cache = "",
     Revision = "",
     Subpath = "",
+    Credentials?: Login,
   ) {
     if (!s) return;
     report("");
@@ -293,6 +296,7 @@ export default function Docker({
       ? {
           Action: Revision ? "redeploy" : "deploy",
           Template,
+          Credentials,
           Disk,
           Cache,
           Revision,
@@ -371,6 +375,9 @@ export default function Docker({
             c = s.Containers.find((x) => x.App === key),
             url = c && link(c);
           const edit = !!s.Settings?.[key] && !!c;
+          const deploy = edit || !state || state === "retry";
+          const nativeOnly =
+            c && !edit && (key === "qbittorrent" || key === "openlist");
           return (
             <Paper className="preset" key={key}>
               <Stack gap="sm">
@@ -399,45 +406,45 @@ export default function Docker({
                   {c?.HostPort ? "Host" : c ? t("发布端口") : t("默认端口")}{" "}
                   {c ? c.HostPort || c.Ports || "—" : info[key][1]}
                 </Text>
-                <Group className="card-foot" justify="end">
-                  {c &&
-                    !edit &&
-                    (key === "qbittorrent" || key === "openlist") && (
+                {(deploy || url || nativeOnly) && (
+                  <Group className="card-foot" justify="end">
+                    {nativeOnly && (
                       <Text size="sm">{t("请通过原生 Compose 维护")}</Text>
                     )}
-                  {(edit || !state || state === "retry") && (
-                    <Button
-                      variant={edit ? "subtle" : "light"}
-                      leftSection={edit ? <IconEdit size={15} /> : undefined}
-                      disabled={
-                        disabled || s.ListError || (s.Installed && !s.Running)
-                      }
-                      onClick={() => {
-                        report("");
-                        setBlocks([]);
-                        setDraft(undefined);
-                        choose(key as keyof typeof apps);
-                      }}
-                    >
-                      {edit
-                        ? t("编辑")
-                        : state === "retry"
-                          ? t("重试")
-                          : t("部署")}
-                    </Button>
-                  )}
-                  {url && (
-                    <Button
-                      component="a"
-                      href={url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      rightSection={<IconExternalLink size={16} />}
-                    >
-                      {t("打开")}
-                    </Button>
-                  )}
-                </Group>
+                    {deploy && (
+                      <Button
+                        variant={edit ? "subtle" : "light"}
+                        leftSection={edit ? <IconEdit size={15} /> : undefined}
+                        disabled={
+                          disabled || s.ListError || (s.Installed && !s.Running)
+                        }
+                        onClick={() => {
+                          report("");
+                          setBlocks([]);
+                          setDraft(undefined);
+                          choose(key as keyof typeof apps);
+                        }}
+                      >
+                        {edit
+                          ? t("编辑")
+                          : state === "retry"
+                            ? t("重试")
+                            : t("部署")}
+                      </Button>
+                    )}
+                    {url && (
+                      <Button
+                        component="a"
+                        href={url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        rightSection={<IconExternalLink size={16} />}
+                      >
+                        {t("打开")}
+                      </Button>
+                    )}
+                  </Group>
+                )}
               </Stack>
             </Paper>
           );
@@ -554,6 +561,7 @@ function Paths({
     cache: string,
     revision?: string,
     subpath?: string,
+    credentials?: Login,
   ) => void;
 }) {
   const [repair, setRepair] = useState<
@@ -572,6 +580,16 @@ function Paths({
     if (target) return { target, folder: path.slice(target.path.length + 1) };
   });
   const [initial] = useState(s.Settings?.[template]);
+  const createLogin = template === "qbittorrent" && !initial;
+  const [Username, setUsername] = useState("admin");
+  const [Password, setPassword] = useState("");
+  const validUsername = /^[A-Za-z0-9_.-]{1,64}$/.test(Username);
+  const passwordOK = validPassword(Password);
+  function loginHint(value: string, valid: boolean, rule: string) {
+    return value && !valid
+      ? { error: rule, "aria-invalid": true }
+      : { description: rule };
+  }
   const [download, setDownload] = useState<string | undefined>(
     draft?.Disk || initial?.Disk,
   );
@@ -589,7 +607,12 @@ function Paths({
         cache !== initial.Cache ||
         subpath !== initial.Subpath
       : local !== initial.Disk
-    : !!download || !!cache || !!local || !!subpath;
+    : !!Password ||
+      Username !== "admin" ||
+      !!download ||
+      !!cache ||
+      !!local ||
+      !!subpath;
   const prompt = useLeavePrompt(changed && !initial?.Bridge, cancel);
   const { paths, only, available } = useLocations(s.Targets, s.Space);
   const disk = download ?? only?.path ?? "";
@@ -646,6 +669,35 @@ function Paths({
       <Text size="sm">
         {t("默认端口")} {info[template][1]}
       </Text>
+      {createLogin && (
+        <>
+          <TextInput
+            label={t("WebUI 用户名")}
+            {...loginHint(
+              Username,
+              validUsername,
+              t("1–64 位英文字母、数字、点、短横线或下划线"),
+            )}
+            value={Username}
+            onChange={(e) => setUsername(e.currentTarget.value)}
+            autoComplete="off"
+            disabled={disabled}
+          />
+          <PasswordInput
+            label={t("WebUI 密码")}
+            autoComplete="new-password"
+            visibilityToggleButtonProps={{ "aria-label": t("显示或隐藏密码") }}
+            {...loginHint(
+              Password,
+              passwordOK,
+              t("至少 8 位，仅限英文字母、数字和半角标点，不含空格"),
+            )}
+            value={Password}
+            onChange={(e) => setPassword(e.currentTarget.value)}
+            disabled={disabled}
+          />
+        </>
+      )}
       {template === "dockge" && (
         <Alert color="yellow">
           {t(
@@ -766,6 +818,7 @@ function Paths({
         <Button
           disabled={
             disabled ||
+            (createLogin && (!validUsername || !passwordOK)) ||
             (!!initial && !initial.Retry && !changed) ||
             (!!initial?.Retry && changed) ||
             (q && (!valid(disk) || (!!cache && !valid(cache)))) ||
@@ -778,6 +831,7 @@ function Paths({
               q ? cache : "",
               initial?.Retry ? "" : initial?.Revision,
               subpath,
+              createLogin ? { Username, Password } : undefined,
             )
           }
         >

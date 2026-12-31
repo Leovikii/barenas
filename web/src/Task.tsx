@@ -17,6 +17,8 @@ type Task = {
   Index: number;
   Total: number;
   Skipped: number;
+  Changed: number;
+  Partial: number;
 };
 export type Recovery = {
   Template: string;
@@ -41,6 +43,8 @@ export function startTask(Kind: string, Target = "") {
     Index: 0,
     Total: 0,
     Skipped: 0,
+    Changed: 0,
+    Partial: 0,
   });
   window.dispatchEvent(new Event("barenas:task"));
 }
@@ -58,6 +62,35 @@ export function taskFailure(e: unknown) {
   );
   window.dispatchEvent(new Event("barenas:task"));
 }
+function result({ Changed: c, Skipped: s, Partial: p }: Task) {
+  const lang = document.documentElement.lang;
+  const en = lang === "en";
+  const items = (n: number) =>
+    n.toLocaleString(lang) + (n === 1 ? " item" : " items");
+  if (!s && !c)
+    return en ? "Permissions already meet the requirements" : "权限已符合要求";
+  const parts: string[] = [];
+  if (c)
+    parts.push(
+      en
+        ? "Updated permissions for " + items(c)
+        : "已修改 " + c.toLocaleString(lang) + " 项权限",
+    );
+  else if (!p) parts.push(en ? "No permissions changed" : "未修改权限");
+  if (s)
+    parts.push(
+      en
+        ? (parts.length ? "skipped " : "Skipped ") + items(s)
+        : "跳过 " + s.toLocaleString(lang) + " 项",
+    );
+  if (p)
+    parts.push(
+      en
+        ? "group changed but mode failed for " + items(p)
+        : "其中 " + p.toLocaleString(lang) + " 项仅修改了属组",
+    );
+  return parts.join(en ? ", " : "，");
+}
 export function taskEvent(event: MessageEvent) {
   let next: Task;
   try {
@@ -70,9 +103,15 @@ export function taskEvent(event: MessageEvent) {
       (x) => typeof x === "string",
     ) ||
     typeof next.Running !== "boolean" ||
-    ![next.ID, next.Index, next.Total, next.Skipped].every(
-      (n) => Number.isSafeInteger(n) && n >= 0,
-    )
+    next.Partial > next.Skipped ||
+    ![
+      next.ID,
+      next.Index,
+      next.Total,
+      next.Changed,
+      next.Partial,
+      next.Skipped,
+    ].every((n) => Number.isSafeInteger(n) && n >= 0)
   )
     return;
   const prev = queries.getQueryData<Task>(key);
@@ -80,12 +119,18 @@ export function taskEvent(event: MessageEvent) {
   if (next.Running && next.Kind === "docker" && next.ID !== prev?.ID)
     queries.setQueryData(["failed-deployment"], null);
   queries.setQueryData(key, next);
-  if (!next.Running && prev?.Running && next.Kind) {
+  if (
+    !next.Running &&
+    prev?.Running &&
+    next.Kind &&
+    prev.Kind === next.Kind &&
+    (prev.ID === 0 || prev.ID === next.ID)
+  ) {
     if (next.Error) window.dispatchEvent(new Event("barenas:task"));
     else
       notify(
-        next.Skipped
-          ? "统一权限完成，部分项目已跳过"
+        next.Kind === "permissions"
+          ? result(next)
           : next.Kind === "components"
             ? "已安装"
             : "已应用",
@@ -106,7 +151,7 @@ export function TaskMenu({
   route: string;
 }) {
   const task = useTask();
-  const { t, msg } = useLocale();
+  const { t, msg, locale } = useLocale();
   const [opened, open] = useState(false);
   const [dismissed, dismiss] = useState(-1);
   const recovery = useQuery<Recovery>({
@@ -127,7 +172,9 @@ export function TaskMenu({
   const { Kind, Index, Total, Stage, Target } = task;
   const title =
     Kind === "permissions"
-      ? t("统一权限") + " " + Index.toLocaleString()
+      ? task.Error
+        ? t("统一权限")
+        : t("已检查") + " " + Index.toLocaleString(locale)
       : Kind === "docker"
         ? t("部署") + " " + Target
         : Kind === "update"
@@ -172,9 +219,9 @@ export function TaskMenu({
     >
       <Popover.Target>
         <Button
-          radius="xl"
+          className="top-control task-control"
           size="compact-sm"
-          maw="32vw"
+          maw="min(48vw, 24rem)"
           color={task.Error ? "red" : undefined}
           variant="light"
           aria-expanded={opened}
@@ -186,10 +233,25 @@ export function TaskMenu({
       </Popover.Target>
       <Popover.Dropdown mah="75dvh" style={{ overflowY: "auto" }}>
         <Stack gap="xs" style={{ overflowWrap: "anywhere" }} role="status">
-          <b>{title}</b>
-          <Text size="sm" c={task.Error ? "red" : undefined}>
-            {task.Error ? msg(task.Error) : detail}
-          </Text>
+          <b>{Kind === "permissions" ? t("统一权限") : title}</b>
+          {Kind === "permissions" && (
+            <>
+              <Text size="sm">{Target}</Text>
+              {!task.Error && (
+                <Text size="sm">
+                  {locale === "en"
+                    ? Index.toLocaleString(locale) +
+                      (Index === 1 ? " item checked" : " items checked")
+                    : title + " 项"}
+                </Text>
+              )}
+            </>
+          )}
+          {(task.Error || Kind !== "permissions") && (
+            <Text size="sm" c={task.Error ? "red" : undefined}>
+              {task.Error ? msg(task.Error) : detail}
+            </Text>
+          )}
           {task.Error && (
             <>
               {Kind === "docker" && recovery?.Template === Target && (

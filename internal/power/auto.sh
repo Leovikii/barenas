@@ -20,15 +20,18 @@ window() {
 mains() {
     [ ! -e /etc/killpower ] || block UPS紧急保护
     if systemctl is-active --quiet nut-server.service nut-monitor.service; then
-        device=$(upsc -l 127.0.0.1) || block UPS状态未知
-        status=$(upsc "$device@127.0.0.1" ups.status) || block UPS状态未知
+        device=$(upsc -l 127.0.0.1 2>/dev/null) || block UPS状态未知
+        status=$(upsc "$device@127.0.0.1" ups.status 2>/dev/null) || block UPS状态未知
         case " $status " in *" OB "*) block UPS非市电 ;; *" OL "*) ;; *) block UPS非市电 ;; esac
     fi
 }
 cancel_alarm() {
-    if [ "$(cat "$rtc")" = "$alarm" ]; then
-        echo 0 >"$rtc" || echo RTC取消失败 >"$dir/reason"
+    if current=$(cat "$rtc"); then
+        [ "$current" = "$alarm" ] || return 0
+        echo 0 >"$rtc" && return 0
     fi
+    echo "cancel_alarm: failed" >&2
+    echo RTC取消失败 >"$dir/reason"
 }
 check() {
     now=$(date +%H%M)
@@ -57,10 +60,14 @@ main() {
     check
     read -r uptime rest </proc/uptime
     now=${uptime%.*}
-    start=$now
+    start=
     if [ -s "$dir/since" ]; then
         read -r first last <"$dir/since"
         if [ "$((now-last))" -le "$((INTERVAL*60+30))" ]; then start=$first; fi
+    fi
+    if [ -z "$start" ]; then
+        start=$now
+        echo "idle: waiting ${IDLE}m"
     fi
     echo "$start $now" >"$dir/since"
     [ "$((now-start))" -ge "$((IDLE*60))" ] || { echo 等待连续空闲 >"$dir/reason"; exit 0; }
@@ -77,6 +84,7 @@ main() {
     [ ! -e "$dir/hold" ] || block 临时保持开机
     [ "$(cat "$rtc")" = "$alarm" ] || block RTC校验失败
     rm -f "$dir/since"
+    echo "poweroff: wake $(date -d "@$alarm" "+%F %H:%M")"
     systemctl poweroff || block 关机失败
     trap - EXIT HUP INT TERM
 }

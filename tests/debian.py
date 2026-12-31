@@ -177,6 +177,11 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             network()
             # The test trust root and HTTPS fixture live only inside this disposable guest.
             send("cd /tmp; echo '127.0.0.1 api.github.com github.com' >> /etc/hosts")
+            # PRE_RELEASE_COMPAT W43: Alpha.3 policy units. Remove before 0.1.0.
+            send("units=/etc/systemd/system; auto=$units/barenas-auto.service; ups=$units/barenas-ups.service")
+            for name, script in (("auto", "auto"), ("ups", "protect")):
+                send(f"""printf '%s\\n' '[Service]' Type=oneshot 'ExecStart=/bin/sh /var/lib/barenas-policy/{script}.sh' TimeoutStartSec=31 >${name}; cp ${name} {name}.old""")
+            send("systemctl daemon-reload")
             send("openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj /CN=fixture -addext 'subjectAltName=DNS:api.github.com,DNS:github.com' -keyout fixture.key -out fixture.crt")
             send("cat fixture.crt >>/etc/ssl/certs/ca-certificates.crt")
             send(r"""v=$(dpkg-deb -f next.deb Version); tag=${v/\~/-}; pkg=barenas_${tag}_amd64.deb; base=Leovikii/barenas/releases; assets=$base/download/$tag; mkdir -p $assets repos/$base/tags""")
@@ -192,6 +197,13 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                 wait(b"update-log-ok")
             send("""test "$(barenas version)" = "$tag"; test "$(dpkg-query -W -f='${Version}' barenas)" = "$v"; grep -q '"Error":""' /run/barenas-update.json; echo self-update-ok""")
             wait(b"self-update-ok")
+            # PRE_RELEASE_COMPAT W43: verify Alpha.3 migration and custom units. Remove before 0.1.0.
+            for name in ("auto", "ups"):
+                send(f"""test "$(systemctl show barenas-{name} -p SyslogIdentifier --value)" = barenas-{name}; test "$(systemctl show barenas-{name} -p ActiveState --value)" = inactive""")
+                send(f"""test "$(grep -c ^SyslogIdentifier= ${name})" = 1; sed '/^SyslogIdentifier=/d' ${name} | cmp - {name}.old""")
+            send("""sed -i '/^SyslogIdentifier=/d; $a SyslogIdentifier=custom' "$auto"; sed -i '/^SyslogIdentifier=/d; s|^ExecStart=.*|ExecStart=/bin/true|' "$ups"; sha256sum "$auto" "$ups" >custom""")
+            send("dpkg -i $assets/$pkg; sha256sum -c custom; echo policy-migration-ok")
+            wait(b"policy-migration-ok")
             send("echo 2 | LANG=C sh barenas-install.sh | grep 'Same or newer version installed'; echo same-version-ok")
             wait(b"same-version-ok")
             send("sha256sum /var/lib/barenas/account.json /var/lib/barenas/update.json >state; echo 3 | installer; test ! -e /usr/bin/barenas; sha256sum -c state; echo menu-remove-ok")
@@ -280,7 +292,7 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                 sys.exit(0)
             ui("create")
             if presets:
-                for dev in ("vdd","vde","vdf","vdg"):
+                for dev in (("vdd",) if os.environ.get("VM_QBIT") else ("vdd","vde","vdf","vdg")):
                     send(f"docker load -q -i /dev/{dev}; echo loaded-ok")
                     wait(b"loaded-ok")
                 send(f"head -c {layer.stat().st_size} /dev/vdi >/opt/vue.tar.gz; tar tzf /opt/vue.tar.gz | grep -qx vuetorrent/public/index.html; echo mod-ok")
@@ -291,6 +303,31 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                 from docker_errors import conflicts
                 conflicts(send,wait,passwd)
                 ui("deploy")
+                if os.environ.get("VM_QBIT"):
+                    from guest_api import connect
+                    from urllib.parse import urlencode
+                    from http.client import HTTPConnection
+                    api,guest=connect(send,wait,passwd,"docker")
+                    def verify():
+                        conn=HTTPConnection("127.0.0.1",8080,timeout=30)
+                        conn.request("POST","/api/v2/auth/login",urlencode(dict(username="operator",password="Qb!"+passwd)),{"Content-Type":"application/x-www-form-urlencoded","Referer":"http://127.0.0.1:8080/"})
+                        response=conn.getresponse()
+                        body=response.read()
+                        session=response.getheader("Set-Cookie")
+                        assert response.status in (200,204) and session and body in (b"Ok.",b""), (response.status,bool(session),len(body))
+                        conn.request("GET","/api/v2/app/version",headers={"Cookie":session.split(";")[0],"Referer":"http://127.0.0.1:8080/"})
+                        version=conn.getresponse()
+                        assert version.status==200 and version.read().startswith(b"v")
+                        conn.close()
+                    verify()
+                    guest("""cd /opt/docker/qbittorrent; conf=config/qBittorrent/qBittorrent.conf; grep -F Password_PBKDF2 "$conf" | sha256sum >/tmp/hash; ! grep -Fq 'Qb!' compose.yml "$conf" || exit 1; ! journalctl -b | grep -Fq 'Qb!' || exit 1; docker compose restart qbittorrent </dev/null; for i in $(seq 1 90); do (echo >/dev/tcp/127.0.0.1/8080) 2>/dev/null && break; sleep 1; done""")
+                    verify()
+                    before=api(path="docker?presets")["Settings"]["qbittorrent"]
+                    api(dict(Action="redeploy",Template="qbittorrent",Disk=before["Disk"],Cache="",Revision=before["Revision"]))
+                    guest('grep -F Password_PBKDF2 "$conf" | sha256sum -c /tmp/hash')
+                    verify()
+                    print("PASS first login, restart, changed cache, hash preservation and secret checks",flush=True)
+                    sys.exit(0)
                 for app in ("qbittorrent","peerbanhelper"):
                     send(f"cd /opt/docker/{app}; id=$(docker compose ps -q); test $(docker inspect -f '{{{{.HostConfig.NetworkMode}}}}' $id) = host; test $(docker inspect -f '{{{{len .HostConfig.PortBindings}}}}' $id) = 0; echo host-mode-ok")
                     wait(b"host-mode-ok")
@@ -396,12 +433,11 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                 send(f"cd /opt/docker/{app}; docker compose ps; echo {app}-ok")
                 wait((app+"-ok").encode())
                 if app=="qbittorrent":
-                    send("for i in $(seq 1 60); do docker compose logs --no-color 2>&1 | grep -q 'temporary password' && break; sleep 2; done; docker compose logs --no-color 2>&1 | sed -n 's/.*temporary password.*: /ACCESS=/p' | tail -1; echo ready-ok")
-                    secret=re.search(rb"ACCESS=(\S+)",wait(b"ready-ok",True))
-                    if not secret: raise RuntimeError("qBittorrent startup failed")
+                    send("docker compose restart qbittorrent </dev/null; for i in $(seq 1 60); do (echo >/dev/tcp/127.0.0.1/8080) 2>/dev/null && break; sleep 1; done; echo ready-ok")
+                    wait(b"ready-ok")
                     from qbit import simulate
                     try:
-                        verify_link=simulate(secret.group(1).decode(),send,wait,pool=pool)
+                        verify_link=simulate("Qb!"+passwd,send,wait,pool=pool)
                     except Exception as error:
                         qbit_failed=True
                         import traceback
@@ -475,6 +511,8 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             guest("mkdir /srv/data1/batch; (cd /srv/data1/batch && seq 20000 | xargs -n 500 touch)")
             ui("align")
             guest("test $(stat -c %g /srv/data1/batch/20000) = 100")
+            guest("""testparm -s --parameter-name="socket options" 2>/dev/null | grep -q "TCP_KEEPIDLE=300 TCP_KEEPINTVL=60 TCP_KEEPCNT=3"; journalctl -u barenas -b --no-pager | grep "storage permissions" >/tmp/permission-summary; grep -q "scope=subdirectory .*processed=4 changed=2 skipped=2 failed=false.*link_or_mount:2" /tmp/permission-summary; grep -q "scope=volume " /tmp/permission-summary; ! grep -q legacy /tmp/permission-summary || exit 1""")
+            print("PASS Samba keepalive and permission audit scopes",flush=True)
             # Keep the second group absent in the offline guest repository.
             guest("""echo 'APT::Update::Pre-Invoke { "echo update >>/tmp/update-count; sleep 8"; };' >/etc/apt/apt.conf.d/98slow""")
             selection=dict(Packages=["nut-client","smartmontools"], DockerSource=False)

@@ -214,7 +214,7 @@ async function main() {
       console.log("PASS timers and journal");
       await click("存储管理");
       const buttons = page.getByRole("button", {
-        name: "休眠设置",
+        name: /^休眠(设置| \d+ 分钟)$/,
         exact: true,
       });
       await buttons.nth(1).waitFor();
@@ -277,7 +277,7 @@ async function main() {
           .getByLabel("日志来源")
           .filter({ visible: true })
           .first()
-          .inputValue()) !== "休眠与关机"
+          .inputValue()) !== "硬盘休眠"
       )
         throw Error("wrong log source");
       await Promise.all([

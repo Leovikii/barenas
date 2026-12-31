@@ -1,13 +1,19 @@
 package docker
 
 import (
+	"barenas/internal/config"
 	"barenas/internal/native"
 	"barenas/internal/storage"
 	templates "barenas/templates/docker"
 	"context"
+	"crypto/rand"
+	"crypto/sha512"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"golang.org/x/crypto/pbkdf2"
 	"os"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -18,7 +24,22 @@ import (
 var conflict = errors.New("项目已变化或名称冲突，请重新读取")
 var qbitFiles = []string{"qBittorrent.conf", "categories.json"}
 
-func (p project) deploy(ctx context.Context, paths []string, targets []storage.Target) error {
+type Credentials struct{ Username, Password string }
+
+var webUser = regexp.MustCompile("^[A-Za-z0-9_.-]{1,64}$")
+
+func (r Request) ValidCredentials() bool {
+	c := r.Credentials
+	return c == nil || r.Action == "deploy" && r.Template == "qbittorrent" && webUser.MatchString(c.Username) && config.ValidPassword(c.Password)
+}
+func (c Credentials) preferences() string {
+	salt := make([]byte, 16)
+	rand.Read(salt)
+	key := pbkdf2.Key([]byte(c.Password), salt, 100000, 64, sha512.New)
+	encode := base64.StdEncoding.EncodeToString
+	return fmt.Sprintf("\nWebUI\\Username=%s\nWebUI\\Password_PBKDF2=\"@ByteArray(%s:%s)\"\n", c.Username, encode(salt), encode(key))
+}
+func (p project) deploy(ctx context.Context, paths []string, targets []storage.Target, credentials *Credentials) error {
 	dir := root + p.name
 	stage, err := os.MkdirTemp(root, "."+p.name+"-")
 	if err != nil {
@@ -53,6 +74,9 @@ func (p project) deploy(ctx context.Context, paths []string, targets []storage.T
 		}
 		for _, file := range qbitFiles {
 			data, err := templates.Files.ReadFile(p.name + "/" + file)
+			if file == "qBittorrent.conf" {
+				data = append(data, credentials.preferences()...)
+			}
 			if err != nil || os.WriteFile(dest+"/"+file, data, 0600) != nil || os.Chown(dest+"/"+file, 911, 100) != nil {
 				return badPath
 			}

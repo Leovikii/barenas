@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"time"
 )
+
+var emmcHardware = regexp.MustCompile("^mmcblk[0-9]+(boot[0-9]+|rpmb)$")
 
 type Device struct {
 	Blocked        string   `json:"blocked,omitempty"`
@@ -47,7 +50,7 @@ func parseDevices(out []byte) ([]Device, error) {
 	}
 	devices := []Device{}
 	for _, d := range report.Blockdevices {
-		if d.Type == "loop" || d.Type == "rom" {
+		if d.Type == "loop" || d.Type == "rom" || emmcHardware.MatchString(d.Name) {
 			continue
 		}
 		d.Mounts = slices.DeleteFunc(d.Mounts, func(m string) bool { return m == "" })

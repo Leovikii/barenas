@@ -853,9 +853,74 @@ body .mantine-Input-input:focus-within:not([data-error]) {
   display: block;
   margin-top: 10px;
 }
-.disk-capacity .disk-meta {
-  float: right;
-  margin: 0 0 0 8px;
+.capacity-label {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+}
+.capacity-label .disk-meta {
+  margin: 0;
+  margin-left: auto;
+}
+header .top-control {
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 9px;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  gap: 6px;
+}
+header .top-control:hover:not(:disabled) {
+  border-color: var(--pink);
+}
+header .system-power .mantine-Button-label {
+  gap: 6px;
+}
+.user span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 48em) {
+  header .system-power,
+  header button.user {
+    width: 36px;
+    min-width: 36px;
+    padding: 0;
+    justify-content: center;
+  }
+  header .system-power .mantine-Button-label > :not(:first-child),
+  header button.user > :not(:first-child) {
+    display: none;
+  }
+  header:has(.task-control) .brand {
+    display: none;
+  }
+  header .task-control {
+    padding: 0 6px;
+    max-width: 46vw;
+  }
+}
+:is(
+  .shell > header,
+  nav,
+  .mantine-Tabs-list,
+  button,
+  .mantine-Button-root,
+  .mantine-Switch-root,
+  [role="menuitem"],
+  .app-link,
+  svg,
+  img
+) {
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.mantine-Button-root[data-variant="subtle"]:is(:disabled, [data-disabled]) {
+  background: transparent;
+  border-color: transparent;
+  color: var(--mantine-color-dimmed);
 }
 .setting-line:not(.hold):hover {
   background: #cdd6f408;
