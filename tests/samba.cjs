@@ -38,6 +38,27 @@ async function main() {
       await page.locator("input[type=password]").last().fill(password);
     await click(phase === "create" ? "创建并登录" : "登录");
     if (phase === "create") await page.getByLabel("关闭引导").click();
+    if (phase === "files") {
+      await click("文件管理");
+      await page.locator(".volume-button").filter({ hasText: "data1" }).click();
+      await page.getByRole("checkbox", { name: "Movie", exact: true }).check();
+      await click("复制 (1)");
+      await click("存储空间");
+      await page.locator(".volume-button").filter({ hasText: "data2" }).click();
+      await click("复制到此处");
+      await dialog.getByText("rsync", { exact: true }).waitFor();
+      assert(!/wsdd2|samba/i.test(await dialog.innerText()));
+      const done = page.waitForResponse(
+        (r) =>
+          r.url().endsWith("/components") && r.request().method() === "POST",
+      );
+      await click("确认安装");
+      assert((await done).ok());
+      await dialog.getByRole("switch", { name: "覆盖同名文件" }).waitFor();
+      await dialog.getByRole("button", { name: "取消", exact: true }).click();
+      console.log("PASS rsync only install and return to unsubmitted transfer");
+      return;
+    }
     if (phase === "align") {
       await click("存储管理");
       await tab("物理磁盘");
@@ -50,14 +71,13 @@ async function main() {
         (r) => r.url().endsWith("/storage/permissions"),
         { timeout: 180000 },
       );
-      await dialog.getByRole("button", { name: "统一权限" }).click();
+      await Promise.all([
+        page.locator("header button").filter({ hasText: "已检查" }).waitFor(),
+        dialog.getByRole("button", { name: "统一权限" }).click(),
+      ]);
       await page.locator(".mantine-Modal-content").waitFor({ state: "hidden" });
-      await page
-        .locator("header button")
-        .filter({ hasText: "已检查" })
-        .waitFor();
       const result = await (await done).json();
-      assert(result.Processed >= 20002 && result.Changed >= 20001);
+      assert(result.Processed >= 40002 && result.Changed >= 40001);
       assert(result.Skipped >= 2);
       assert(!("Reasons" in result));
       await page
@@ -77,7 +97,8 @@ async function main() {
       console.log("PASS background permissions and progress recovery");
       return;
     }
-    await click("文件共享");
+    await click("文件管理");
+    await tab("文件共享");
     if (phase === "create") {
       await page.getByRole("switch", { name: "Samba 服务" }).press("Space");
       await dialog.getByText(/wsdd2/).waitFor();
@@ -86,26 +107,31 @@ async function main() {
           r.url().endsWith("/components") && r.request().method() === "POST",
         { timeout: 235000 },
       );
+      const refreshed = page.waitForResponse(
+        (r) => r.url().endsWith("/shares") && r.request().method() === "GET",
+        { timeout: 235000 },
+      );
       await click("确认安装");
       await installed;
+      await refreshed;
       await dialog.waitFor({ state: "hidden", timeout: 235000 });
+      await page.waitForLoadState("networkidle");
       let requests = 0;
       page.on("request", (r) => {
         if (r.url().endsWith("/shares")) requests++;
       });
-      await tab("用户");
-      await tab("共享目录");
-      await tab("用户");
+      await page.getByText("共享用户", { exact: true }).waitFor();
+      await page.getByText("共享目录", { exact: true }).waitFor();
       await page.waitForTimeout(200);
       assert.equal(requests, 0);
-      console.log("PASS no requests on share tab changes");
+      console.log("PASS directory and user sections share one snapshot");
       const peer = await browser.newPage({ locale: "zh-CN" });
       await peer.goto(url);
       await peer.getByLabel("用户名").fill("test");
       await peer.locator("input[type=password]").fill(password);
       await peer.getByRole("button", { name: "登录", exact: true }).click();
-      await peer.getByRole("button", { name: "文件共享", exact: true }).click();
-      await peer.getByRole("tab", { name: "用户" }).click();
+      await peer.getByRole("button", { name: "文件管理", exact: true }).click();
+      await peer.getByRole("tab", { name: "文件共享" }).click();
       const create = peer.getByRole("button", { name: "＋ 新建用户" });
       await create.waitFor();
       // Hold a real snapshot while the first session commits a newer revision.
@@ -153,7 +179,7 @@ async function main() {
       await outsider.getByRole("button", { name: "修改密码" }).click();
       await page.locator("input[type=password]").fill(password + "2");
       await apply("应用");
-      await tab("共享目录");
+      await tab("文件共享");
       await click("＋ 新建共享");
       assert.equal(await page.getByLabel("共享名").inputValue(), "data1");
       const sub = page.getByLabel("子目录（选填）");
@@ -217,14 +243,14 @@ async function main() {
     } else if (phase === "delete") {
       await click("解除共享");
       await apply("解除共享");
-      await tab("用户");
+      await tab("文件共享");
       await page
         .locator(".mantine-Paper-root")
         .filter({ hasText: "outsider" })
         .getByRole("button", { name: "移除" })
         .click();
       await apply("移除用户");
-      await tab("共享目录");
+      await tab("文件共享");
       for (const checked of [true, false]) {
         const service = page.getByRole("switch", { name: "Samba 服务" });
         assert.equal(await service.isChecked(), checked);

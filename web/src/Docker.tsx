@@ -59,6 +59,7 @@ type Config = {
   // PRE_RELEASE_COMPAT W33: validate Alpha.1/2 bridge state. Remove before 0.1.0.
   Bridge?: boolean;
   Retry?: boolean;
+  RefreshZone?: boolean;
 };
 type Container = {
   HostPort?: string;
@@ -99,7 +100,7 @@ async function read(presets: boolean): Promise<State> {
     (v.Settings != null &&
       !Object.values(v.Settings).every(
         (x: any) =>
-          [x?.Bridge, x?.Retry].every(
+          [x?.Bridge, x?.Retry, x?.RefreshZone].every(
             (v) => v === undefined || typeof v === "boolean",
           ) &&
           [x?.Disk, x?.Cache, x?.Revision, x?.Subpath].every(
@@ -762,6 +763,11 @@ function Paths({
           t("系统盘") + available("/opt/docker/"),
           "/opt/docker/qbittorrent/incomplete",
         )}
+      {initial?.RefreshZone && (
+        <Alert color="yellow">
+          {t("重新部署将同步 NAS 时区并短暂中断服务")}
+        </Alert>
+      )}
       {initial && changed && (
         <Alert color="yellow">
           {t("重新部署会中断服务，原文件不会自动迁移")}
@@ -827,7 +833,7 @@ function Paths({
           disabled={
             disabled ||
             (createLogin && (!validUsername || !passwordOK)) ||
-            (!!initial && !initial.Retry && !changed) ||
+            (!!initial && !initial.Retry && !changed && !initial.RefreshZone) ||
             (!!initial?.Retry && changed) ||
             (q && (!valid(disk) || (!!cache && !valid(cache)))) ||
             (o && !!local && !valid(local))

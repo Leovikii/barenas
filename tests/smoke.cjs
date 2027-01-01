@@ -157,7 +157,12 @@ async function main() {
       "shares",
     ])
       assert.equal((await fetch(url + "/api/v1/" + path)).status, 401);
-    for (const path of ["update/apply", "update/check"]) {
+    for (const path of [
+      "update/apply",
+      "update/check",
+      "files",
+      "files/cancel",
+    ]) {
       const res = await fetch(url + "/api/v1/" + path, {
         method: "POST",
         headers: { Origin: url },
@@ -274,6 +279,11 @@ async function main() {
     await page.getByText("创建并登录").click();
     await page.getByText("初始化清单").waitFor();
     assert(page.url().endsWith("#overview"));
+    if (process.env.FILES_ONLY) {
+      await require("./files.cjs")(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
     await page.getByRole("checkbox", { name: "Docker" }).check();
     await page.reload();
     await page.getByText("初始化清单").waitFor();
@@ -621,11 +631,9 @@ async function main() {
         await client.locator(".mantine-Popover-dropdown:visible").count(),
         0,
       );
-      assert(
-        await client
-          .getByRole("checkbox", { name: "Docker", exact: true })
-          .isDisabled(),
-      );
+      await client
+        .getByRole("checkbox", { name: "Docker", exact: true, disabled: true })
+        .waitFor();
     }
     for (const [client, refresh, label] of clients) {
       await progress(client, false);
@@ -798,13 +806,7 @@ async function main() {
     console.log(
       "PASS two clients recover install progress without resubmitting",
     );
-    for (const title of [
-      "Storage",
-      "File sharing",
-      "Docker",
-      "Power",
-      "Settings",
-    ]) {
+    for (const title of ["Storage", "Files", "Docker", "Power", "Settings"]) {
       await en.getByRole("button", { name: "Open navigation" }).click();
       await en
         .getByRole("dialog")
@@ -1030,6 +1032,13 @@ async function main() {
       await page.setViewportSize({ width, height: 820 });
       for (const lang of ["zh-CN", "en"]) {
         await page.locator("#language").selectOption(lang);
+        assert.equal(
+          await zoneCard.locator(".zone > div:first-child > *").count(),
+          2,
+        );
+        await page.screenshot({
+          path: "build/a6-zone-" + lang + "-" + width + ".png",
+        });
         if (width === 1280) await visual("general-" + lang, zoneCard);
         assert.deepEqual(
           await zoneCard
@@ -1317,7 +1326,7 @@ async function main() {
     const names = [
       "总览",
       "存储管理",
-      "文件共享",
+      "文件管理",
       "Docker",
       "电源管理",
       "系统设置",
@@ -1410,7 +1419,7 @@ async function main() {
           else await t.press("Enter");
           assert.equal(await t.getAttribute("aria-selected"), "true");
         }
-        if (sections.length && name === "文件共享") {
+        if (sections.length && name === "文件管理") {
           const active = sections.at(-1);
           await active.hover();
           await page.waitForTimeout(260);
@@ -2429,6 +2438,24 @@ async function main() {
         .count(),
       0,
     );
+    for (const [key, label] of [
+      ["qbittorrent", "qBittorrent"],
+      ["openlist", "OpenList"],
+    ]) {
+      fixture.Settings[key].RefreshZone = true;
+      await button("刷新").click();
+      await page
+        .locator(".preset")
+        .filter({ hasText: label })
+        .getByRole("button", { name: "编辑" })
+        .click();
+      await page.getByText("重新部署将同步 NAS 时区并短暂中断服务").waitFor();
+      assert(await button("重新部署").isEnabled());
+      await button("取消").click();
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
+      fixture.Settings[key].RefreshZone = false;
+    }
+    await button("刷新").click();
     const expected = "http://" + new URL(page.url()).hostname + ":18080/";
     assert.equal(await open.getAttribute("href"), expected);
     assert.equal(await page.locator("table a").count(), 0);
@@ -2677,7 +2704,7 @@ async function main() {
     await button("Show setup checklist").click();
     await page.getByText("Setup checklist", { exact: true }).waitFor();
     assert(await page.getByRole("checkbox", { name: "Docker" }).isChecked());
-    for (const name of ["Docker", "Power", "Storage", "File sharing"]) {
+    for (const name of ["Docker", "Power", "Storage", "Sharing"]) {
       const item = page.getByRole("checkbox", { name, checked: true });
       await item.waitFor();
       assert(await item.isDisabled());
@@ -2686,7 +2713,7 @@ async function main() {
     sharing = false;
     await button("Refresh").click();
     const stopped = page.getByRole("checkbox", {
-      name: "File sharing",
+      name: "Sharing",
       checked: false,
     });
     await stopped.waitFor();
@@ -2729,10 +2756,15 @@ async function main() {
         ? route.fulfill({ status: 503, json: { error: "保存失败" } })
         : route.fulfill({ status: 204 });
     });
-    await visit("File sharing");
+    await visit("Files");
+    await tab("Sharing").click();
     await button("Go to create user").click();
-    await page.waitForURL("**/#shares/users");
-    await tab("Shares").click();
+    await page
+      .getByRole("dialog")
+      .getByLabel("Username", { exact: true })
+      .waitFor();
+    await button("Cancel").click();
+    await tab("Sharing").click();
     assert.equal(
       await button("＋ New share").getAttribute("data-variant"),
       "light",
@@ -2756,9 +2788,13 @@ async function main() {
           .click();
         await button("Discard changes and leave").click();
       }
-      await page.waitForURL("**/#shares/users");
+      await page
+        .getByRole("dialog")
+        .getByLabel("Username", { exact: true })
+        .waitFor();
+      await button("Cancel").click();
       await guideDialog.waitFor({ state: "hidden" });
-      await tab("Shares").click();
+      await tab("Sharing").click();
     }
     await page.setViewportSize({ width: 375, height: 760 });
     for (const width of [375, 1280]) {
@@ -2767,9 +2803,9 @@ async function main() {
         ["Users", "＋ New user"],
         ["Shares", "＋ New share"],
       ]) {
-        await tab(section).click();
+        await tab("Sharing").click();
         const create = page
-          .getByRole("tabpanel", { name: section })
+          .getByRole("tabpanel", { name: "Sharing" })
           .getByRole("button", { name: action });
         await create.waitFor();
         if (width === 1280) {
@@ -2916,7 +2952,7 @@ async function main() {
     await selectSpace("/srv/media");
     assert.equal(await editor.getByLabel("Share name").inputValue(), "custom");
     await button("Cancel").click();
-    await tab("Users").click();
+    await tab("Sharing").click();
     await bilingual("user", page.locator(".user-row").first().locator(".."));
     await button("＋ New user").click();
     await editor.getByLabel("Username").fill("alice");
@@ -2945,7 +2981,7 @@ async function main() {
         },
       }),
     );
-    await tab("Shares").click();
+    await tab("Sharing").click();
     await button("Refresh").click();
     await button("Go to physical disks").click();
     await page.waitForURL("**/#storage/disks");

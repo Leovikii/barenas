@@ -41,6 +41,8 @@ type Server struct {
 	plans           map[string]preview
 	storageRevision uint64
 	task            taskState
+	cancelTransfer  context.CancelFunc
+	capacity        []monitor.Volume
 	installation    native.Installation
 
 	services      func() monitor.Services
@@ -186,7 +188,16 @@ func (s *Server) serviceSummary(read func(context.Context) monitor.Services) mon
 	if s.services == nil || !time.Now().Before(s.servicesUntil) {
 		s.servicesUntil = time.Now().Add(10 * time.Second)
 		// One browser disconnecting must not cancel the shared, time-limited read.
-		s.services = sync.OnceValue(func() monitor.Services { return read(context.Background()) })
+		revision := s.storageRevision
+		s.services = sync.OnceValue(func() monitor.Services {
+			summary := read(context.Background())
+			s.mu.Lock()
+			if s.storageRevision == revision {
+				s.capacity = summary.Volumes
+			}
+			s.mu.Unlock()
+			return summary
+		})
 	}
 	get := s.services
 	s.mu.Unlock()
@@ -255,6 +266,8 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /components", s.components)
 	mux.HandleFunc("POST /components", s.components)
 	mux.HandleFunc("POST /storage", s.volume)
+	mux.HandleFunc("POST /files", s.filesRequest)
+	mux.HandleFunc("POST /files/cancel", s.cancelFiles)
 	mux.HandleFunc("POST /storage/permissions", s.permissions)
 	mux.HandleFunc("POST /storage/preview", s.volume)
 	mux.HandleFunc("POST /storage/apply", s.volume)

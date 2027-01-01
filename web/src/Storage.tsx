@@ -1289,7 +1289,7 @@ function VolumeEditor({
                 rightSection={<IconArrowRight size={15} />}
                 onClick={() => {
                   cancel();
-                  navigate("shares");
+                  navigate("shares", "dirs");
                 }}
               >
                 {t("前往文件共享")}

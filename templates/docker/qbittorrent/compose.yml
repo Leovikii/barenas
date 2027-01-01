@@ -2,11 +2,13 @@ services:
   qbittorrent:
     image: lscr.io/linuxserver/qbittorrent:latest
     environment:
+      TZ: ${TZ:?Select the NAS time zone}
       PUID: "911"
       PGID: "100"
       UMASK: "002"
       DOCKER_MODS: ghcr.io/vuetorrent/vuetorrent-lsio-mod:latest
     restart: unless-stopped
+    stop_grace_period: 30s
     network_mode: host
     volumes:
       - type: bind

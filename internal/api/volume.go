@@ -112,6 +112,7 @@ func (s *Server) notifyStorage() {
 	s.mu.Lock()
 	s.storageRevision++
 	s.services = nil
+	s.capacity = nil
 	s.notify()
 	s.mu.Unlock()
 }

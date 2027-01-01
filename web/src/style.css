@@ -960,3 +960,59 @@ header .system-power .mantine-Button-label {
   background: #f5c2e724;
   color: var(--pink);
 }
+.browse {
+  overflow-wrap: anywhere;
+}
+.volume-button {
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+}
+.volume-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.volume-button:enabled:hover,
+.volume-button:focus-visible {
+  outline: 2px solid var(--pink);
+}
+.file-path {
+  min-width: 0;
+  flex: 1 1 16rem;
+}
+.file-path .mantine-Breadcrumbs-root {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.file-path .mantine-Breadcrumbs-breadcrumb {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.file-row {
+  min-height: 44px;
+  border-top: 1px solid var(--edge);
+}
+.file-row svg,
+.file-path .mantine-ActionIcon-root {
+  flex-shrink: 0;
+}
+.file-link {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  width: 100%;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}
+.file-link svg,
+.file-link:hover {
+  color: var(--pink);
+}
+@media (max-width: 520px) {
+  .file-tools {
+    gap: 5px;
+  }
+  .file-tools .mantine-Button-root {
+    padding-inline: 6px;
+  }
+}

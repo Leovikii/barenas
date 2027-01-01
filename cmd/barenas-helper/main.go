@@ -38,6 +38,7 @@ func main() {
 		System      *string
 		Power       *power.Request
 		Operation   *storage.Operation
+		Files       *storage.Files
 		Permissions *storage.Permissions
 		UPS         *ups.Request
 		Samba       *samba.Request
@@ -55,7 +56,8 @@ func main() {
 	if request.Components != nil || request.SelfUpdate != nil {
 		timeout = 600 * time.Second
 	}
-	if request.Permissions != nil {
+	transfer := request.Files != nil && (request.Files.Action == "move" || request.Files.Action == "copy")
+	if request.Permissions != nil || transfer {
 		timeout = 24 * time.Hour
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -110,7 +112,11 @@ func main() {
 		})
 	} else if request.Samba != nil {
 		result = samba.Handle(ctx, *request.Samba)
-	} else if request.Permissions != nil {
+	} else if request.Files != nil && !transfer {
+		listing := request.Files.Browse(ctx)
+		request.Files.Audit(start, listing.Error)
+		result = listing
+	} else if request.Permissions != nil || transfer {
 		if path := os.Getenv("NOTIFY_SOCKET"); path != "" {
 			conn, err := net.DialTimeout("unixgram", path, time.Second)
 			if err != nil {
@@ -121,6 +127,20 @@ func main() {
 			if err != nil {
 				os.Exit(1)
 			}
+		}
+		if transfer {
+			go func() { var b [1]byte; os.Stdin.Read(b[:]); cancel() }()
+			enc := json.NewEncoder(os.Stdout)
+			last := request.Files.Transfer(ctx, func(p storage.TransferProgress) {
+				if enc.Encode(p) != nil {
+					cancel()
+				}
+			})
+			request.Files.Audit(start, last.Error)
+			if enc.Encode(last) != nil {
+				os.Exit(1)
+			}
+			return
 		}
 		var last storage.Progress
 		enc := json.NewEncoder(os.Stdout)

@@ -1,10 +1,20 @@
-# BareNAS 0.1.0-alpha.5 开发台账
+# BareNAS 0.1.0-alpha.6 开发台账
 
-[开发计划](plan.md) · [Alpha.5 问题与计划](alpha.5.md) · [Alpha.4 问题与验证](alpha.4.md) · [Alpha.3 问题与计划](alpha.3.md) · [Alpha.2 问题与验证](alpha.2.md) · [Alpha.1 实施与验证](alpha.1.md) · [实机清单](hardware.md) · [开发阶段记录](dev.md)
+[开发计划](plan.md) · [Alpha.6 问题与计划](alpha.6.md) · [Alpha.5 问题与验证](alpha.5.md) · [Alpha.4 问题与验证](alpha.4.md) · [Alpha.3 问题与计划](alpha.3.md) · [Alpha.2 问题与验证](alpha.2.md) · [Alpha.1 实施与验证](alpha.1.md) · [实机清单](hardware.md) · [开发阶段记录](dev.md)
+
+## Alpha.6 问题确认与计划
+
+2027-01-01 进入问题确认与计划阶段，基线与已发布版本为 `0.1.0-alpha.5`。以下任务已通过候选包验收，见[验收记录](alpha.6.md#候选包验收)。
+
+| 编号 | 范围 | 状态 | 依据与定稿方案 |
+| --- | --- | --- | --- |
+| W47 | A9、A11 内置 Docker 预设注入宿主机时区 `TZ` 与 qBittorrent 优雅停机时长 | 候选包验证通过 | [W47](alpha.6.md#w47-内置-docker-预设注入宿主机时区-tz-与-qbittorrent-优雅停机时长) 四个内置预设在部署与重部署时自动读取宿主机当前 IANA 时区写入 `TZ`，qBittorrent 补齐 `stop_grace_period: 30s`；后续改宿主机时区不静默重启已运行容器；兼容识别 Alpha.5 无 `TZ` 模板（标 `PRE_RELEASE_COMPAT W47`）。PeerBanHelper 按 Java 时区验收，见[记录](alpha.6.md#候选包验收)。 |
+| W48 | A7 精简常规设置「时区」行冗余说明 | 候选包验证通过 | [W48](alpha.6.md#w48-精简常规设置时区行冗余说明) 移除常规设置「时区」行下多余的第三行说明 `开关机计划按 NAS 时区执行` 及英文译文，保持两行对齐节奏。 |
+| W49 | A6、A7、A8、A9、A11 升级「文件管理」与原生后台文件浏览迁移 | 候选包验证通过 | [W49](alpha.6.md#w49-升级文件共享为文件管理并新增原生后台文件浏览与迁移) 侧栏「文件共享」升级为「文件管理」并设 `文件浏览`、`文件共享` 两标签（原共享目录与用户合并入 `文件共享`）；`文件浏览` 采用磁盘卡片首页（零唤醒）+ 统一地址栏 + 吸底浮动栏（移动/复制/新建文件夹），同名目录合并，覆盖同名文件默认关闭，后台以原生 `renameat2`/`rsync` 执行并接入顶栏活跃任务胶囊（进度、速率、取消、防关机、拒绝合并池与成员盘互迁）。 |
 
 ## Alpha.5 开发与验收
 
-2026-12-31 进入问题确认与计划阶段，基线与已发布版本为 `0.1.0-alpha.4`。2027-01-01 完成 [Alpha.5 候选包验收](alpha.5.md#候选包验收)，未发布。
+2027-01-01 已关闭开发阶段，已发布版本为 `0.1.0-alpha.5`，见[Alpha.5 候选包验收](alpha.5.md#候选包验收)。
 
 | 编号 | 范围 | 状态 | 依据与定稿方案 |
 | --- | --- | --- | --- |
@@ -43,6 +53,7 @@
 以下三组 `PRE_RELEASE_COMPAT` 均须在 0.1.0 正式版前移除。除非用户明确要求保留，清单未核销不得发布正式版。清理仅涉及 BareNAS 代码，不改写或删除用户项目。
 
 - [ ] **W28**　移除 [旧身份识别](../../internal/docker/redeploy.go) 和[对应样例](../../internal/docker/compose_test.go)。范围为 Alpha.1 未显式指定身份的 OpenList、qBittorrent 模板。保留拒绝未知身份的测试。
+- [ ] **W47**　正式版前移除 Alpha.5 及更早版本无 TZ、qBittorrent 无停机宽限的模板识别与测试，保留按实际时区重新部署。
 - [ ] **W33**　移除 Alpha.1/2 qBittorrent 与 PeerBanHelper 的旧桥接模板识别、`Bridge` 字段、旧端口识别、切换确认与译文。同步清理 [Go 测试](../../internal/docker/compose_test.go)、[浏览器样例](../../tests/smoke.cjs)和[迁移测试](../../tests/docker_errors.py)。保留 Dockge、OpenList 的原生桥接、Host 监听核验、手动重试和常规失败回滚。
 - [ ] **W43**　正式版前移除 [Samba](../../internal/samba/config.go) 对未含受管 Keepalive 段的 Alpha.3 共享配置的兼容及[升级样例](../../internal/samba/config_test.go)。同时移除 [postinst](../../packaging/debian/postinst) 为 Alpha.3 策略服务补日志标识的升级逻辑及[虚拟机用例](../../tests/debian.py)，保留新建单元的日志标识。保留外部 socket options 和未知配置拒写测试，不删除用户共享。实机两项迁移已核实，移除后仍须复测新装及已迁移配置接管。
 - [ ] **发布复核**　按[开发计划](plan.md#正式版发布前兼容逻辑清理)检查未标记分支，复测全新安装和原生项目接管，确认未知配置拒绝写入。执行 `sh tests/compat.sh`，并以正式版本号运行打包流程验证零残留。

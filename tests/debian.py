@@ -266,6 +266,14 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                 send("""mkdir /srv/data2; echo UUID=$(blkid -s UUID -o value "$dev") /srv/data2 ext4 defaults,nofail,nodev,nosuid 0 0 >>/etc/fstab; systemctl daemon-reload; systemctl start srv-data2.mount; mountpoint /srv/data2""")
                 send("test $(blockdev --getsize64 /dev/vdh) = 6442450944; mkfs.ext4 -q /dev/vdh; mkdir /var/lib/containerd; echo UUID=$(blkid -s UUID -o value /dev/vdh) /var/lib/containerd ext4 defaults 0 0 >>/etc/fstab; systemctl daemon-reload; mount /var/lib/containerd; echo images-ready-ok")
                 wait(b"images-ready-ok")
+            if samba_only and os.environ.get("VM_FILES"):
+                from guest_api import connect
+                api,guest=connect(send,wait,passwd,"files",setup=True)
+                guest('dev=/dev/disk/by-id/wwn-0x5000000000000002; test "$(lsblk -dn -o WWN "$dev")" = 0x5000000000000002; mkfs.ext4 -q "$dev"; udevadm settle')
+                guest("mkdir /srv/data2; echo UUID=$(blkid -s UUID -o value $dev) /srv/data2 ext4 defaults,nofail,nodev,nosuid 0 0 >>/etc/fstab; systemctl daemon-reload; systemctl start srv-data2.mount")
+                from files import verify
+                verify(api,guest,ui)
+                sys.exit(0)
             if samba_only:
                 send("useradd -m -s /bin/bash writer; getent passwd writer >/root/writer-entry")
             if presets:
@@ -290,7 +298,14 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                 guest(r"""test "$(stat -c %G:%a "$node")" = nut:664; sha256sum -c /run/nut-before""")
                 print("PASS USB permission refusal, targeted udev repair and NUT rollback",usb_test,flush=True)
                 sys.exit(0)
-            ui("create")
+            if presets and os.environ.get("VM_ZONE"):
+                from guest_api import connect
+                api,guest=connect(send,wait,passwd,"docker",setup=True)
+                catalog=api(path="components")
+                api(dict(Packages=catalog["Features"]["docker"],DockerSource=catalog["DockerSource"]),"components")
+                guest("chmod 2775 /srv/data1/Anime; timedatectl set-timezone Asia/Shanghai")
+            else:
+                ui("create")
             if presets:
                 for dev in (("vde",) if os.environ.get("VM_OPENLIST") else ("vdd",) if os.environ.get("VM_QBIT") else ("vdd","vde","vdf","vdg")):
                     send(f"docker load -q -i /dev/{dev}; echo loaded-ok")
@@ -300,6 +315,33 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                 # Only the isolated guest forces local images. Delegate to its real Compose plugin.
                 send("""mkdir -p /usr/local/lib/docker/cli-plugins; plugin=/usr/local/lib/docker/cli-plugins/docker-compose; printf '%s\\n' '#!/bin/sh' 'case "$*" in *"/opt/docker/qbittorrent/compose.yml up -d --wait") test -f /opt/docker/qbittorrent/modcache/vuetorrent.vuetorrent-lsio-mod.latest.tar.xz || cp /opt/vue.tar.gz /opt/docker/qbittorrent/modcache/vuetorrent.vuetorrent-lsio-mod.latest.tar.xz;; esac' 'case "$*" in *" up -d --wait") set -- "$@" --pull never;; esac' 'exec /usr/libexec/docker/cli-plugins/docker-compose "$@"' >"$plugin"; chmod +x "$plugin"; echo plugin-ok""")
                 wait(b"plugin-ok")
+                if os.environ.get("VM_ZONE"):
+                    apps=["dockge","openlist","qbittorrent","peerbanhelper"]
+                    for app in apps:
+                        req=dict(Action="deploy",Template=app)
+                        if app=="qbittorrent":
+                            req.update(Disk="/srv/data1",Credentials=dict(Username="operator",Password="Qb!"+passwd))
+                        api(req)
+                        guest(f"cd /opt/docker/{app}; id=$(docker compose ps -q); docker inspect -f '{{{{.State.StartedAt}}}}' $id >/tmp/{app}.start; docker exec $id printenv TZ | grep -qx Asia/Shanghai; docker exec $id date +%z")
+                        if app=="peerbanhelper":
+                            guest("""echo 'class ZoneCheck { public static void main(String[] args) {System.out.println(java.time.ZonedDateTime.now());} }' | docker exec -i "$id" sh -c 'cat >/tmp/ZoneCheck.java; java /tmp/ZoneCheck.java' | tee /tmp/java-clock | grep -F '+08:00[Asia/Shanghai]'""")
+                        else:
+                            guest("docker exec $id date +%z | grep -qx +0800")
+                        print("PASS local time",app,flush=True)
+                    api(dict(From="Asia/Shanghai",To="Europe/Berlin"),"timezone")
+                    for app in apps:
+                        guest(f"cd /opt/docker/{app}; id=$(docker compose ps -q); docker inspect -f '{{{{.State.StartedAt}}}}' $id | cmp - /tmp/{app}.start; docker exec $id printenv TZ | grep -qx Asia/Shanghai")
+                    for app in ["openlist","qbittorrent"]:
+                        if app=="openlist":
+                            # PRE_RELEASE_COMPAT W47: recover the Alpha.5 template. Remove before 0.1.0.
+                            guest("sed -i '/^      TZ: /d' /opt/docker/openlist/compose.yml")
+                        before=api(path="docker?presets")["Settings"][app]
+                        assert before["RefreshZone"]
+                        api(dict(Action="redeploy",Template=app,Revision=before["Revision"],Disk=before["Disk"]))
+                        guest(f"cd /opt/docker/{app}; id=$(docker compose ps -q); docker exec $id printenv TZ | grep -qx Europe/Berlin; test $(docker exec $id date +%z) = $(date +%z)")
+                        assert not api(path="docker?presets")["Settings"][app]["RefreshZone"]
+                    print("PASS no silent restarts and explicit zone refresh",flush=True)
+                    sys.exit(0)
                 if os.environ.get("VM_OPENLIST"):
                     from guest_api import connect
                     api,guest=connect(send,wait,passwd,"docker")
@@ -526,9 +568,9 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             guest("test $(stat -c %a:%u:%g /srv/data1/legacy) = 2770:12345:100; test $(stat -c %a:%u:%g /srv/data1/legacy/item) = 660:12345:100; test $(stat -c %a /srv/data1/legacy/nested) = 700; umount /srv/data1/legacy/nested; grep -qx original /srv/data1/legacy/item")
             guest("smbclient //127.0.0.1/media -U co-writer -c 'put /etc/hostname legacy/item'; cmp /etc/hostname /srv/data1/legacy/item")
             print("PASS migrated owner, subfolder, nested mount, symlink and SMB write",flush=True)
-            guest("mkdir /srv/data1/batch; (cd /srv/data1/batch && seq 20000 | xargs -n 500 touch)")
+            guest("mkdir /srv/data1/batch; (cd /srv/data1/batch && seq 40000 | xargs -n 500 touch)")
             ui("align")
-            guest("test $(stat -c %g /srv/data1/batch/20000) = 100")
+            guest("test $(stat -c %g /srv/data1/batch/40000) = 100")
             guest("""testparm -s --parameter-name="socket options" 2>/dev/null | grep -q "TCP_KEEPIDLE=300 TCP_KEEPINTVL=60 TCP_KEEPCNT=3"; journalctl -u barenas -b --no-pager | grep "storage permissions" >/tmp/permission-summary; grep -q "scope=subdirectory .*processed=4 changed=2 skipped=2 failed=false.*link_or_mount:2" /tmp/permission-summary; grep -q "scope=volume " /tmp/permission-summary; ! grep -q legacy /tmp/permission-summary || exit 1""")
             print("PASS Samba keepalive and permission audit scopes",flush=True)
             # Keep the second group absent in the offline guest repository.

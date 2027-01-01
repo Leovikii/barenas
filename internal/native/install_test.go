@@ -15,7 +15,7 @@ func TestIdleGroup(t *testing.T) {
 
 func TestShareFeatures(t *testing.T) {
 	f := catalog("").Features
-	if len(f["shares"]) != 2 || f["shares"][0] != "samba" || f["shares"][1] != "wsdd2" || f["discovery"] != nil || f["samba"] != nil {
+	if !slices.Equal(f["shares"], []string{"samba", "wsdd2", "rsync"}) || !slices.Equal(f["samba"], []string{"samba", "wsdd2"}) || !slices.Equal(f["transfer"], []string{"rsync"}) {
 		t.Fatal(f)
 	}
 }

@@ -17,13 +17,16 @@ assert {d.name for d in root.iterdir() if d.is_dir()} == set(expected)
 for name, paths in expected.items():
     directory = root / name
     command = cli + ["-f", str(directory / "compose.yml"), "config"]
-    env = dict(os.environ, DOWNLOADS_PATH="/srv/volume/Downloads")
+    env = dict(os.environ, TZ="Asia/Shanghai", DOWNLOADS_PATH="/srv/volume/Downloads")
     if name == "qbittorrent":
         assert subprocess.run(command + ["-q"], env=dict(env, DOWNLOADS_PATH=""), stderr=subprocess.DEVNULL).returncode != 0
     subprocess.run(command + ["-q"], check=True, env=env)
     model = json.loads(subprocess.check_output(command + ["--format", "json"], env=env))
     assert list(model["services"]) == [name]
     service = model["services"][name]
+    assert service["environment"]["TZ"] == "Asia/Shanghai"
+    if name == "qbittorrent":
+        assert service["stop_grace_period"] == "30s"
     if name in ("qbittorrent", "peerbanhelper"):
         assert service["network_mode"] == "host" and not service.get("ports") and not service.get("networks")
     else:

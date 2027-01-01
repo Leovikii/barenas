@@ -14,7 +14,8 @@ type Target struct {
 	Source string `json:"source"`
 }
 
-func Targets(ctx context.Context) ([]Target, error) {
+func Targets(ctx context.Context) ([]Target, error) { return targets(ctx, false) }
+func targets(ctx context.Context, files bool) ([]Target, error) {
 	data, err := os.ReadFile("/etc/fstab")
 	if err != nil {
 		return nil, err
@@ -26,7 +27,7 @@ func Targets(ctx context.Context) ([]Target, error) {
 	}
 	targets := []Target{}
 	for _, d := range devices {
-		if len(d.Mounts) == 0 {
+		if len(d.Mounts) == 0 || files && !dataDevice(d, devices) {
 			continue
 		}
 		v := Volume{Action: "unmount", Name: d.Name, ID: d.UUID, Size: d.Size, FS: d.FileSystem, Target: d.Mounts[0]}

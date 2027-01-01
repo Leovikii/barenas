@@ -3,6 +3,7 @@ package docker
 import (
 	"barenas/internal/monitor"
 	"barenas/internal/native"
+	"barenas/internal/power"
 	"barenas/internal/storage"
 	"context"
 	_ "embed"
@@ -139,6 +140,11 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 			}
 		}
 		s.Presets = map[string]string{}
+		var hostZone string
+		if r.Action == "presets" {
+			tz, _ := power.Timezone(ctx)
+			hostZone = tz.Zone
+		}
 		for _, name := range names {
 			if r.Action == "list" {
 				if containerStatus(name, s.Containers) != "deployed" {
@@ -181,6 +187,7 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 				}
 			}
 			if r.Action == "presets" && settings.Revision != "" && (name == "qbittorrent" || name == "openlist") && old.matchesMounts(ctx, s.Containers) {
+				settings.RefreshZone = hostZone != "" && hostZone != settings.zone
 				if s.Settings == nil {
 					s.Settings = map[string]Settings{}
 				}
@@ -233,7 +240,20 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 	if err := checkUser(appUID[r.Template]); err != nil {
 		return err
 	}
-	y, e := preset(r, targets)
+	var y string
+	if r.Action == "deploy" && !vacant(r.Template) {
+		_, s, ok := current(r.Template)
+		if !ok {
+			return conflict
+		}
+		y, e = storedPreset(r, targets, s.zone)
+	} else {
+		tz, reason := power.Timezone(ctx)
+		if reason != "" {
+			return errors.New(reason)
+		}
+		y, e = preset(r, targets, tz.Zone)
+	}
 	if e != nil {
 		return e
 	}
@@ -282,7 +302,7 @@ func status(name string, items []Item) string {
 	}
 	if !vacant(name) {
 		if p, s, ok := current(name); ok && s.Revision != "" {
-			if y, e := preset(Request{Template: name, Disk: s.Disk, Cache: s.Cache, Subpath: s.Subpath}, []storage.Target{{Path: s.Disk}, {Path: s.Cache}}); e == nil && y == p.yaml {
+			if y, e := storedPreset(Request{Template: name, Disk: s.Disk, Cache: s.Cache, Subpath: s.Subpath}, []storage.Target{{Path: s.Disk}, {Path: s.Cache}}, s.zone); e == nil && y == p.yaml {
 				return "retry"
 			}
 		}

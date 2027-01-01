@@ -11,6 +11,12 @@ def connect(send, wait, password, default, *, setup=False):
     origin = "http://127.0.0.1"
 
     def api(payload=None, path=default, expected="", disconnect_after=None):
+        if path == "events":
+            with client.open(origin + "/api/v1/events", timeout=10) as stream:
+                for line in stream:
+                    if line.strip()==b"event: task.progress":
+                        return json.loads(next(stream).removeprefix(b"data: "))
+            raise AssertionError("Missing task state")
         req = Request(origin + "/api/v1/" + path,
                       data=json.dumps(payload).encode() if payload else None,
                       headers={"Content-Type": "application/json", "Origin": origin})

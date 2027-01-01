@@ -1,7 +1,8 @@
 import { Button, Group, Popover, Stack, Text, Loader } from "@mantine/core";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { queries, Failure } from "./api";
+import { size } from "./size";
+import { call, queries, Failure } from "./api";
 import { notify } from "./feedback";
 import type { Navigate } from "./main";
 import { useLocale } from "./locale";
@@ -9,6 +10,7 @@ import type { Target } from "./spaces";
 
 type Task = {
   ID: number;
+  Rate?: number;
   Kind: string;
   Target: string;
   Stage: string;
@@ -103,6 +105,8 @@ export function taskEvent(event: MessageEvent) {
       (x) => typeof x === "string",
     ) ||
     typeof next.Running !== "boolean" ||
+    ((next.Kind === "move" || next.Kind === "copy") &&
+      (!Number.isFinite(next.Rate) || next.Index > 100)) ||
     next.Partial > next.Skipped ||
     ![
       next.ID,
@@ -126,6 +130,20 @@ export function taskEvent(event: MessageEvent) {
     prev.Kind === next.Kind &&
     (prev.ID === 0 || prev.ID === next.ID)
   ) {
+    if (next.Kind === "move" || next.Kind === "copy") {
+      void queries.invalidateQueries({ queryKey: ["storage", "files"] });
+      if (!next.Error) {
+        const en = document.documentElement.lang === "en";
+        notify(
+          next.Skipped
+            ? (en ? "Transfer complete. Skipped " : "传输完成，已跳过 ") +
+                next.Skipped
+            : "传输完成",
+          next.Skipped ? "yellow" : "green",
+        );
+        return;
+      }
+    }
     if (next.Error) window.dispatchEvent(new Event("barenas:task"));
     else
       notify(
@@ -170,8 +188,10 @@ export function TaskMenu({
   if (!task || (!task.Running && (!task.Error || dismissed === task.ID)))
     return null;
   const { Kind, Index, Total, Stage, Target } = task;
-  const title =
-    Kind === "permissions"
+  const transferring = Kind === "move" || Kind === "copy";
+  const title = transferring
+    ? t(Kind === "move" ? "移动" : "复制") + " " + Index + "%"
+    : Kind === "permissions"
       ? task.Error
         ? t("统一权限")
         : t("已检查") + " " + Index.toLocaleString(locale)
@@ -180,8 +200,11 @@ export function TaskMenu({
         : Kind === "update"
           ? t("更新") + " " + Target
           : t("安装组件") + (Total ? " " + Index + "/" + Total : "");
-  const detail =
-    Kind === "update"
+  const detail = transferring
+    ? size(task.Rate ?? 0) +
+      "/s" +
+      (task.Skipped ? "  " + t("已跳过") + " " + task.Skipped : "")
+    : Kind === "update"
       ? t(
           Stage === "install"
             ? "正在更新并重启服务…"
@@ -195,7 +218,7 @@ export function TaskMenu({
               {
                 docker: "Docker",
                 power: "电源管理",
-                shares: "文件共享",
+                shares: "文件管理",
                 storage: "存储管理",
                 update: "正在更新软件包索引",
               } as Record<string, string>
@@ -251,6 +274,20 @@ export function TaskMenu({
             <Text size="sm" c={task.Error ? "red" : undefined}>
               {task.Error ? msg(task.Error) : detail}
             </Text>
+          )}
+          {transferring && task.Running && (
+            <Button
+              color="red"
+              variant="light"
+              disabled={!task.ID}
+              onClick={() =>
+                void call("files/cancel", "POST", { ID: task.ID }, true).catch(
+                  (e) => notify(e.message, "red"),
+                )
+              }
+            >
+              {t("取消任务")}
+            </Button>
           )}
           {task.Error && (
             <>
