@@ -357,7 +357,7 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
               <PresetNumber
                 kind="Shutdown"
                 disabled={disabled || !enabled}
-                label={t("连续空闲（分钟）")}
+                label={t("连续空闲")}
                 inputLabel={t("自定义") + " " + t("连续空闲（分钟）")}
                 value={plan.Idle}
                 onChange={(Idle) => adjust({ Idle })}
@@ -365,7 +365,7 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
               <PresetNumber
                 kind="Interval"
                 disabled={disabled || !enabled}
-                label={t("检查间隔（分钟）")}
+                label={t("检查间隔")}
                 inputLabel={t("自定义") + " " + t("检查间隔（分钟）")}
                 value={plan.Interval}
                 onChange={(Interval) => adjust({ Interval })}

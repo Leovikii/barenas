@@ -1,4 +1,5 @@
-import { ActionIcon, Group, NumberInput, Select } from "@mantine/core";
+import { ActionIcon, Group, NumberInput, Select, Text } from "@mantine/core";
+import { IconChevronDown } from "@tabler/icons-react";
 import { useState } from "react";
 import { useLocale } from "./locale";
 
@@ -56,20 +57,32 @@ export function PresetNumber({
   if (manual && !choosing)
     return (
       <NumberInput
-        label={inputLabel}
+        label={label}
+        aria-label={inputLabel}
         hideControls
         autoFocus={custom}
-        rightSectionWidth={82}
+        rightSectionWidth={74}
+        rightSectionPointerEvents="all"
         rightSection={
-          <Group gap={4} wrap="nowrap">
-            <small>{unit}</small>
+          <Group
+            gap={4}
+            align="center"
+            justify="end"
+            w="100%"
+            pr={4}
+            wrap="nowrap"
+          >
+            <Text size="xs" c="dimmed">
+              {unit}
+            </Text>
             <ActionIcon
               aria-label={t("选择预设")}
               variant="subtle"
+              c="dimmed"
               disabled={disabled}
               onClick={() => choose(true)}
             >
-              ▾
+              <IconChevronDown size={15} />
             </ActionIcon>
           </Group>
         }

@@ -53,7 +53,7 @@ func TestPresets(t *testing.T) {
 			}
 			r.Disk = "/srv/data"
 			y, e = preset(r, targets)
-			if e != nil || !strings.Contains(y, "/srv/data/openlist/storage") {
+			if e != nil || !strings.Contains(y, "source: /srv/data\n        target: /storage\n        bind:\n          create_host_path: false") {
 				t.Fatal(y, e)
 			}
 		}
@@ -106,22 +106,27 @@ func TestDirectories(t *testing.T) {
 
 func TestDownloadPaths(t *testing.T) {
 	targets := []storage.Target{{Path: "/srv/data"}}
-	r := Request{Template: "qbittorrent", Disk: "/srv/data"}
-	for _, sub := range []string{"", "TV Show", "Movies/动画", "qbittorrent/incomplete"} {
-		r.Subpath = sub
-		y, err := preset(r, targets)
-		settings, ok := recognize(r.Template, y)
-		if err != nil || !ok || settings.Subpath != sub || settings.Disk != r.Disk {
-			t.Fatal(sub, err, settings)
+	for _, name := range []string{"qbittorrent", "openlist"} {
+		r := Request{Template: name, Disk: "/srv/data"}
+		for _, sub := range []string{"", "TV Show", "Movies/动画", "openlist/storage", "qbittorrent/incomplete"} {
+			r.Subpath = sub
+			y, err := preset(r, targets)
+			settings, ok := recognize(r.Template, y)
+			if err != nil || !ok || settings.Subpath != sub || settings.Disk != r.Disk {
+				t.Fatal(sub, err, settings)
+			}
+		}
+		for _, r.Subpath = range []string{"../etc", "/tmp", "a//b", "abc\n    privileged: true", "lost+found", "Downloads ", "a #1", "$HOME", "a/lost+found"} {
+			if _, err := preset(r, targets); err == nil {
+				t.Fatal(r)
+			}
 		}
 	}
-	for _, r.Subpath = range []string{"../etc", "/tmp", "a//b", "abc\n    privileged: true", "lost+found", "Downloads "} {
-		if _, err := preset(r, targets); err == nil {
-			t.Fatal(r)
-		}
+	r := Request{Template: "openlist", Subpath: "data"}
+	if _, err := preset(r, targets); err == nil {
+		t.Fatal("subpath without disk")
 	}
-	r.Subpath = ""
-	r.Cache = r.Disk
+	r = Request{Template: "qbittorrent", Disk: "/srv/data", Cache: "/srv/data"}
 	if _, err := preset(r, targets); err == nil {
 		t.Fatal("cache overlap")
 	}

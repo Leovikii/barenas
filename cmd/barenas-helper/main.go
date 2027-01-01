@@ -34,6 +34,7 @@ func main() {
 		Components  *native.Selection
 		SelfUpdate  *string
 		Logs        *maintenance.Request
+		Timezone    *power.ZoneChange
 		System      *string
 		Power       *power.Request
 		Operation   *storage.Operation
@@ -82,6 +83,8 @@ func main() {
 	} else if request.Logs != nil {
 		maintenance.Logs(ctx, *request.Logs, os.Stdout)
 		return
+	} else if request.Timezone != nil {
+		result = storage.Result{Error: power.SetTimezone(ctx, *request.Timezone)}
 	} else if request.System != nil {
 		action := *request.System
 		accepted := false
@@ -149,7 +152,9 @@ func main() {
 	case storage.Progress:
 		maintenance.Audit("storage", "permissions", start, v.Error)
 	case storage.Result:
-		if request.Operation != nil {
+		if request.Timezone != nil {
+			maintenance.Audit("timezone", "apply", start, v.Error)
+		} else if request.Operation != nil {
 			maintenance.Audit("storage", request.Operation.Volume.Action, start, v.Error)
 		} else if request.Components != nil {
 			maintenance.Audit("components", "install", start, v.Error)

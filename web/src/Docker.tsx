@@ -606,7 +606,7 @@ function Paths({
         download !== initial.Disk ||
         cache !== initial.Cache ||
         subpath !== initial.Subpath
-      : local !== initial.Disk
+      : local !== initial.Disk || subpath !== initial.Subpath
     : !!Password ||
       Username !== "admin" ||
       !!download ||
@@ -657,9 +657,9 @@ function Paths({
   const q = template === "qbittorrent",
     o = template === "openlist";
   const previous =
-    (initial?.Disk ?? "") +
-    (q && initial?.Subpath ? "/" + initial.Subpath : "");
-  const next = q ? disk + (subpath ? "/" + subpath : "") : local;
+    (initial?.Disk ?? "") + (initial?.Subpath ? "/" + initial.Subpath : "");
+  const suffix = subpath ? "/" + subpath : "";
+  const next = (q ? disk : local) + suffix;
   return (
     <Stack>
       {prompt}
@@ -713,9 +713,19 @@ function Paths({
           {uiPorts[template]} {q && t("BT 入站端口由 qBittorrent 管理。")}
         </Alert>
       )}
-      {q &&
-        mount(t("存储空间"), disk, setDownload, subpath ? "/" + subpath : "")}
-      {q && disk && (
+      {q && mount(t("存储空间"), disk, setDownload, suffix)}
+      {o &&
+        mount(
+          t("本地存储"),
+          local,
+          (value) => {
+            setLocal(value);
+            if (!value) setSubpath("");
+          },
+          suffix,
+          t("不挂载"),
+        )}
+      {((q && disk) || (o && local)) && (
         <TextInput
           disabled={disabled || initial?.Retry}
           label={t("子目录（选填）")}
@@ -752,8 +762,6 @@ function Paths({
           t("系统盘") + available("/opt/docker/"),
           "/opt/docker/qbittorrent/incomplete",
         )}
-      {o &&
-        mount(t("本地存储"), local, setLocal, "/openlist/storage", t("不挂载"))}
       {initial && changed && (
         <Alert color="yellow">
           {t("重新部署会中断服务，原文件不会自动迁移")}

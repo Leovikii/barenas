@@ -70,6 +70,11 @@ func TestAccount(t *testing.T) {
 		t.Fatal(e)
 	}
 	h := s.handler()
+	for _, method := range []string{"GET", "POST"} {
+		if request(h, method, "/timezone", "", nil).Code != 401 {
+			t.Fatal("public timezone")
+		}
+	}
 	if request(h, "GET", "/events", "", nil).Code != 401 {
 		t.Fatal("public events")
 	}
