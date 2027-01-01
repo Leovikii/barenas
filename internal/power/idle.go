@@ -21,6 +21,7 @@ const prefix = `HD_IDLE_OPTS="-i 0`
 var idOK = regexp.MustCompile(`^0x[0-9a-fA-F]{16,32}$`)
 var changed = errors.New("设备或休眠配置已变化，请刷新")
 var external = errors.New("保留外部 hd-idle 参数，请在本机核对")
+var idleAssignment = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z_0-9]*=("[^"\\]*"|'[^']*'|[a-zA-Z0-9_.:/+-]*)$`)
 
 type Disk struct {
 	Model, Name, ID, State string
@@ -41,6 +42,7 @@ type State struct {
 	Auto, Hold                           bool
 	Schedule                             Schedule
 	autoRevision, PolicyRevision, Reason string
+	wolFiles                             native.PolicyFiles
 	Applied                              int
 	Ethtool                              bool
 	Links                                []Link
@@ -51,9 +53,21 @@ type State struct {
 
 func options(text string) (map[string]int, error) {
 	var out map[string]int
+	start := false
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") || line == "START_HD_IDLE=false" || line == "START_HD_IDLE=true" {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, _, _ := strings.Cut(line, "=")
+		if key == "START_HD_IDLE" {
+			if start || (line != "START_HD_IDLE=false" && line != "START_HD_IDLE=true") {
+				return nil, external
+			}
+			start = true
+			continue
+		}
+		if key != "HD_IDLE_OPTS" && idleAssignment.MatchString(line) {
 			continue
 		}
 		if out != nil || !strings.HasPrefix(line, prefix) || !strings.HasSuffix(line, "\"") {
@@ -75,6 +89,22 @@ func options(text string) (map[string]int, error) {
 		}
 	}
 	return out, nil
+}
+
+// Only replace the two managed assignments in an already validated file.
+func idleConfig(text, args string) string {
+	var kept strings.Builder
+	for raw := range strings.SplitAfterSeq(text, "\n") {
+		key, _, _ := strings.Cut(strings.TrimSpace(raw), "=")
+		if key != "START_HD_IDLE" && key != "HD_IDLE_OPTS" {
+			kept.WriteString(raw)
+		}
+	}
+	if kept.Len() > 0 && !strings.HasSuffix(kept.String(), "\n") {
+		kept.WriteByte('\n')
+	}
+	fmt.Fprintf(&kept, "START_HD_IDLE=%t\n%s%s\"\n", args != "", prefix, args)
+	return kept.String()
 }
 func service(ctx context.Context, args ...string) bool {
 	return native.Systemctl(ctx, append(args, "hd-idle.service")...)
@@ -112,10 +142,11 @@ func (s *State) handle(ctx context.Context, r Request) error {
 	s.Installed = e == nil
 	var data []byte
 	if s.Installed {
-		data, e = os.ReadFile(defaults)
-		if e != nil {
-			return e
+		files, err := native.ReadPolicy(defaults)
+		if err != nil || files[defaults] == nil {
+			return external
 		}
+		data = files[defaults]
 		s.Active = !native.IdleDisabled(string(data)) && service(ctx, "is-active", "--quiet")
 	}
 	s.Revision = fmt.Sprintf("%x", sha256.Sum256(data))
@@ -176,13 +207,10 @@ func (s *State) handle(ctx context.Context, r Request) error {
 	if r.Action != "idle" || !s.Installed || found == 0 || found != len(r.Timers) || s.Revision != r.Revision {
 		return changed
 	}
-	before, e := os.ReadFile(defaults)
-	if e != nil || string(before) != string(data) {
-		return changed
-	}
+	before := native.PolicyFiles{defaults: data}
 	enabled := service(ctx, "is-enabled", "--quiet")
 	active := args.Len() > 0
-	next := fmt.Sprintf("START_HD_IDLE=%t\n%s%s\"\n", active, prefix, args.String())
+	next := []byte(idleConfig(string(data), args.String()))
 	if e = native.WriteFile(defaults+".barenas.bak", data, 0600, nil); e != nil {
 		return e
 	}
@@ -192,13 +220,13 @@ func (s *State) handle(ctx context.Context, r Request) error {
 			return errors.New("无法启用休眠，请检查 hd-idle 服务")
 		}
 	}
-	if e = native.WriteFile(defaults, []byte(next), 0644, nil); e != nil {
-		return e
+	if before.Replace(defaults, next) != nil {
+		return changed
 	}
 	if active && service(ctx, "enable") && service(ctx, "restart") && service(ctx, "is-active", "--quiet") || !active && service(ctx, "disable", "--now") {
 		return nil
 	}
-	if native.WriteFile(defaults, data, 0644, nil) != nil {
+	if (native.PolicyFiles{defaults: next}).Restore(before) != nil {
 		return errors.New("恢复休眠配置失败，请检查 " + defaults)
 	}
 	ctx, cancel := native.Rollback()

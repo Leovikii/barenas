@@ -2,6 +2,7 @@ package ups
 
 import (
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -30,10 +31,13 @@ func TestUSB(t *testing.T) {
 	if hid(device) == nil || hid(device+device) != nil || hid("[x]\ndriver = usbhid-ups\n") != nil || hid(device+"vendorid = ffff\n") != nil {
 		t.Fatal("driver selection")
 	}
-	old := map[string]string{"nut.conf": "MODE=none\n", "ups.conf": "maxretry = 3\n"}
+	old := map[string]string{"nut.conf": "MODE=none\n", "ups.conf": "maxretry = 3\n", "upsmon.conf": "POLLFREQ 7\n"}
 	next, e := initial(old, hid(device), "fixture")
 	if e != nil || next["nut.conf"] != "MODE=standalone\n" || !primary(next["upsmon.conf"], "nas") {
 		t.Fatal(e)
+	}
+	if !strings.HasPrefix(next["upsmon.conf"], old["upsmon.conf"]) {
+		t.Fatal("lost local monitor settings")
 	}
 	if !operator.MatchString(next["upsd.users"]) {
 		t.Fatal("missing operator")

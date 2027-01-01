@@ -7,7 +7,12 @@ import (
 )
 
 func IdleDisabled(defaults string) bool {
-	return strings.Contains("\n"+defaults+"\n", "\nSTART_HD_IDLE=false\n")
+	for line := range strings.SplitSeq(defaults, "\n") {
+		if strings.TrimSpace(line) == "START_HD_IDLE=false" {
+			return true
+		}
+	}
+	return false
 }
 func ServiceState(ctx context.Context, unit string) (running, failed bool) {
 	out, _ := exec.CommandContext(ctx, "/usr/bin/systemctl", "is-active", unit).Output()

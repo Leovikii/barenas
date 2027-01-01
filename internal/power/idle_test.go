@@ -2,6 +2,23 @@ package power
 
 import "testing"
 
+func TestIdleConfigScope(t *testing.T) {
+	const other = "# local\nDEBUG=true\n\nLABEL=\"local value\"\n#HD_IDLE_OPTS=\"-i 180\"\n"
+	const managed = "START_HD_IDLE=false\nHD_IDLE_OPTS=\"-i 0\"\n"
+	input := "START_HD_IDLE=true\n" + other + "HD_IDLE_OPTS=\"-i 0\""
+	if _, err := options(input); err != nil {
+		t.Fatal(err)
+	}
+	if got := idleConfig(input, ""); got != other+managed || idleConfig(got, "") != got {
+		t.Fatal(got)
+	}
+	for _, bad := range []string{"START_HD_IDLE=true\n" + managed, "HD_IDLE_OPTS=other", "LABEL=\"unclosed", "OTHER=abc\\\n" + managed} {
+		if _, err := options(bad); err == nil {
+			t.Fatal(bad)
+		}
+	}
+}
+
 func TestOptions(t *testing.T) {
 	defaults, err := options("START_HD_IDLE=false\n#HD_IDLE_OPTS=\"-i 180\"")
 	if err != nil || defaults != nil {

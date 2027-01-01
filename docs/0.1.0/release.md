@@ -22,6 +22,8 @@ sudo barenas status
 
 自动关机不检测下载、移动或做种状态，需要持续下载时请停用自动关机或开启「保持开机至重启」。
 
+应用自动关机、网络唤醒或 UPS 附加保护时，BareNAS 会重新生成相应的专属 systemd 单元。需要长期保留的自定义项请用 `systemctl edit` 放入 drop-in。通过 SSH 修改后，先刷新网页再编辑。硬盘休眠仅管理 `START_HD_IDLE` 和 `HD_IDLE_OPTS`，不支持的参数需要先在本机核对。
+
 ## 组件与操作
 
 运行 [barenas-install.sh](../../packaging/debian/barenas-install.sh) 可选择安装正式版、安装最新版（包含预览版）或卸载。在线安装需要 curl、Python 3 和系统 CA 证书。脚本从官方 GitHub Releases 选择本机架构下该通道的最高版本，选项 1 只考虑正式版。选项 2 同时考虑正式版与 Alpha、Beta、RC，同一版本号下正式版优先。选择仅用于本次安装，与 WebUI 更新偏好相互独立。没有可用版本时退出，不自动降级。卸载使用 APT，只移除 BareNAS，保留原生服务、配置和用户数据。
