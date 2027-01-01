@@ -65,8 +65,8 @@ func TestPresets(t *testing.T) {
 	}
 }
 func TestContainers(t *testing.T) {
-	items, e := parseContainers(`["z","exited","","","",""]
-["a","running","80/tcp, 0.0.0.0:5001->5001/tcp","dockge","dockge","/opt/docker/dockge/compose.yml"]
+	items, e := parseContainers(`["z","exited","","","","","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+["a","running","80/tcp, 0.0.0.0:5001->5001/tcp","dockge","dockge","/opt/docker/dockge/compose.yml","bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]
 `)
 	if e != nil || len(items) != 2 || items[0].Name != "a" || items[0].Ports != "0.0.0.0:5001->5001/tcp" || status("dockge", items) != "deployed" || status("z", items) != "conflict" {
 		t.Fatal(items, e)
@@ -159,5 +159,15 @@ func TestConfiguredPort(t *testing.T) {
 		if got := configuredPort(tc.name, tc.data); got != tc.want {
 			t.Fatal(tc, got)
 		}
+	}
+}
+func TestInspections(t *testing.T) {
+	items := []Item{{Name: "first", id: "1"}, {Name: "second", id: "2"}}
+	got := inspections(items, `{"ID":"2","Name":"/second","Mode":"host","Running":true}
+{"ID":"1","Name":"/replacement"}
+{"ID":"3","Name":"/first"}
+bad`)
+	if len(got) != 1 || !got["2"].Running || got["2"].Mode != "host" {
+		t.Fatal(got)
 	}
 }

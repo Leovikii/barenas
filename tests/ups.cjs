@@ -290,13 +290,35 @@ async function main() {
           .inputValue()) !== "硬盘休眠"
       )
         throw Error("wrong log source");
-      await Promise.all([
+      const startLogs = Date.now();
+      const [logsResponse] = await Promise.all([
         page.waitForResponse((r) => r.url().endsWith("logs?source=barenas")),
         page
           .getByRole("combobox", { name: "日志来源" })
           .click()
           .then(() => page.getByRole("option", { name: "BareNAS" }).click()),
       ]);
+      const apiTime = Date.now() - startLogs;
+      await page.getByLabel("日志记录").waitFor();
+      assert.equal(
+        await page.getByLabel("日志记录").innerText(),
+        (await logsResponse.json()).Lines.join("\n"),
+      );
+      console.log(
+        "PASS log selection to HTTP and display ms",
+        apiTime,
+        Date.now() - startLogs,
+      );
+      for (const width of [375, 1280]) {
+        await page.setViewportSize({ width, height: 800 });
+        await page.waitForTimeout(250);
+        assert(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
+        );
+        await page.screenshot({ path: "build/logs61-" + width + ".png" });
+      }
       console.log(
         "PASS idle journal shortcut and return",
         logBatch.Lines.length,

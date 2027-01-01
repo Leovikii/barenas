@@ -20,6 +20,8 @@ def connect(send, wait, password, default, *, setup=False):
         req = Request(origin + "/api/v1/" + path,
                       data=json.dumps(payload).encode() if payload else None,
                       headers={"Content-Type": "application/json", "Origin": origin})
+        if path.endswith("&follow=1"):
+            return client.open(req, timeout=8)
         if disconnect_after:
             cookies.add_cookie_header(req)
             conn=HTTPConnection("127.0.0.1",80,timeout=10)

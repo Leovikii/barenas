@@ -635,6 +635,29 @@ s.serve_forever()' >/tmp/fixture.log 2>&1 &""")
             records=[int(line.rsplit("record-",1)[1]) for line in previous["Lines"]+history["Lines"] if re.search(r"record-[0-9]+$",line)]
             assert records==list(range(1,161)),records
             print("PASS ordered journal pagination, unique records and redaction",flush=True)
+            with api(path="logs?source=barenas&follow=1") as stream:
+                batches=(json.loads(line[6:]) for line in stream if line.startswith(b"data: "))
+                assert next(batches)["Lines"]==history["Lines"]
+                guest("journalctl --rotate; systemd-run --wait --unit=foreign-log /bin/echo unrelated-marker; "
+                      "printf '%s\\n' '[Service]' 'Type=oneshot' 'ExecStart=/bin/echo audit-marker' 'ExecStart=/bin/echo <4>warning-marker' >/run/systemd/system/barenas-helper@new.service; "
+                      "systemctl daemon-reload; systemctl start barenas-helper@new.service; journalctl --sync")
+                lines=[]
+                for _ in range(5):
+                    batch=next(batches)
+                    assert not batch["Error"]
+                    lines.extend(batch["Lines"])
+                    if any("warning-marker" in line for line in lines) or len(lines)>100:
+                        break
+                assert sum("audit-marker" in line for line in lines)==1 and sum("warning-marker" in line for line in lines)==1
+                assert not any("unrelated-marker" in line or "record-160" in line for line in lines)
+            assert any("warning-marker" in line for line in api(path="logs?source=barenas")["Lines"])
+            guest("for i in {1..130}; do printf '%s\\n' '[Service]' 'Type=oneshot' \"ExecStart=/bin/echo sample-$i\" >/run/systemd/system/barenas-helper@load$i.service; done; "
+                  "systemctl daemon-reload; systemctl start barenas-helper@load{1..130}.service; journalctl --sync")
+            first=api(path="logs?source=barenas")
+            second=api(path="logs?source=barenas&cursor="+quote(first["Cursor"],safe=""))
+            samples=[int(m[1]) for line in first["Lines"]+second["Lines"] if (m:=re.search(r"sample-(\d+)$",line))]
+            assert sorted(samples)==list(range(1,131))
+            print("PASS follow across rotation, new helper instance, filtering and reconnect",flush=True)
             guest("ln -s /tmp /srv/data1/link; mkdir /srv/data1/existing; echo keep >/srv/data1/existing/file; chmod 750 /srv/data1/existing; stat -c %a:%u:%g /srv/data1/existing >/tmp/existing-mode")
             for path in ("../unsafe","/tmp","link/new"):
                 api(dict(action="create",share=dict(target,name="bad",subpath=path,guest=True),revision=state["revision"]),expected=409)

@@ -157,7 +157,7 @@ func (p project) validate(ctx context.Context, targets []storage.Target, own *It
 		if service.NetworkMode != "host" || len(service.Ports)+len(service.Networks) != 0 {
 			return nil, invalid
 		}
-		if portBusy(port, "tcp") && (own == nil || own.State != "running" || !(ownsPort(own.Ports, port, "tcp") || own.hostListener(ctx, port))) {
+		if portBusy(port, "tcp") && (own == nil || own.State != "running" || !(ownsPort(own.Ports, port, "tcp") || own.hostListener(ctx, port, inspect(ctx, []Item{*own})[own.id]))) {
 			return nil, errors.New("预设端口已占用")
 		}
 	}

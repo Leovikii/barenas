@@ -2012,6 +2012,15 @@ async function main() {
     await button("清空视图").click();
     await page.getByText("暂无记录").waitFor();
     assert.equal(logReads, 3);
+    await button("刷新").click();
+    await page.getByLabel("日志记录").waitFor();
+    const aborted = page.waitForEvent("requestfailed", {
+      predicate: (req) => req.url().includes("logs?source=barenas&cursor="),
+    });
+    await button("加载更早记录").click();
+    await button("清空视图").click();
+    await aborted;
+    await page.getByText("暂无记录").waitFor();
     await page.unroute("**/api/v1/logs?*");
     await visit("系统设置");
     await page.locator(".user").click();
