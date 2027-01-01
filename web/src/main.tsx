@@ -63,7 +63,47 @@ import {
   IconArrowDown,
   IconArrowUp,
 } from "@tabler/icons-react";
-import "@mantine/core/styles.css";
+import "@mantine/core/styles/baseline.css";
+import "@mantine/core/styles/default-css-variables.css";
+import "@mantine/core/styles/global.css";
+import "@mantine/core/styles/ScrollArea.css";
+import "@mantine/core/styles/UnstyledButton.css";
+import "@mantine/core/styles/VisuallyHidden.css";
+import "@mantine/core/styles/Paper.css";
+import "@mantine/core/styles/Overlay.css";
+import "@mantine/core/styles/Popover.css";
+import "@mantine/core/styles/Loader.css";
+import "@mantine/core/styles/ActionIcon.css";
+import "@mantine/core/styles/CloseButton.css";
+import "@mantine/core/styles/Group.css";
+import "@mantine/core/styles/ModalBase.css";
+import "@mantine/core/styles/Input.css";
+import "@mantine/core/styles/Alert.css";
+import "@mantine/core/styles/Text.css";
+import "@mantine/core/styles/Anchor.css";
+import "@mantine/core/styles/Combobox.css";
+import "@mantine/core/styles/InlineInput.css";
+import "@mantine/core/styles/CheckboxCard.css";
+import "@mantine/core/styles/CheckboxIndicator.css";
+import "@mantine/core/styles/Checkbox.css";
+import "@mantine/core/styles/Badge.css";
+import "@mantine/core/styles/Breadcrumbs.css";
+import "@mantine/core/styles/Button.css";
+import "@mantine/core/styles/Center.css";
+import "@mantine/core/styles/Chip.css";
+import "@mantine/core/styles/Drawer.css";
+import "@mantine/core/styles/Menu.css";
+import "@mantine/core/styles/Modal.css";
+import "@mantine/core/styles/Notification.css";
+import "@mantine/core/styles/NumberInput.css";
+import "@mantine/core/styles/PasswordInput.css";
+import "@mantine/core/styles/Progress.css";
+import "@mantine/core/styles/Tooltip.css";
+import "@mantine/core/styles/SimpleGrid.css";
+import "@mantine/core/styles/Stack.css";
+import "@mantine/core/styles/Switch.css";
+import "@mantine/core/styles/Table.css";
+import "@mantine/core/styles/Tabs.css";
 import "./style.css";
 import { theme } from "./theme";
 import {
@@ -481,26 +521,35 @@ function Overview({ navigate }: { navigate: Navigate }) {
               <IconDatabase />
               {t("挂载卷")}
             </h3>
-            {volumes.map((d) => (
-              <div key={d.Path} className="volume-row">
-                <Button
-                  size="compact-sm"
-                  variant="default"
-                  rightSection={<IconArrowRight size={15} />}
-                  onClick={() =>
-                    navigate(
-                      "storage",
-                      pools.some((p) => p.target === d.Path)
-                        ? "merged"
-                        : "disks",
-                    )
-                  }
-                >
-                  {d.Path}
-                </Button>
-                <Capacity {...d} />
-              </div>
-            ))}
+            {volumes.map((d) => {
+              const total = d.usedBytes + d.availableBytes;
+              const percent = ratio(d.usedBytes, total);
+              return (
+                <div key={d.Path} className="volume-row">
+                  <Group justify="space-between" gap="xs">
+                    <Button
+                      size="compact-sm"
+                      variant="default"
+                      rightSection={<IconArrowRight size={15} />}
+                      onClick={() =>
+                        navigate(
+                          "storage",
+                          pools.some((p) => p.target === d.Path)
+                            ? "merged"
+                            : "disks",
+                        )
+                      }
+                    >
+                      {d.Path}
+                    </Button>
+                    <small>
+                      {t("已用")} {size(d.usedBytes)} ({Math.round(percent)}%)
+                    </small>
+                  </Group>
+                  <Progress color="green" aria-label={d.Path} value={percent} />
+                </div>
+              );
+            })}
           </Paper>
         )}
       </div>
@@ -514,7 +563,8 @@ const Logs = lazy(() => import("./Logs"));
 const Maintenance = lazy(() => import("./Maintenance"));
 const Power = lazy(() => import("./Power"));
 const UPS = lazy(() => import("./UPS"));
-import Docker, { Apps } from "./Docker";
+import { Apps } from "./Apps";
+const Docker = lazy(() => import("./Docker"));
 import Interfaces from "./Interfaces";
 const Browse = lazy(() => import("./Browse"));
 const Shares = lazy(() => import("./Shares"));
@@ -531,12 +581,13 @@ type Page = keyof typeof pages;
 const sections: Partial<Record<Page, Record<string, string>>> = {
   storage: { disks: "物理磁盘", merged: "合并存储" },
   shares: { browse: "文件浏览", dirs: "文件共享" },
-  power: { ups: "UPS", auto: "定时开关机", wol: "网络唤醒" },
+  power: { ups: "UPS", auto: "电源策略" },
   settings: { general: "常规设置", maintenance: "系统维护", logs: "系统日志" },
 };
 function currentRoute() {
   const hash = location.hash.slice(1);
-  const [key, section] = hash.split("/");
+  const [key, path] = hash.split("/");
+  const section = hash === "power/wol" ? "auto" : path;
   const page = Object.hasOwn(pages, key) ? (key as Page) : "overview";
   const tabs = sections[page];
   const tab =
@@ -716,6 +767,7 @@ function Dashboard({ user }: { user: string }) {
     );
     events.addEventListener("task.progress", taskEvent);
     events.onopen = () => {
+      void queries.invalidateQueries({ queryKey: ["update"] });
       void queries.invalidateQueries({ queryKey: ["components"] });
       void syncStorage();
       connect(true);
@@ -733,7 +785,11 @@ function Dashboard({ user }: { user: string }) {
       try {
         const v = snapshot(JSON.parse(e.data));
         queries.setQueryData<Snapshot>(["overview"], (old) =>
-          old && Date.parse(old.sampledAt) > Date.parse(v.sampledAt) ? old : v,
+          old &&
+          old.version === v.version &&
+          Date.parse(old.sampledAt) > Date.parse(v.sampledAt)
+            ? old
+            : v,
         );
       } catch {
         error("采样格式错误");

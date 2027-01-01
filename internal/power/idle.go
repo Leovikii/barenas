@@ -26,22 +26,27 @@ type Disk struct {
 	Model, Name, ID, State string
 	Minutes                int
 }
+type Change struct {
+	Action, ID string
+	Enable     bool
+	Schedule   Schedule
+}
 type Request struct {
-	Schedule             Schedule
-	Enable               bool
-	Action, Revision, ID string
-	Timers               map[string]int
+	Changes          []Change
+	Action, Revision string
+	Timers           map[string]int
 }
 type State struct {
-	NextWake              string
-	Auto, Hold            bool
-	Schedule              Schedule
-	AutoRevision, Reason  string
-	Ethtool               bool
-	Links                 []Link
-	Error, Revision, Wake string
-	Installed, Active     bool
-	Disks                 []Disk
+	NextWake                             string
+	Auto, Hold                           bool
+	Schedule                             Schedule
+	autoRevision, PolicyRevision, Reason string
+	Applied                              int
+	Ethtool                              bool
+	Links                                []Link
+	Error, Revision, Wake                string
+	Installed, Active                    bool
+	Disks                                []Disk
 }
 
 func options(text string) (map[string]int, error) {
@@ -89,15 +94,12 @@ func (s *State) handle(ctx context.Context, r Request) error {
 		}
 		defer lock.Close()
 	}
-	if r.Action == "list" || r.Action == "auto" || r.Action == "disable-auto" || r.Action == "hold" {
-		if e := s.automatic(ctx, r); e != nil || r.Action != "list" {
+	if r.Action == "list" || r.Action == "policy" {
+		if e := s.policy(ctx, r); e != nil || r.Action == "policy" {
 			return e
 		}
-	}
-	if r.Action == "list" || r.Action == "wol" || r.Action == "ethtool" {
-		if e := s.network(ctx, r); e != nil || r.Action != "list" {
-			return e
-		}
+	} else if r.Action != "idle" {
+		return changed
 	}
 	s.Disks = []Disk{}
 	if data, e := os.ReadFile("/sys/class/rtc/rtc0/wakealarm"); e == nil {
@@ -114,7 +116,7 @@ func (s *State) handle(ctx context.Context, r Request) error {
 		if e != nil {
 			return e
 		}
-		s.Active = service(ctx, "is-active", "--quiet")
+		s.Active = !native.IdleDisabled(string(data)) && service(ctx, "is-active", "--quiet")
 	}
 	s.Revision = fmt.Sprintf("%x", sha256.Sum256(data))
 	timers, e := options(string(data))
@@ -184,15 +186,16 @@ func (s *State) handle(ctx context.Context, r Request) error {
 	if e = native.WriteFile(defaults+".barenas.bak", data, 0600, nil); e != nil {
 		return e
 	}
+	// Debian retries its enabled unit with START_HD_IDLE=false. A disabled unit may already be unloaded.
+	if active && enabled && native.IdleDisabled(string(data)) {
+		if !service(ctx, "stop") || !service(ctx, "reset-failed") {
+			return errors.New("无法启用休眠，请检查 hd-idle 服务")
+		}
+	}
 	if e = native.WriteFile(defaults, []byte(next), 0644, nil); e != nil {
 		return e
 	}
-	// Debian may exhaust the start limit while START_HD_IDLE=false.
-	ready := true
-	if active && native.IdleDisabled(string(data)) && service(ctx, "is-failed", "--quiet") {
-		ready = service(ctx, "reset-failed")
-	}
-	if active && ready && service(ctx, "enable") && service(ctx, "restart") && service(ctx, "is-active", "--quiet") || !active && service(ctx, "disable", "--now") {
+	if active && service(ctx, "enable") && service(ctx, "restart") && service(ctx, "is-active", "--quiet") || !active && service(ctx, "disable", "--now") {
 		return nil
 	}
 	if native.WriteFile(defaults, data, 0644, nil) != nil {

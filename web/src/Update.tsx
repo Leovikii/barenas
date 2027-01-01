@@ -9,7 +9,7 @@ import {
 } from "@mantine/core";
 import { IconInfoCircle, IconExternalLink } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { call, Failure, queries } from "./api";
 import { AppModal } from "./feedback";
 import { startTask, taskFailure, useTask } from "./Task";
@@ -47,6 +47,12 @@ export function useUpdate(version: string | undefined, online: boolean) {
     enabled: online,
     refetchOnMount: "always",
   });
+  const initialVersion = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!version) return;
+    initialVersion.current ??= version;
+    if (version !== initialVersion.current) location.reload();
+  }, [version]);
   const [target, confirm] = useState("");
   const task = useTask();
   const [pending, setPending] = useState("");
@@ -59,10 +65,6 @@ export function useUpdate(version: string | undefined, online: boolean) {
   const [error, fail] = useState("");
   useEffect(() => {
     if (!pending) return;
-    if (version === pending) {
-      location.reload();
-      return;
-    }
     if (
       data?.result.Version === pending &&
       data.result.Error &&
@@ -73,12 +75,15 @@ export function useUpdate(version: string | undefined, online: boolean) {
       setPending("");
       return;
     }
+  }, [pending, data?.result, task?.Stage, online]);
+  useEffect(() => {
+    if (!pending) return;
     const timer = setTimeout(() => {
       setPending("");
       taskFailure(new Failure(503, "无法确认更新结果，请刷新"));
     }, 635000);
     return () => clearTimeout(timer);
-  }, [version, pending, data?.result, task?.Stage, online]);
+  }, [pending]);
   async function change(preview?: boolean) {
     setBusy(true);
     fail("");
@@ -105,7 +110,7 @@ export function useUpdate(version: string | undefined, online: boolean) {
     try {
       await call("update/apply", "POST", { version });
     } catch (e) {
-      if (e instanceof Failure) {
+      if (e instanceof Failure && e.status !== 503) {
         taskFailure(e);
         setPending("");
         return;

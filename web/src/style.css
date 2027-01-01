@@ -285,6 +285,7 @@ nav small {
   grid-column: 1/-1;
 }
 .details {
+  align-items: start;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
 .content .mantine-Paper-root,
@@ -514,7 +515,7 @@ html {
 .weekdays .mantine-Chip-root {
   display: flex;
 }
-@media (min-width: 600px) {
+@media (min-width: 370px) {
   .schedule .weekdays {
     display: grid;
     grid-template-columns: repeat(7, minmax(0, 1fr));
@@ -595,8 +596,7 @@ html {
 .auth .language input {
   padding-inline-start: 8px;
 }
-.card-head,
-.volume-row {
+.card-head {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -619,9 +619,12 @@ html {
   overflow-wrap: anywhere;
   min-width: 0;
 }
-.volume-row > div {
-  flex: 1;
-  min-width: 160px;
+.volume-row {
+  display: grid;
+  gap: 6px;
+}
+.volume-row .mantine-Button-root {
+  max-width: 100%;
 }
 .volume-row + .volume-row {
   margin-top: 12px;
@@ -678,6 +681,9 @@ html {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 16px;
 }
+.app-grid .mantine-Paper-root {
+  background: var(--mantine-color-dark-7);
+}
 .app-grid b {
   display: flex;
   align-items: center;
@@ -690,9 +696,10 @@ html {
 }
 .network-links .interface-row {
   display: grid;
+  row-gap: 2px;
   align-items: center;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 4px;
+  column-gap: 4px;
 }
 .network-links .interface-row > div:nth-child(2) {
   grid-column: 1/-1;
@@ -864,6 +871,38 @@ body .mantine-Input-input:focus-within:not([data-error]) {
 .disk-foot {
   margin-top: 16px;
   border-top: 1px solid var(--mantine-color-dark-5);
+}
+.disk-actions:empty {
+  display: none;
+}
+.disk-actions:only-child {
+  margin-left: auto;
+}
+.disk-actions {
+  min-width: 0;
+}
+.disk-foot button {
+  max-width: 100%;
+  padding-inline: 5px;
+}
+.disk-foot .mantine-Button-section[data-position="left"] {
+  margin-inline-end: 6px;
+}
+@media (max-width: 520px) {
+  .disk-name {
+    display: contents;
+  }
+  .disk-name > b {
+    flex-basis: 100%;
+  }
+  .disk-foot button {
+    min-height: 36px;
+    height: auto;
+    padding: 6px;
+  }
+  .disk-foot .mantine-Button-label {
+    white-space: normal;
+  }
 }
 .disk-meta {
   display: block;

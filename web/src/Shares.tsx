@@ -11,7 +11,7 @@ import { CardGrid, LoadingState, Guide, EmptyState } from "./feedback";
 import { useAction } from "./Components";
 import { useLocations, useServices, type Target } from "./spaces";
 import { useLocale } from "./locale";
-import { requestLeave, useDraft, useLeavePrompt, ServiceHeader } from "./draft";
+import { requestLeave, useDraft, useLeavePrompt, ServiceSwitch } from "./draft";
 import { useState } from "react";
 import {
   SimpleGrid,
@@ -467,19 +467,27 @@ export default function Shares({
       )}
       {!draft && message && <Alert color="red">{msg(message)}</Alert>}
       {error && <Alert color="red">{msg(error.message)}</Alert>}
-      <ServiceHeader
-        name={t("Samba 服务")}
-        installed={s.installed}
-        running={s.running}
-        failed={s.failed}
-        disabled={disabled}
-        toggle={() => open("service", empty, "", !s.running)}
-      />
+      <Paper>
+        <Group justify="space-between">
+          <ServiceSwitch
+            name={t("Samba 服务")}
+            installed={s.installed}
+            running={s.running}
+            failed={s.failed}
+            disabled={disabled}
+            toggle={() => open("service", empty, "", !s.running)}
+            inline
+          />
+        </Group>
+      </Paper>
       <Stack>
         <Group justify="space-between">
-          <b>{t("共享目录")}</b>
+          <b>
+            <IconFolderShare className="module-icon" />
+            {t("共享目录")}
+          </b>
           <Button
-            variant={needUser ? "light" : "filled"}
+            variant={needUser ? "default" : "light"}
             disabled={disabled || !s.targets.length}
             onClick={() =>
               open("create", {
@@ -527,7 +535,7 @@ export default function Shares({
               </Group>
               <Group className="card-foot" justify="space-between">
                 <Button
-                  variant="light"
+                  variant="subtle"
                   color="red"
                   leftSection={<IconUnlink size={15} />}
                   disabled={disabled}
@@ -550,8 +558,15 @@ export default function Shares({
       </Stack>
       <Stack>
         <Group justify="space-between">
-          <b>{t("共享用户")}</b>
-          <Button disabled={disabled} onClick={() => open("add-user")}>
+          <b>
+            <IconUser className="module-icon" />
+            {t("共享用户")}
+          </b>
+          <Button
+            variant={needUser ? "light" : "default"}
+            disabled={disabled}
+            onClick={() => open("add-user")}
+          >
             ＋ {t("新建用户")}
           </Button>
         </Group>
@@ -566,7 +581,7 @@ export default function Shares({
                 </b>
                 <Group justify="end">
                   <Button
-                    variant="light"
+                    variant="subtle"
                     color="red"
                     leftSection={<IconUserMinus size={15} />}
                     disabled={disabled}

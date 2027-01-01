@@ -50,6 +50,10 @@ func (s *Server) manage(w http.ResponseWriter, r *http.Request, name string, req
 		maintenance.Audit(name, verb, start, *failure)
 	}
 	if *failure != "" {
+		if p, ok := state.(*power.State); ok && p.Applied > 0 {
+			send(w, 409, map[string]any{"error": *failure, "applied": p.Applied})
+			return
+		}
 		fail(w, 409, *failure)
 		return
 	}

@@ -344,7 +344,7 @@ export default function Storage({ page, online, navigate }: Props) {
                   style={{ overflowWrap: "anywhere" }}
                 >
                   <Group justify="space-between" gap="xs">
-                    <Group gap="xs">
+                    <Group className="disk-name" gap="xs">
                       <b>
                         <IconServer className="module-icon" />
                         {d.model}
@@ -358,8 +358,8 @@ export default function Storage({ page, online, navigate }: Props) {
                       <b>{size(d.size)}</b>
                     </Group>
                   </Group>
-                  <Group mt="sm" gap="xs" justify="space-between">
-                    <Group gap="xs">
+                  <Group mt="sm" gap="xs" justify="space-between" wrap="nowrap">
+                    <Group gap="xs" miw={0}>
                       <Badge size="md" color="blue">
                         {volumes.length === 1
                           ? volumes[0].fstype ||
@@ -391,6 +391,7 @@ export default function Storage({ page, online, navigate }: Props) {
                         size="xs"
                         variant="subtle"
                         ml="auto"
+                        flex="none"
                         leftSection={<IconActivity size={15} />}
                         disabled={!online}
                         onClick={() => show({ smart: d })}
@@ -410,7 +411,8 @@ export default function Storage({ page, online, navigate }: Props) {
                     <Group
                       className="card-foot disk-foot"
                       gap="xs"
-                      justify="end"
+                      wrap="wrap-reverse"
+                      justify="space-between"
                     >
                       {(d.canFormat || blocked) && (
                         <Tooltip
@@ -419,7 +421,6 @@ export default function Storage({ page, online, navigate }: Props) {
                           events={{ hover: true, focus: true, touch: true }}
                         >
                           <span
-                            style={{ marginRight: "auto" }}
                             role={blocked ? "group" : undefined}
                             tabIndex={blocked ? 0 : undefined}
                             aria-label={
@@ -427,11 +428,7 @@ export default function Storage({ page, online, navigate }: Props) {
                             }
                           >
                             <Button
-                              variant={
-                                parts.length || d.fstype || !d.canFormat
-                                  ? "subtle"
-                                  : "light"
-                              }
+                              variant="subtle"
                               color="red"
                               leftSection={<IconEraser size={15} />}
                               size="xs"
@@ -452,56 +449,58 @@ export default function Storage({ page, online, navigate }: Props) {
                           </span>
                         </Tooltip>
                       )}
-                      {mounted.map((v) => (
-                        <Button
-                          key={v.target}
-                          leftSection={<IconShieldCheck size={15} />}
-                          size="xs"
-                          variant="subtle"
-                          disabled={!online}
-                          onClick={() => setAlign(v)}
-                        >
-                          {t("统一权限")}
-                          {mounted.length > 1 && " " + v.target}
-                        </Button>
-                      ))}
-                      {timer && (
-                        <Button
-                          size="xs"
-                          color={timer.Minutes ? "rose" : "gray"}
-                          variant="subtle"
-                          leftSection={<IconMoon size={15} />}
-                          onClick={() => show({ idle: timer })}
-                        >
-                          {timer.Minutes
-                            ? t("休眠 {minutes} 分钟").replace(
-                                "{minutes}",
-                                String(timer.Minutes),
+                      <Group gap={6} className="disk-actions">
+                        {mounted.map((v) => (
+                          <Button
+                            key={v.target}
+                            leftSection={<IconShieldCheck size={15} />}
+                            size="xs"
+                            variant="subtle"
+                            disabled={!online}
+                            onClick={() => setAlign(v)}
+                          >
+                            {t("统一权限")}
+                            {mounted.length > 1 && " " + v.target}
+                          </Button>
+                        ))}
+                        {timer && (
+                          <Button
+                            size="xs"
+                            color={timer.Minutes ? "rose" : "gray"}
+                            variant="subtle"
+                            leftSection={<IconMoon size={15} />}
+                            onClick={() => show({ idle: timer })}
+                          >
+                            {timer.Minutes
+                              ? t("休眠 {minutes} 分钟").replace(
+                                  "{minutes}",
+                                  String(timer.Minutes),
+                                )
+                              : t("休眠设置")}
+                          </Button>
+                        )}
+                        {choices.length > 0 && (
+                          <Button
+                            variant={mount ? "light" : "subtle"}
+                            leftSection={
+                              mount ? (
+                                <IconPlug size={15} />
+                              ) : (
+                                <IconPlugOff size={15} />
                               )
-                            : t("休眠设置")}
-                        </Button>
-                      )}
-                      {choices.length > 0 && (
-                        <Button
-                          variant={mount ? "light" : "subtle"}
-                          leftSection={
-                            mount ? (
-                              <IconPlug size={15} />
-                            ) : (
-                              <IconPlugOff size={15} />
-                            )
-                          }
-                          size="xs"
-                          disabled={!online}
-                          onClick={() => select(choices[0])}
-                        >
-                          {mount && unmount
-                            ? t("挂载或卸载")
-                            : mount
-                              ? t("挂载")
-                              : t("卸载")}
-                        </Button>
-                      )}
+                            }
+                            size="xs"
+                            disabled={!online}
+                            onClick={() => select(choices[0])}
+                          >
+                            {mount && unmount
+                              ? t("挂载或卸载")
+                              : mount
+                                ? t("挂载")
+                                : t("卸载")}
+                          </Button>
+                        )}
+                      </Group>
                     </Group>
                   )}
                 </Paper>
@@ -839,6 +838,7 @@ function Spaces({
     <Stack>
       <Group justify="end">
         <Button
+          variant="light"
           disabled={!online || single.length < 2}
           onClick={() =>
             select(
@@ -908,7 +908,7 @@ function Spaces({
               {(["delete", "update"] as const).map((a) => (
                 <Button
                   key={a}
-                  variant={a === "update" ? "subtle" : "light"}
+                  variant="subtle"
                   color={a === "delete" ? "red" : undefined}
                   leftSection={
                     a === "delete" ? (

@@ -17,7 +17,6 @@ import { useQuery } from "@tanstack/react-query";
 import {
   IconEdit,
   IconBrandDocker,
-  IconArrowRight,
   IconExternalLink,
 } from "@tabler/icons-react";
 import { startTask, taskFailure, type Recovery } from "./Task";
@@ -25,219 +24,27 @@ import { useEffect, useState } from "react";
 import { Permissions } from "./Permissions";
 import { validPassword, call, queries, Failure } from "./api";
 import { useAction } from "./Components";
-import { ServiceHeader, useLeavePrompt } from "./draft";
+import { ServiceSwitch, useLeavePrompt } from "./draft";
 import { useLocale } from "./locale";
 import { useLocations, type Target } from "./spaces";
 
-const apps = {
-  dockge: "Dockge",
-  qbittorrent: "qBittorrent",
-  peerbanhelper: "PeerBanHelper",
-  openlist: "OpenList",
-};
+import {
+  apps,
+  states,
+  uiPorts,
+  type State,
+  read,
+  link,
+  Status,
+  AppIcon,
+} from "./Apps";
 const info: Record<string, [string, string]> = {
   dockge: ["管理 Compose 项目", "5001"],
   qbittorrent: ["BT 下载", "8080"],
   peerbanhelper: ["过滤异常节点", "9898"],
   openlist: ["聚合文件存储", "5244"],
 };
-const states: Record<string, string> = {
-  running: "运行中",
-  exited: "已退出",
-  paused: "已暂停",
-  restarting: "重启中",
-  created: "已创建",
-  removing: "移除中",
-  dead: "已失效",
-};
 type Login = { Username: string; Password: string };
-type Config = {
-  Subpath: string;
-  Disk: string;
-  Cache: string;
-  Revision: string;
-  // PRE_RELEASE_COMPAT W33: validate Alpha.1/2 bridge state. Remove before 0.1.0.
-  Bridge?: boolean;
-  Retry?: boolean;
-  RefreshZone?: boolean;
-};
-type Container = {
-  HostPort?: string;
-  App?: keyof typeof apps;
-  Name: string;
-  State: string;
-  Ports: string;
-};
-type State = {
-  Installed: boolean;
-  Running: boolean;
-  Failed: boolean;
-  ListError: boolean;
-  Containers: Container[];
-  Settings: Record<string, Config> | null;
-  Presets: Record<string, string>;
-  Targets: Target[];
-  Space: Record<string, number>;
-};
-async function read(presets: boolean): Promise<State> {
-  const v = await call(presets ? "docker?presets" : "docker");
-  if (
-    !["Installed", "Running", "Failed", "ListError"].every(
-      (k) => typeof v?.[k] === "boolean",
-    ) ||
-    !Array.isArray(v.Containers) ||
-    !v.Containers.every(
-      (c: Container) =>
-        (c?.HostPort === undefined ||
-          ((c.App === "qbittorrent" || c.App === "peerbanhelper") &&
-            typeof c.HostPort === "string" &&
-            /^[1-9]\d{0,4}$/.test(c.HostPort) &&
-            Number(c.HostPort) <= 65535)) &&
-        (c?.App === undefined ||
-          (typeof c.App === "string" && Object.hasOwn(apps, c.App))) &&
-        [c?.Name, c?.State, c?.Ports].every((x) => typeof x === "string"),
-    ) ||
-    (v.Settings != null &&
-      !Object.values(v.Settings).every(
-        (x: any) =>
-          [x?.Bridge, x?.Retry, x?.RefreshZone].every(
-            (v) => v === undefined || typeof v === "boolean",
-          ) &&
-          [x?.Disk, x?.Cache, x?.Revision, x?.Subpath].every(
-            (s) => typeof s === "string",
-          ),
-      )) ||
-    (presets &&
-      (!v.Space ||
-        !Object.values(v.Space).every(Number.isFinite) ||
-        !Array.isArray(v.Targets) ||
-        !v.Targets.every(
-          (t: Target) =>
-            typeof t?.path === "string" && typeof t.source === "string",
-        ) ||
-        !Object.keys(apps).every((k) =>
-          ["", "conflict", "deployed", "retry"].includes(v.Presets?.[k]),
-        )))
-  )
-    throw Error("Docker 状态格式错误");
-  if (presets) queries.setQueryData(["storage", "docker", false], v);
-  return v;
-}
-
-const uiPorts: Record<string, number> = {
-  dockge: 5001,
-  // PRE_RELEASE_COMPAT W33: resolve Alpha.1/2 qBittorrent and PeerBanHelper bridge links. Remove before 0.1.0.
-  qbittorrent: 8080,
-  openlist: 5244,
-  peerbanhelper: 9898,
-};
-function link(c: Container) {
-  if (!c.App || c.State !== "running") return;
-  const host = location.hostname;
-  if (c.HostPort) return "http://" + host + ":" + c.HostPort + "/";
-  const ports = new Set<number>();
-  for (const port of c.Ports.split(", ")) {
-    const match = port.match(/^(.+):(\d+)->(\d+)\/tcp$/);
-    if (!match || Number(match[3]) !== uiPorts[c.App]) continue;
-    const ip = match[1];
-    if (ip.startsWith("127.") || ip === "[::1]" || ip === "::1") continue;
-    if (
-      ip.replace(/^\[|\]$/g, "") !== host.replace(/^\[|\]$/g, "") &&
-      !(ip === "0.0.0.0" && !host.includes(":")) &&
-      !(
-        (ip === "[::]" || ip === "::") &&
-        !/^(?:\d{1,3}\.){3}\d{1,3}$/.test(host)
-      )
-    )
-      continue;
-    const n = Number(match[2]);
-    if (n > 0 && n <= 65535) ports.add(n);
-  }
-  if (ports.size === 1) return "http://" + host + ":" + [...ports][0] + "/";
-}
-function Status({ c }: { c: Container }) {
-  const { t, msg } = useLocale();
-  return (
-    <Badge
-      color={
-        c.State === "running" ? "green" : c.State === "dead" ? "red" : "gray"
-      }
-    >
-      {msg(states[c.State] ?? c.State)}
-      {c.State === "running" && !link(c) && " / " + t("无可用端口")}
-    </Badge>
-  );
-}
-function AppIcon({ app }: { app: keyof typeof apps }) {
-  return (
-    <img
-      className="app-icon"
-      src={"/apps/" + app + (app === "peerbanhelper" ? ".png" : ".svg")}
-      alt=""
-    />
-  );
-}
-export function Apps({ manage }: { manage: () => void }) {
-  const { t } = useLocale();
-  const { data, error } = useQuery({
-    queryKey: ["storage", "docker", false],
-    queryFn: () => read(false),
-    staleTime: 5000,
-    refetchInterval: (q) => (q.state.data?.Running ? 30000 : false),
-  });
-  if (error || data?.ListError)
-    return <Alert color="yellow">{t("无法读取容器列表")}</Alert>;
-  const rows =
-    data?.Containers.filter((c): c is Required<Container> => !!c.App) ?? [];
-  if (!rows.length) return null;
-  return (
-    <Stack gap="xs" mb="md">
-      <Group justify="space-between">
-        <b>
-          <IconBrandDocker className="module-icon" />
-          {t("应用列表")}
-        </b>
-        <Button
-          variant="default"
-          size="xs"
-          rightSection={<IconArrowRight size={15} />}
-          onClick={manage}
-        >
-          Docker
-        </Button>
-      </Group>
-      <div className="app-grid">
-        {rows.map((c) => {
-          const url = link(c),
-            name = apps[c.App];
-          const content = (
-            <Stack gap="xs" align="start">
-              <b>
-                <AppIcon app={c.App} />
-                {name} {url && <IconExternalLink size={16} aria-hidden />}
-              </b>
-              <Status c={c} />
-            </Stack>
-          );
-          return url ? (
-            <Paper
-              component="a"
-              className="app-link"
-              key={c.Name}
-              href={url}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {content}
-            </Paper>
-          ) : (
-            <Paper key={c.Name}>{content}</Paper>
-          );
-        })}
-      </div>
-    </Stack>
-  );
-}
 export default function Docker({
   navigate,
   online,
@@ -353,7 +160,7 @@ export default function Docker({
   }
   return (
     <Stack>
-      <ServiceHeader
+      <ServiceSwitch
         name={t("Docker 服务")}
         installed={s.Installed}
         running={s.Running}
@@ -435,6 +242,7 @@ export default function Docker({
                     )}
                     {url && (
                       <Button
+                        variant="light"
                         component="a"
                         href={url}
                         target="_blank"
@@ -600,11 +408,9 @@ function Paths({
   const [cache, setCache] = useState(draft?.Cache ?? initial?.Cache ?? "");
   const [local, setLocal] = useState(draft?.Disk ?? initial?.Disk ?? "");
   const { t, msg } = useLocale();
-  // PRE_RELEASE_COMPAT W33: allow an explicit Alpha.1/2 bridge switch without a storage edit. Remove before 0.1.0.
   const changed = initial
     ? template === "qbittorrent"
-      ? !!initial.Bridge ||
-        download !== initial.Disk ||
+      ? download !== initial.Disk ||
         cache !== initial.Cache ||
         subpath !== initial.Subpath
       : local !== initial.Disk || subpath !== initial.Subpath
@@ -614,7 +420,7 @@ function Paths({
       !!cache ||
       !!local ||
       !!subpath;
-  const prompt = useLeavePrompt(changed && !initial?.Bridge, cancel);
+  const prompt = useLeavePrompt(changed, cancel);
   const { paths, only, available } = useLocations(s.Targets, s.Space);
   const disk = download ?? only?.path ?? "";
   const valid = (path: string) => s.Targets.some((t) => t.path === path);
@@ -708,8 +514,6 @@ function Paths({
       )}
       {(q || template === "peerbanhelper") && (
         <Alert color="yellow">
-          {/* PRE_RELEASE_COMPAT W33: warn before switching Alpha.1/2 to Host. Remove before 0.1.0. */}
-          {initial?.Bridge && t("切换至 Host 将移除端口映射并短暂中断服务。")}
           {t("Host 模式共享宿主网络，请仅向可信网络开放管理端口。")} WebUI TCP{" "}
           {uiPorts[template]} {q && t("BT 入站端口由 qBittorrent 管理。")}
         </Alert>

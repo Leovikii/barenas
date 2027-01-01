@@ -47,7 +47,8 @@ export function useMemory<T>(key: string, initial: T) {
   return [value, set] as const;
 }
 
-export function ServiceHeader({
+export function ServiceSwitch({
+  inline,
   name,
   installed,
   running,
@@ -55,6 +56,7 @@ export function ServiceHeader({
   disabled,
   toggle,
 }: {
+  inline?: boolean;
   name: string;
   installed: boolean;
   running: boolean;
@@ -63,27 +65,37 @@ export function ServiceHeader({
   toggle: () => void;
 }) {
   const { t } = useLocale();
-  return (
-    <Portal target="#service-status">
-      <Switch
-        aria-label={name}
-        labelPosition="left"
-        checked={running}
-        disabled={disabled}
-        onChange={toggle}
-        label={
-          <Badge color={failed ? "red" : running ? "green" : "gray"}>
-            {!installed
-              ? t("未安装")
-              : failed
-                ? t("异常")
-                : running
-                  ? t("运行中")
-                  : t("已停止")}
-          </Badge>
-        }
-      />
-    </Portal>
+  const badge = (
+    <Badge color={failed ? "red" : running ? "green" : "gray"}>
+      {!installed
+        ? t("未安装")
+        : failed
+          ? t("异常")
+          : running
+            ? t("运行中")
+            : t("已停止")}
+    </Badge>
+  );
+  const control = (
+    <Switch
+      aria-label={name}
+      labelPosition="left"
+      checked={running}
+      disabled={disabled}
+      onChange={toggle}
+      label={inline ? undefined : badge}
+    />
+  );
+  return inline ? (
+    <>
+      <Group gap="xs">
+        <b>{name}</b>
+        {badge}
+      </Group>
+      {control}
+    </>
+  ) : (
+    <Portal target="#service-status">{control}</Portal>
   );
 }
 

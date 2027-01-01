@@ -1,10 +1,23 @@
-# BareNAS 0.1.0-alpha.6 开发台账
+# BareNAS 0.1.0-beta.1 开发台账
 
-[开发计划](plan.md) · [Alpha.6 问题与计划](alpha.6.md) · [Alpha.5 问题与验证](alpha.5.md) · [Alpha.4 问题与验证](alpha.4.md) · [Alpha.3 问题与计划](alpha.3.md) · [Alpha.2 问题与验证](alpha.2.md) · [Alpha.1 实施与验证](alpha.1.md) · [实机清单](hardware.md) · [开发阶段记录](dev.md)
+[开发计划](plan.md) · [Beta.1 问题与计划](beta.1.md) · [Alpha.6 问题与验证](alpha.6.md) · [Alpha.5 问题与验证](alpha.5.md) · [Alpha.4 问题与验证](alpha.4.md) · [Alpha.3 问题与计划](alpha.3.md) · [Alpha.2 问题与验证](alpha.2.md) · [Alpha.1 实施与验证](alpha.1.md) · [实机清单](hardware.md) · [开发阶段记录](dev.md)
 
-## Alpha.6 问题确认与计划
+## Beta.1 实施与验收
 
-2027-01-01 进入问题确认与计划阶段，基线与已发布版本为 `0.1.0-alpha.5`。以下任务已通过候选包验收，见[验收记录](alpha.6.md#候选包验收)。
+2027-01-01 关闭 Alpha 开发阶段，进入 Beta 首个开发阶段，基线与已发布版本为 `0.1.0-alpha.6`。
+
+| 编号 | 范围 | 状态 | 依据与定稿方案 |
+| --- | --- | --- | --- |
+| W50 | A6、A11 自更新完成后自动重载与重连同步修复 | [候选包通过](beta.1.md#候选包验收) | [W50](beta.1.md#w50-自更新完成后自动重载与重连同步修复) 前端记录初始 `overview.version`，SSE 推来不同版本时直接 `location.reload()`；`update/apply` 未连接助手返回 `502`，结果未知的 `503` 保留 `pending` 并回读；`events.onopen` 同步失效 `["update"]` 缓存；`postinst` 调整为先重启 `barenas.service` 再重启 `barenas-helper.socket`。 |
+| W51 | A7 文件管理界面对齐与全站四档按钮视觉统一 | [候选包通过](beta.1.md#移动端磁盘卡片复验) | [W51](beta.1.md#w51-文件管理界面对齐与全站四档按钮视觉统一) 「文件共享」改用页内顶部 `Samba 服务` 行卡片并补齐分区图标；按「入口/多卡用 `light`、终点提交用 `filled`、次要用 `default`、卡片行操作用 `subtle`」统一全站按钮（`＋ 新建共享`/`＋ 新建合并`/Docker `打开`/勾选后 `移动` 改 `light`，`＋ 新建用户`/`新建文件夹`/`复制` 改 `default`，全站卡片危险入口统一无底红字 `subtle`，修复 `theme.ts` 使开启态 `休眠 N 分钟` 清晰亮粉且常规 `subtle` 保持中性）；「文件浏览」卷类型徽章按 `合并` 蓝 / `独立` 绿 / `合并成员` 灰分色，顶栏传输浮层补齐真实 `<Progress />` 进度条与无底红字 `取消任务`；物理磁盘底栏右侧常规按钮成组并配合 `flex-wrap: wrap-reverse`（窄屏常规在上、格式化沉底隔离，2 按钮仍单行）、顶行路径与温度容量同行收紧，并补齐 375 px 移动端视觉验收。 |
+| W52 | A7、A10 合并「定时开关机」与「网络唤醒」为「电源策略」 | [候选包通过](beta.1.md#候选包验收) | [W52](beta.1.md#w52-合并定时开关机与网络唤醒为电源策略标签) 「电源管理」收敛为 `UPS` 与 `电源策略`（`Power Policy`）两标签；宽屏左列「自动关机」、右列纵向堆叠「定时唤醒（RTC）」+「网络唤醒（WOL）」，合并草稿共用单一页底「复位 / 应用」栏，「检测网络唤醒」改用 `light`，永久链接 `#power/wol` 直达网络唤醒卡片，策略独立校验版本，部分成功时列明结果。 |
+| W53 | A7 总览分区卡片化、挂载卷自然高度与多 IPv6 折叠 | [候选包通过](beta.1.md#候选包验收) | [W53](beta.1.md#w53-总览分区卡片化挂载卷自然高度与多-ipv6-折叠) 总览「应用列表」收进通栏容器卡片与下方「网络 / 挂载卷」清晰隔离；`.details` 补齐 `align-items: start` 自然高度并改挂载卷为两行通栏容量条；网络接口收紧行距，双栈多 IPv6 默认复用线性箭头文字按钮收起（`查看 IPv6（N 个）`），保留逐条复制与纯 IPv6 首条可见。 |
+| W54 | A9、A11 分步退出测试版兼容代码（Beta.1 退三组，0.1.0 清零） | [候选包通过](beta.1.md#候选包验收) | [W54](beta.1.md#w54-分步退出测试版兼容代码beta1-清旧账010-正式版零兼容) Beta.1（最后一个测试版）立即移除 W28、W33、W43 全部兼容代码与迁移测试，仅暂留 `PRE_RELEASE_COMPAT W47` 供存量容器平滑刷新 `TZ` 且零新增兼容；`0.1.0` 正式版发版前彻底移除 W47 并通过 `check-compat.sh 0.1.0` 零残留门禁，正式版视为首个发行版不保留任何旧版升级兼容。 |
+| W55 | A3、A7、A11 前后端性能优化与安装包体积瘦身 | [候选包通过](beta.1.md#候选包验收) | [W55](beta.1.md#w55-前后端性能审计优化与安装包体积瘦身) 静态资源按路径分级缓存（`/assets/` `immutable`）；后端缓存 `OS`/`hwmon` 路径、0 客户端暂停 2 秒采样并预编码 SSE 快照；前端 Mantine CSS 按需导入并拆分 `Docker` 懒加载；`build.sh` 补 `-ldflags="-s -w"` 与 `dpkg-deb -Zxz -z9`，压缩 `peerbanhelper.png` 至 `64×64`。 |
+
+## Alpha.6 开发与验收
+
+2027-01-01 已关闭 Alpha 开发阶段，已发布版本为 `0.1.0-alpha.6`，见[Alpha.6 候选包验收](alpha.6.md#候选包验收)。
 
 | 编号 | 范围 | 状态 | 依据与定稿方案 |
 | --- | --- | --- | --- |
@@ -50,13 +63,13 @@
 
 ### 正式版前兼容清理清单
 
-以下三组 `PRE_RELEASE_COMPAT` 均须在 0.1.0 正式版前移除。除非用户明确要求保留，清单未核销不得发布正式版。清理仅涉及 BareNAS 代码，不改写或删除用户项目。
+以下四组 `PRE_RELEASE_COMPAT` 按两阶段退出：**W28、W33、W43 在 `0.1.0-beta.1`（最后一个测试版）立即移除**；**W47 在 `0.1.0` 正式版发布前移除**。`0.1.0` 正式版作为首个公开发行版（发布后删除 GitHub 历史测试版 Release），须达到零 `PRE_RELEASE_COMPAT`、零旧测试版升级兼容，清单未全部核销不得发布正式版。清理仅涉及 BareNAS 代码，不改写或删除用户项目。
 
-- [ ] **W28**　移除 [旧身份识别](../../internal/docker/redeploy.go) 和[对应样例](../../internal/docker/compose_test.go)。范围为 Alpha.1 未显式指定身份的 OpenList、qBittorrent 模板。保留拒绝未知身份的测试。
-- [ ] **W47**　正式版前移除 Alpha.5 及更早版本无 TZ、qBittorrent 无停机宽限的模板识别与测试，保留按实际时区重新部署。
-- [ ] **W33**　移除 Alpha.1/2 qBittorrent 与 PeerBanHelper 的旧桥接模板识别、`Bridge` 字段、旧端口识别、切换确认与译文。同步清理 [Go 测试](../../internal/docker/compose_test.go)、[浏览器样例](../../tests/smoke.cjs)和[迁移测试](../../tests/docker_errors.py)。保留 Dockge、OpenList 的原生桥接、Host 监听核验、手动重试和常规失败回滚。
-- [ ] **W43**　正式版前移除 [Samba](../../internal/samba/config.go) 对未含受管 Keepalive 段的 Alpha.3 共享配置的兼容及[升级样例](../../internal/samba/config_test.go)。同时移除 [postinst](../../packaging/debian/postinst) 为 Alpha.3 策略服务补日志标识的升级逻辑及[虚拟机用例](../../tests/debian.py)，保留新建单元的日志标识。保留外部 socket options 和未知配置拒写测试，不删除用户共享。实机两项迁移已核实，移除后仍须复测新装及已迁移配置接管。
-- [ ] **发布复核**　按[开发计划](plan.md#正式版发布前兼容逻辑清理)检查未标记分支，复测全新安装和原生项目接管，确认未知配置拒绝写入。执行 `sh tests/compat.sh`，并以正式版本号运行打包流程验证零残留。
+- [x] **W28（Beta.1 退出）**　移除 [旧身份识别](../../internal/docker/redeploy.go) 和[对应样例](../../internal/docker/compose_test.go)。范围为 Alpha.1 未显式指定身份的 OpenList、qBittorrent 模板。保留拒绝未知身份的测试。
+- [x] **W33（Beta.1 退出）**　移除 Alpha.1/2 qBittorrent 与 PeerBanHelper 的旧桥接模板识别、`Bridge` 字段、旧端口识别、切换确认与译文。同步清理 [Go 测试](../../internal/docker/compose_test.go)、[浏览器样例](../../tests/smoke.cjs)和[迁移测试](../../tests/docker_errors.py)。保留 Dockge、OpenList 的原生桥接、Host 监听核验、手动重试和常规失败回滚。
+- [x] **W43（Beta.1 退出）**　移除 [Samba](../../internal/samba/config.go) 对未含受管 Keepalive 段的 Alpha.3 共享配置的兼容及[升级样例](../../internal/samba/config_test.go)。同时移除 [postinst](../../packaging/debian/postinst) 为 Alpha.3 策略服务补日志标识的升级逻辑及[虚拟机用例](../../tests/debian.py)，保留新建单元的日志标识。保留外部 socket options 和未知配置拒写测试，不删除用户共享。实机两项迁移已核实，移除后仍须复测新装及已迁移配置接管。
+- [ ] **W47（0.1.0 正式版退出）**　Beta.1 暂留供存量容器完成 `TZ` 刷新；`0.1.0` 正式版发布前移除 Alpha.5 及更早版本无 TZ、qBittorrent 无停机宽限的模板识别与测试，保留按实际时区重新部署。
+- [ ] **正式版零残留门禁（0.1.0 发版前）**　按[开发计划](plan.md#正式版发布前兼容逻辑清理)检查未标记分支，确认无任何旧测试版升级/双读/回退逻辑，复测全新安装和原生项目接管，确认未知配置拒绝写入。执行 `sh tests/compat.sh` 与 `sh packaging/debian/check-compat.sh 0.1.0` 验证零残留。
 
 ## Alpha.2 开发与验收
 

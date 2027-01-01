@@ -198,9 +198,6 @@ export const en = {
   "至少 8 位，仅限英文字母、数字和半角标点，不含空格":
     "At least 8 characters. Use English letters, digits or ASCII punctuation. No spaces.",
   阈值: "Threshold",
-  // PRE_RELEASE_COMPAT W33: Alpha.1/2 bridge switch warning. Remove before 0.1.0.
-  "切换至 Host 将移除端口映射并短暂中断服务。":
-    "Switching to Host removes port mappings and briefly interrupts service. ",
   "Host 模式共享宿主网络，请仅向可信网络开放管理端口。":
     "Host mode shares the host network. Restrict management ports to trusted networks.",
   "BT 入站端口由 qBittorrent 管理。":
@@ -470,6 +467,8 @@ export const en = {
   时间无效: "Invalid time",
   不可用: "Unavailable",
   已占用: "In use",
+  电源策略: "Power Policy",
+  "电源策略已变化，请刷新": "Power policy changed. Refresh.",
   网络唤醒: "Wake-on-LAN",
   不支持或无法读取: "Unsupported or unreadable",
   恢复自动关机: "Resume auto shutdown",
@@ -488,6 +487,8 @@ export const en = {
   "自动关机需在固件中启用 RTC 唤醒":
     "Auto shutdown requires RTC wake in firmware.",
   "空闲时间（分钟）": "Idle time (min)",
+  "查看 IPv6（{n} 个）": "Show IPv6 ({n})",
+  "收起 IPv6（{n} 个）": "Hide IPv6 ({n})",
   "Samba 服务": "Samba service",
   新建共享: "New share",
   编辑共享: "Edit share",
@@ -695,6 +696,8 @@ export const en = {
     "Device or standby settings changed. Refresh.",
   "保留外部 hd-idle 参数，请在本机核对":
     "External hd-idle options kept. Check them locally.",
+  "无法启用休眠，请检查 hd-idle 服务":
+    "Cannot enable disk standby. Check the hd-idle service.",
   "休眠策略未生效，已恢复配置":
     "Standby policy failed. Configuration restored.",
   "项目已变化或名称冲突，请重新读取": "Project changed or name in use. Reload.",

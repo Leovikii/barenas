@@ -47,7 +47,7 @@ func links(ctx context.Context) []Link {
 	}
 	return result
 }
-func (s *State) network(ctx context.Context, r Request) error {
+func (s *State) network(ctx context.Context, r Change) error {
 	_, e := os.Stat("/usr/sbin/ethtool")
 	s.Ethtool = e == nil
 	s.Links = []Link{}
@@ -65,7 +65,7 @@ func (s *State) network(ctx context.Context, r Request) error {
 		if l.Name != r.ID || !l.Supported || l.Enabled == r.Enable {
 			continue
 		}
-		unit := "barenas-wol-" + l.Name + ".service"
+		unit := wolUnit(l.Name)
 		path := "/etc/systemd/system/" + unit
 		value := "d"
 		if r.Enable {
@@ -74,9 +74,9 @@ func (s *State) network(ctx context.Context, r Request) error {
 		body := func(v string) string {
 			return fmt.Sprintf("[Unit]\nDescription=Wake on LAN for %s\nAfter=network.target\n\n[Service]\nType=oneshot\nExecStart=/usr/sbin/ethtool -s %s wol %s\n\n[Install]\nWantedBy=multi-user.target\n", l.Name, l.Name, v)
 		}
-		old, e := os.ReadFile(path)
+		old, e := policyFile(path)
 		if !os.IsNotExist(e) && string(old) != body("g") && string(old) != body("d") {
-			return changed
+			return policyChanged
 		}
 		if e = native.WriteFile(path, []byte(body(value)), 0644, nil); e != nil {
 			return e
@@ -103,5 +103,5 @@ func (s *State) network(ctx context.Context, r Request) error {
 		}
 		return errors.New("网络唤醒未通过检查，请核对网卡状态")
 	}
-	return changed
+	return policyChanged
 }

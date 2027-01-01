@@ -41,6 +41,8 @@ type Snapshot struct {
 }
 
 type Sampler struct {
+	osName      string
+	sensors     []string
 	at          time.Time
 	total, idle uint64
 	net         map[string][2]uint64
@@ -50,20 +52,25 @@ func read(path string) string {
 	b, _ := os.ReadFile(path)
 	return strings.TrimSpace(string(b))
 }
-func temperature() *float64 {
+func NewSampler() Sampler {
+	s := Sampler{osName: "Debian " + read("/etc/debian_version")}
 	paths, _ := filepath.Glob("/sys/class/hwmon/hwmon*/name")
-	var hottest *float64
 	for _, p := range paths {
 		switch read(p) {
 		case "coretemp", "k10temp", "cpu_thermal", "zenpower":
 			inputs, _ := filepath.Glob(filepath.Dir(p) + "/temp*_input")
-			for _, file := range inputs {
-				if v, e := strconv.ParseFloat(read(file), 64); e == nil && v >= -40000 && v <= 150000 {
-					c := v / 1000
-					if hottest == nil || c > *hottest {
-						hottest = &c
-					}
-				}
+			s.sensors = append(s.sensors, inputs...)
+		}
+	}
+	return s
+}
+func (s *Sampler) temperature() *float64 {
+	var hottest *float64
+	for _, file := range s.sensors {
+		if v, e := strconv.ParseFloat(read(file), 64); e == nil && v >= -40000 && v <= 150000 {
+			c := v / 1000
+			if hottest == nil || c > *hottest {
+				hottest = &c
 			}
 		}
 	}
@@ -98,9 +105,13 @@ func (s *Sampler) cpu(stat string) *float64 {
 }
 func (s *Sampler) Sample() Snapshot {
 	now := time.Now()
+	if now.Sub(s.at) > 4*time.Second {
+		s.total = 0
+		s.net = nil
+	}
 	x := Snapshot{At: now.UTC(), Version: config.Version, Unavailable: map[string]string{}}
 	x.Host, _ = os.Hostname()
-	x.OS = "Debian " + read("/etc/debian_version")
+	x.OS = s.osName
 	var uptime float64
 	if _, err := fmt.Sscan(read("/proc/uptime"), &uptime); err == nil {
 		x.Uptime = uint64(uptime)
@@ -111,7 +122,7 @@ func (s *Sampler) Sample() Snapshot {
 	if x.CPU == nil {
 		x.Unavailable["cpuPercent"] = "等待有效采样"
 	}
-	x.Temp = temperature()
+	x.Temp = s.temperature()
 	if x.Temp == nil {
 		x.Unavailable["cpuTempC"] = "无可用传感器"
 	}

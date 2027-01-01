@@ -92,28 +92,11 @@ def redeploy(send,wait,password):
         api(dict(old,Revision=settings()["Revision"]))
         guest("grep -qx keep data-marker; test ! -e compose.yml.bak")
         assert settings()==before
-    # PRE_RELEASE_COMPAT W33: Alpha.1/2 bridge switch, rollback and rediscovery. Remove before 0.1.0.
     guest("kill $listener || true")
-    guest("""cd /opt/docker/qbittorrent; cp compose.yml /tmp/host.yml; sed -i '/network_mode: host/c\\    ports:\\n      - "8080:8080"\\n      - "6881:6881"\\n      - "6881:6881/udp"' compose.yml; docker compose up -d --wait </dev/null""")
-    bridge=settings()
-    assert bridge["Bridge"] and bridge["Revision"]!=before["Revision"]
-    guest("grep -q ports: compose.yml")
-    switch=dict(old,Revision=bridge["Revision"])
-    guest("touch /opt/docker/fail-up")
-    api(switch,expected="已恢复原配置")
-    assert settings()==bridge
-    guest("docker compose port qbittorrent 8080 | grep -q ':8080$'")
-    api(switch)
-    assert settings()==before
-    guest("cmp compose.yml /tmp/host.yml; grep -qx keep data-marker")
-    print("PASS explicit bridge to host switch",flush=True)
-    guest("""cd /opt/docker/peerbanhelper; echo keep > data/marker; cp compose.yml /tmp/pbh.yml; sed -i '/network_mode: host/c\\    ports:\\n      - "9898:9898"' compose.yml; docker compose up -d --wait </dev/null""")
     def peerban():
         state=api(path="docker?presets")
         assert "peerbanhelper" not in (state["Settings"] or {})
         return next(c for c in state["Containers"] if c.get("App")=="peerbanhelper")
-    assert "9898->9898/tcp" in peerban()["Ports"]
-    guest("cp /tmp/pbh.yml compose.yml; docker compose up -d --wait </dev/null; grep -qx keep data/marker; cd /opt/docker/qbittorrent")
     import time
     for _ in range(45):
         if peerban().get("HostPort")=="9898":
@@ -123,7 +106,7 @@ def redeploy(send,wait,password):
         raise AssertionError("PeerBanHelper host listener not rediscovered")
     # Javalin listens before the first-run API routes are registered.
     guest("""cd /opt/docker/peerbanhelper; for i in $(seq 1 60); do docker compose logs --no-color 2>&1 | grep -q 'initialize required' && break; sleep 2; done; docker compose logs --no-color 2>&1 | grep -q 'initialize required'; cd /opt/docker/qbittorrent""")
-    print("PASS native PeerBanHelper bridge to host rediscovery",flush=True)
+    print("PASS native PeerBanHelper host listener",flush=True)
     guest("cd /opt/docker/qbittorrent; docker compose exec -T qbittorrent cat /vuetorrent/version.txt </dev/null")
     print("PASS redeploy and stale revision, offline VueTorrent",flush=True)
     guest("docker image inspect --format '{{.Id}}' lscr.io/linuxserver/qbittorrent:latest")

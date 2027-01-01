@@ -55,20 +55,6 @@ func TestPresets(t *testing.T) {
 		if _, ok := recognize(name, y+"#external"); ok {
 			t.Fatal("unexpected external edit")
 		}
-		if name == "qbittorrent" {
-			// PRE_RELEASE_COMPAT W33: Alpha.1/2 bridge recognition and custom ports. Remove before 0.1.0.
-			y = strings.Replace(y, hostMode, bridgePorts[name], 1)
-			if s, ok := recognize(name, y); !ok || !s.Bridge || s.Revision == "" {
-				t.Fatal("bridge upgrade")
-			}
-			if s, ok := recognize(name, strings.Replace(y, "6881:6881/udp", "16881:6881/udp", 1)); !ok || s.Revision != "" {
-				t.Fatal("custom UDP port must stay read-only")
-			}
-			s, ok := recognize(name, strings.Replace(y, "8080:8080", "18080:8080", 1))
-			if !ok || s.Revision != "" {
-				t.Fatal("port change must remain read only")
-			}
-		}
 		if name == "qbittorrent" && (!strings.Contains(y, "source: /srv/data\n") || !strings.Contains(y, "/srv/ssd/qbittorrent/incomplete")) {
 			t.Fatal(y)
 		}
@@ -161,11 +147,6 @@ func TestPublishedOpenList(t *testing.T) {
 	y, err := preset(Request{Template: "openlist"}, nil, "UTC")
 	if err != nil {
 		t.Fatal(err)
-	}
-	// PRE_RELEASE_COMPAT W28: Alpha.1 OpenList without user and umask. Remove before 0.1.0.
-	original := strings.Replace(strings.Replace(y, "      TZ: UTC\n", "", 1), "    user: \"912:100\"\n    environment:\n      UMASK: \"002\"\n", "", 1)
-	if s, ok := recognize("openlist", original); !ok || s.Revision == "" || original == y {
-		t.Fatal(s)
 	}
 	if _, ok := recognize("openlist", strings.Replace(y, "912:100", "0:0", 1)); ok {
 		t.Fatal("untrusted identity")

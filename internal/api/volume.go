@@ -17,21 +17,30 @@ func helper(w http.ResponseWriter, r *http.Request, request, result any, timeout
 }
 
 func exchange(w http.ResponseWriter, r *http.Request, request any, timeout time.Duration, receive func(*json.Decoder) error) bool {
+	code, reason := contact(r, request, timeout, receive)
+	if code != 0 {
+		fail(w, 503, reason)
+		return false
+	}
+	return true
+}
+func contact(r *http.Request, request any, timeout time.Duration, receive func(*json.Decoder) error) (int, string) {
 	conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(r.Context(), "unix", "/run/barenas-helper.sock")
 	if err != nil {
-		fail(w, 503, "硬件助手不可用")
-		return false
+		return 502, "硬件助手不可用"
 	}
 	defer conn.Close()
 	if r.Method == "GET" {
 		stop := context.AfterFunc(r.Context(), func() { conn.Close() })
 		defer stop()
 	}
-	if conn.SetDeadline(time.Now().Add(timeout)) != nil || json.NewEncoder(conn).Encode(request) != nil || receive(json.NewDecoder(conn)) != nil {
-		fail(w, 503, "操作结果未知，请刷新后检查")
-		return false
+	if conn.SetDeadline(time.Now().Add(timeout)) != nil {
+		return 502, "硬件助手不可用"
 	}
-	return true
+	if json.NewEncoder(conn).Encode(request) != nil || receive(json.NewDecoder(conn)) != nil {
+		return 503, "操作结果未知，请刷新后检查"
+	}
+	return 0, ""
 }
 
 type preview struct {

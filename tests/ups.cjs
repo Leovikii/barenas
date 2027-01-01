@@ -237,6 +237,7 @@ async function main() {
       ).json();
       if (
         !initial.Installed ||
+        initial.Active ||
         initial.Disks.length !== count ||
         !initial.Disks.every((d) => d.Minutes === 0)
       )
@@ -263,7 +264,7 @@ async function main() {
       const powerData = await (
         await page.request.get("http://127.0.0.1/api/v1/power")
       ).json();
-      if (!powerData.Disks.every((d) => d.Minutes === 30))
+      if (!powerData.Active || !powerData.Disks.every((d) => d.Minutes === 30))
         throw Error("multi-disk standby not saved");
       const idleLog = page.waitForResponse(
         (r) => r.url().endsWith("logs?source=idle") && r.ok(),
@@ -292,7 +293,7 @@ async function main() {
         logBatch.Lines.length,
       );
       await click("电源管理");
-      await page.getByRole("tab", { name: "网络唤醒" }).click();
+      await page.getByRole("tab", { name: "电源策略" }).click();
       if (
         await page.getByRole("button", { name: "检测网络唤醒" }).isVisible()
       ) {
@@ -304,7 +305,6 @@ async function main() {
       }
       await page.getByText("不支持或无法读取").first().waitFor();
       console.log("PASS unsupported WOL");
-      await page.getByRole("tab", { name: "定时开关机" }).click();
       const auto = page.getByRole("switch", { name: "自动关机", exact: true });
       if (await auto.isEnabled()) {
         await auto.press("Space");
@@ -332,7 +332,6 @@ async function main() {
         if (!/^\d{4}-\d{2}-\d{2} 08:00 \S+$/.test(before.NextWake))
           throw Error("invalid wake preview " + before.NextWake);
         await page.getByText(before.NextWake, { exact: false }).waitFor();
-        await page.getByRole("tab", { name: "定时开关机" }).click();
         console.log("PASS planned wake", before.NextWake);
         await page
           .getByRole("switch", { name: "保持开机至重启" })
@@ -340,7 +339,11 @@ async function main() {
         await apply();
         const stale = async (Action, Revision) => {
           const response = await second.request.post(api + "power", {
-            data: { Action, Revision, Schedule: before.Schedule },
+            data: {
+              Action: "policy",
+              Revision,
+              Changes: [{ Action, Schedule: before.Schedule }],
+            },
           });
           if (
             response.status() !== 409 ||
@@ -348,7 +351,7 @@ async function main() {
           )
             throw Error("stale " + Action);
         };
-        await stale("disable-auto", before.AutoRevision);
+        await stale("disable-auto", before.PolicyRevision);
         const held = await power();
         if (!held.Auto || !held.Hold) throw Error("stale disable removed hold");
         await page.getByText("临时保持开机", { exact: true }).waitFor();
@@ -360,7 +363,7 @@ async function main() {
           })
           .press("Space");
         await apply();
-        await stale("auto", held.AutoRevision);
+        await stale("auto", held.PolicyRevision);
         const disabled = await power();
         if (disabled.Auto || disabled.NextWake)
           throw Error("stale schedule re-enabled shutdown");

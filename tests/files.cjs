@@ -130,8 +130,8 @@ module.exports = async function files(page) {
           key,
         );
         await page.screenshot({
-          path: "build/a6-" + key + "-" + lang + "-" + width + ".png",
-          fullPage: key === "sharing",
+          path: "build/b1-" + key + "-" + lang + "-" + width + ".png",
+          fullPage: true,
         });
       };
       await page.setViewportSize({ width, height: 812 });
@@ -164,7 +164,16 @@ module.exports = async function files(page) {
         await page
           .getByRole("checkbox", { name: "Movie", exact: true })
           .press("Space");
-        await button(en ? "Copy (1)" : "复制 (1)").click();
+        const copy = button(en ? "Copy (1)" : "复制 (1)");
+        assert.equal(await copy.getAttribute("data-variant"), "default");
+        assert.equal(
+          await button(en ? "Move (1)" : "移动 (1)").getAttribute(
+            "data-variant",
+          ),
+          "light",
+        );
+        await shot("selected");
+        await copy.click();
       };
       await page
         .getByRole("checkbox", { name: "Movie", exact: true })
@@ -214,6 +223,14 @@ module.exports = async function files(page) {
       const stop = button(en ? "Cancel task" : "取消任务");
       await stop.waitFor();
       await shot("task");
+      assert.equal(await stop.getAttribute("data-variant"), "subtle");
+      assert.equal(
+        await page
+          .getByRole("status")
+          .getByRole("progressbar")
+          .getAttribute("aria-valuenow"),
+        "53",
+      );
       await Promise.all([
         page.waitForResponse((r) => r.url().endsWith("/files/cancel")),
         stop.click(),
@@ -256,11 +273,28 @@ module.exports = async function files(page) {
           .getByText(label, { exact: true })
           .waitFor();
       }
+      assert.equal(await page.locator("#service-status input").count(), 0);
+      await page
+        .getByRole("switch", { name: en ? "Samba service" : "Samba 服务" })
+        .waitFor();
+      assert.equal(
+        await button(en ? "＋ New share" : "＋ 新建共享").getAttribute(
+          "data-variant",
+        ),
+        "light",
+      );
+      assert.equal(
+        await button(en ? "＋ New user" : "＋ 新建用户").getAttribute(
+          "data-variant",
+        ),
+        "default",
+      );
       await shot("sharing");
       await page.getByRole("tab", { name: en ? "Browse" : "文件浏览" }).click();
       await volume("Archive").waitFor();
       assert.equal(await move.count(), 0);
       assert.equal(await paste.count(), 0);
+      await require("./visual.cjs")(page, shot, en, width);
       console.log("PASS Files", lang, width);
     }
   assert.deepEqual(errors, []);

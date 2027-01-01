@@ -12,7 +12,7 @@
 | 存储管理 | Storage | 物理磁盘 Physical disks / 合并存储 Merged storage |
 | 文件管理 | Files | 文件浏览 Browse / 文件共享 Sharing |
 | Docker | Docker | — |
-| 电源管理 | Power | UPS UPS / 定时开关机 Auto power / 网络唤醒 Wake-on-LAN |
+| 电源管理 | Power | UPS UPS / 电源策略 Power Policy |
 | 系统设置 | Settings | 常规设置 General / 系统维护 Maintenance / 系统日志 System logs |
 
 ## 控件与状态

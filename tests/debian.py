@@ -177,11 +177,8 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             network()
             # The test trust root and HTTPS fixture live only inside this disposable guest.
             send("cd /tmp; echo '127.0.0.1 api.github.com github.com' >> /etc/hosts")
-            # PRE_RELEASE_COMPAT W43: Alpha.3 policy units. Remove before 0.1.0.
             send("units=/etc/systemd/system; auto=$units/barenas-auto.service; ups=$units/barenas-ups.service")
-            for name, script in (("auto", "auto"), ("ups", "protect")):
-                send(f"""printf '%s\\n' '[Service]' Type=oneshot 'ExecStart=/bin/sh /var/lib/barenas-policy/{script}.sh' TimeoutStartSec=31 >${name}; cp ${name} {name}.old""")
-            send("systemctl daemon-reload")
+            send("""printf '%s\\n' '[Service]' ExecStart=/bin/true SyslogIdentifier=custom >$auto; ln -s /dev/null $ups; sha256sum $auto >custom; systemctl daemon-reload""")
             send("openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj /CN=fixture -addext 'subjectAltName=DNS:api.github.com,DNS:github.com' -keyout fixture.key -out fixture.crt")
             send("cat fixture.crt >>/etc/ssl/certs/ca-certificates.crt")
             send(r"""v=$(dpkg-deb -f next.deb Version); tag=${v/\~/-}; pkg=barenas_${tag}_amd64.deb; base=Leovikii/barenas/releases; assets=$base/download/$tag; mkdir -p $assets repos/$base/tags""")
@@ -197,13 +194,8 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                 wait(b"update-log-ok")
             send("""test "$(barenas version)" = "$tag"; test "$(dpkg-query -W -f='${Version}' barenas)" = "$v"; grep -q '"Error":""' /run/barenas-update.json; echo self-update-ok""")
             wait(b"self-update-ok")
-            # PRE_RELEASE_COMPAT W43: verify Alpha.3 migration and custom units. Remove before 0.1.0.
-            for name in ("auto", "ups"):
-                send(f"""test "$(systemctl show barenas-{name} -p SyslogIdentifier --value)" = barenas-{name}; test "$(systemctl show barenas-{name} -p ActiveState --value)" = inactive""")
-                send(f"""test "$(grep -c ^SyslogIdentifier= ${name})" = 1; sed '/^SyslogIdentifier=/d' ${name} | cmp - {name}.old""")
-            send("""sed -i '/^SyslogIdentifier=/d; $a SyslogIdentifier=custom' "$auto"; sed -i '/^SyslogIdentifier=/d; s|^ExecStart=.*|ExecStart=/bin/true|' "$ups"; sha256sum "$auto" "$ups" >custom""")
-            send("dpkg -i $assets/$pkg; sha256sum -c custom; echo policy-migration-ok")
-            wait(b"policy-migration-ok")
+            send('sha256sum -c custom; test "$(readlink "$ups")" = /dev/null; echo custom-units-ok')
+            wait(b"custom-units-ok")
             send("echo 2 | LANG=C sh barenas-install.sh | grep 'Same or newer version installed'; echo same-version-ok")
             wait(b"same-version-ok")
             send("sha256sum /var/lib/barenas/account.json /var/lib/barenas/update.json >state; echo 3 | installer; test ! -e /usr/bin/barenas; sha256sum -c state; echo menu-remove-ok")
@@ -341,6 +333,12 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                         guest(f"cd /opt/docker/{app}; id=$(docker compose ps -q); docker exec $id printenv TZ | grep -qx Europe/Berlin; test $(docker exec $id date +%z) = $(date +%z)")
                         assert not api(path="docker?presets")["Settings"][app]["RefreshZone"]
                     print("PASS no silent restarts and explicit zone refresh",flush=True)
+                    guest("cd /opt/docker/qbittorrent; docker compose config -q; echo '# external change' >>compose.yml; sha256sum compose.yml >/tmp/compose.sum")
+                    assert api(path="docker?presets")["Presets"]["qbittorrent"]=="conflict"
+                    api(dict(Action="redeploy",Template="qbittorrent",Revision=before["Revision"],Disk=before["Disk"]),expected=409)
+                    guest("sha256sum -c /tmp/compose.sum; sed -i '$d' compose.yml; docker compose config -q")
+                    assert "qbittorrent" in api(path="docker?presets")["Settings"]
+                    print("PASS external Docker edits protected and recognized after restore",flush=True)
                     sys.exit(0)
                 if os.environ.get("VM_OPENLIST"):
                     from guest_api import connect
@@ -407,7 +405,11 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             api,guest=connect(send,wait,passwd,"power")
             guest(r"""sed -i 's/"$/ -a \/dev\/disk\/by-id\/wwn-0x5000000000000999 -i 1200"/' /etc/default/hd-idle""")
             state=api()
-            api(dict(Action="idle",Revision=state["Revision"],Timers={d["ID"]:30 for d in state["Disks"]}))
+            for minutes in (15,0,30):
+                api(dict(Action="idle",Revision=state["Revision"],Timers={d["ID"]:minutes for d in state["Disks"]}))
+                state=api()
+                assert state["Active"]==bool(minutes) and [d["Minutes"] for d in state["Disks"]]==[minutes,minutes]
+            print("PASS standby change, disable and re-enable",flush=True)
             guest("! grep 0999 /etc/default/hd-idle || exit 1")
             guest("mv /opt/smb.list /tmp/vm.list; echo 'deb [trusted=yes] file:/missing ./' >/opt/smb.list")
             api(dict(Packages=["mergerfs"]), "components", "APT 更新失败")
@@ -421,7 +423,7 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             # QEMU's emulated RTC only. Replace shutdown and skip unrelated activity checks.
             send("""if test -e /tmp/before-alarm && ! test -s /tmp/before-alarm; then
                 systemd-detect-virt --vm | grep -Ex 'qemu|kvm' || exit 1
-                sed -e '/^main$/d' -e 's/systemctl poweroff/record_attempt/' /var/lib/barenas-policy/auto.sh >/tmp/rtc-policy
+                sed -e '/^main$/d' -e 's/systemctl poweroff/record_attempt/' -e 's/echo "poweroff: wake /echo "test: wake /' /var/lib/barenas-policy/auto.sh >/tmp/rtc-policy
                 if grep -Eq 'poweroff|shutdown|reboot' /tmp/rtc-policy; then exit 1; fi
                 (
                     . /tmp/rtc-policy
@@ -573,6 +575,11 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             guest("test $(stat -c %g /srv/data1/batch/40000) = 100")
             guest("""testparm -s --parameter-name="socket options" 2>/dev/null | grep -q "TCP_KEEPIDLE=300 TCP_KEEPINTVL=60 TCP_KEEPCNT=3"; journalctl -u barenas -b --no-pager | grep "storage permissions" >/tmp/permission-summary; grep -q "scope=subdirectory .*processed=4 changed=2 skipped=2 failed=false.*link_or_mount:2" /tmp/permission-summary; grep -q "scope=volume " /tmp/permission-summary; ! grep -q legacy /tmp/permission-summary || exit 1""")
             print("PASS Samba keepalive and permission audit scopes",flush=True)
+            guest("cp /etc/samba/smb.conf /tmp/managed.conf; sed -i '/^# BareNAS shares$/a # unknown' /etc/samba/smb.conf; sha256sum /etc/samba/smb.conf >/tmp/smb.sum")
+            api(path="shares",expected=409)
+            guest("sha256sum -c /tmp/smb.sum; cp /tmp/managed.conf /etc/samba/smb.conf")
+            assert api(path="shares")["shares"]
+            print("PASS Samba configuration guard and native recovery",flush=True)
             # Keep the second group absent in the offline guest repository.
             guest("""echo 'APT::Update::Pre-Invoke { "echo update >>/tmp/update-count; sleep 8"; };' >/etc/apt/apt.conf.d/98slow""")
             selection=dict(Packages=["nut-client","smartmontools"], DockerSource=False)
@@ -706,7 +713,7 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
         send("dpkg -r barenas")
         if ups_only:
             independent()
-            send("systemctl is-active hd-idle; systemctl is-active barenas-ups.timer; systemctl start barenas-ups.service; systemctl is-active nut-monitor; upsc fixture ups.status | grep OL; echo independent-ups-ok")
+            send("systemctl is-active hd-idle; test $(grep -o ' -i 1800' /etc/default/hd-idle | wc -l) = 2; systemctl is-active barenas-ups.timer; systemctl start barenas-ups.service; systemctl is-active nut-monitor; upsc fixture ups.status | grep OL; echo independent-ups-ok")
             wait(b"independent-ups-ok")
             send("""cd /etc/nut; sed -i 's/OL CHRG/OB/;s/charge: 98/charge: 9.5/' data.dev; sleep 6; upsc fixture ups.status | grep OB; systemctl start barenas-ups.service; sleep 2; upsc fixture ups.status | grep FSD; echo fsd-ok""")
             wait(b"fsd-ok")
@@ -757,6 +764,39 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                 wait(b"network-ok")
                 api,guest=connect(send,wait,secrets.token_hex(16),"system/power",setup=True)
                 guest("cat /sys/block/vdb/stat >/run/zone-disk; cat /sys/class/rtc/rtc0/wakealarm >/run/zone-alarm; systemctl show barenas -p MainPID >/run/zone-pid")
+                # The guest's virtio NIC has no magic packet switch. Only emulate ethtool.
+                guest(r"""mv /usr/sbin/ethtool /usr/sbin/ethtool.real; echo d >/run/test-wol; printf '%s\n' '#!/bin/sh' 'if [ "$1" = -s ]; then echo "$4" >/run/test-wol; exit; fi' 'echo "Supports Wake-on: g"' 'echo "Wake-on: $(cat /run/test-wol)"' >/usr/sbin/ethtool; chmod 755 /usr/sbin/ethtool""")
+                initial=api(path="power")
+                nic=initial["Links"][0]["Name"]
+                wol=dict(Action="wol",ID=nic,Enable=True)
+                schedule=dict(From="23:00",Until="05:00",Idle=30,Interval=5,Hosts="",WakeTime="08:00",Days="1234567")
+                batch=dict(Action="policy",Revision=initial["PolicyRevision"],Changes=[dict(Action="auto",Schedule=schedule),dict(Action="hold",Enable=True)])
+                api(dict(batch,Changes=batch["Changes"]+[dict(Action="wol",ID="unknown",Enable=True)]),"power",expected=409)
+                assert not api(path="power")["Auto"]
+                batch["Changes"].append(wol)
+                api(batch,"power")
+                guest("systemctl reset-failed barenas; systemctl restart barenas; grep -qx SyslogIdentifier=barenas-auto /etc/systemd/system/barenas-auto.service; systemctl is-active barenas-auto.timer")
+                state=api(path="power")
+                assert state["Auto"] and state["Hold"] and state["Schedule"]==schedule and state["Links"][0]["Enabled"]
+                guest(f"wolunit=/etc/systemd/system/barenas-wol-{nic}.service; cp $wolunit /tmp/original-wol; echo '# local' >>$wolunit; sha256sum $wolunit >/tmp/wol.sum")
+                partial=dict(batch,Revision=state["PolicyRevision"],Changes=[dict(Action="hold",Enable=False),dict(wol,Enable=False)])
+                api(partial,"power",expected="策略已变化")
+                partial["Revision"]=api(path="power")["PolicyRevision"]
+                api(partial,"power",expected={"applied":1,"error":"电源策略已变化，请刷新"})
+                after=api(path="power")
+                assert after["Auto"] and not after["Hold"] and after["Links"][0]["Enabled"]
+                guest("sha256sum -c /tmp/wol.sum; cp /tmp/original-wol $wolunit; systemctl daemon-reload")
+                print("PASS schedule with simulated WOL, external edit and partial success",flush=True)
+                api(batch,"power",expected="策略已变化")
+                guest("unit=/etc/systemd/system/barenas-auto.service; cp $unit /tmp/native-unit; echo '# local' >>$unit; sha256sum $unit >/tmp/native.sum")
+                api(dict(batch,Revision=state["PolicyRevision"]),"power",expected=409)
+                api(dict(batch,Changes=batch["Changes"][:1],Revision=api(path="power")["PolicyRevision"]),"power",expected="请核对本机自动关机文件")
+                guest("sha256sum -c /tmp/native.sum; cp /tmp/native-unit $unit; systemctl daemon-reload")
+                api(dict(Action="policy",Revision=api(path="power")["PolicyRevision"],Changes=[dict(Action="disable-auto")]),"power")
+                assert not api(path="power")["Auto"]
+                guest(f"systemctl disable barenas-wol-{nic}.service; mv /usr/sbin/ethtool.real /usr/sbin/ethtool")
+                print("PASS policy preflight, combined apply, native rediscovery, stale and external file refusal",flush=True)
+                guest("systemctl show barenas -p MainPID >/run/zone-pid")
                 zone=api(path="timezone")
                 assert "Asia/Shanghai" in zone["Zones"] and zone["Zone"]=="Etc/UTC",zone["Zone"]
                 change=dict(From=zone["Zone"],To="Asia/Shanghai")
