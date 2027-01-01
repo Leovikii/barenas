@@ -246,7 +246,7 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 		if !ok {
 			return conflict
 		}
-		y, e = storedPreset(r, targets, s.zone)
+		y, e = preset(r, targets, s.zone)
 	} else {
 		tz, reason := power.Timezone(ctx)
 		if reason != "" {
@@ -301,10 +301,8 @@ func status(name string, items []Item) string {
 		return state
 	}
 	if !vacant(name) {
-		if p, s, ok := current(name); ok && s.Revision != "" {
-			if y, e := storedPreset(Request{Template: name, Disk: s.Disk, Cache: s.Cache, Subpath: s.Subpath}, []storage.Target{{Path: s.Disk}, {Path: s.Cache}}, s.zone); e == nil && y == p.yaml {
-				return "retry"
-			}
+		if _, s, ok := current(name); ok && s.Revision != "" {
+			return "retry"
 		}
 		return "conflict"
 	}

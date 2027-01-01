@@ -38,19 +38,13 @@ func TestPresets(t *testing.T) {
 		if !strings.Contains(y, "      TZ: Asia/Shanghai\n") || name == "qbittorrent" && !strings.Contains(y, "    stop_grace_period: 30s\n") {
 			t.Fatal(y)
 		}
-		// PRE_RELEASE_COMPAT W47: Alpha.5 templates without TZ. Remove before 0.1.0.
-		legacy := strings.Replace(y, "      TZ: Asia/Shanghai\n", "", 1)
-		if name == "peerbanhelper" {
-			legacy = strings.Replace(legacy, "    environment:\n", "", 1)
+		if _, ok := recognize(name, strings.Replace(y, "      TZ: Asia/Shanghai\n", "", 1)); ok {
+			t.Fatal(name, "missing timezone")
 		}
 		if name == "qbittorrent" {
-			legacy = strings.Replace(legacy, "    stop_grace_period: 30s\n", "", 1)
-		}
-		if retry, err := storedPreset(r, targets, ""); err != nil || retry != legacy {
-			t.Fatal(name, "retry")
-		}
-		if s, ok := recognize(name, legacy); !ok || s.Revision == "" || s.zone != "" {
-			t.Fatal(name, legacy)
+			if _, ok := recognize(name, strings.Replace(y, "    stop_grace_period: 30s\n", "", 1)); ok {
+				t.Fatal("missing stop grace period")
+			}
 		}
 		if _, ok := recognize(name, y+"#external"); ok {
 			t.Fatal("unexpected external edit")

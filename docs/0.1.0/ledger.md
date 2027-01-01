@@ -1,10 +1,21 @@
-# BareNAS 0.1.0-beta.1 开发台账
+# BareNAS 0.1.0 开发台账
 
 [开发计划](plan.md) · [Beta.1 问题与计划](beta.1.md) · [Alpha.6 问题与验证](alpha.6.md) · [Alpha.5 问题与验证](alpha.5.md) · [Alpha.4 问题与验证](alpha.4.md) · [Alpha.3 问题与计划](alpha.3.md) · [Alpha.2 问题与验证](alpha.2.md) · [Alpha.1 实施与验证](alpha.1.md) · [实机清单](hardware.md) · [开发阶段记录](dev.md)
 
+## 正式版实施与验收
+
+依据 [Beta.1 实机复验](hardware.md#正式版前待修复)进入 0.1.0 开发。逐项记录[方案和验收证据](stable.md)。
+
+| 编号 | 问题 | 方案及通过条件 | 状态 |
+| --- | --- | --- | --- |
+| W56 | 维护时间晚显示 14 小时 | 强制以 UTC 读取，校验两个定时器的显示与原生时间 | 实机接口及浏览器通过 |
+| W57 | 在线更新旧进程退出超时 | 停服时结束助手等待，独立安装继续，核验正常退出及更新结果 | 隔离升级通过 |
+| W58 | 更新后偶发尚未检查 | 取消不占检查间隔，慢响应自动恢复，真实失败仍限流 | 单测及慢响应升级通过 |
+| W59 | W47 兼容退出及正式版验收 | 删除旧模板识别和迁移测试，核对门禁、新装、配置接管及未知配置拒写 | 门禁及重装通过，[现场项待验](hardware.md#正式版候选包实机验收) |
+
 ## Beta.1 实施与验收
 
-2027-01-01 关闭 Alpha 开发阶段，进入 Beta 首个开发阶段，基线与已发布版本为 `0.1.0-alpha.6`。
+2027-01-01，基于 `0.1.0-alpha.6` 发布 `0.1.0-beta.1`。见[发布版实机复验](hardware.md#beta1-发布版实机复验)。正式版前需修复维护时间显示和网页更新问题，并完成 W47 清理。
 
 | 编号 | 范围 | 状态 | 依据与定稿方案 |
 | --- | --- | --- | --- |
@@ -68,8 +79,8 @@
 - [x] **W28（Beta.1 退出）**　移除 [旧身份识别](../../internal/docker/redeploy.go) 和[对应样例](../../internal/docker/compose_test.go)。范围为 Alpha.1 未显式指定身份的 OpenList、qBittorrent 模板。保留拒绝未知身份的测试。
 - [x] **W33（Beta.1 退出）**　移除 Alpha.1/2 qBittorrent 与 PeerBanHelper 的旧桥接模板识别、`Bridge` 字段、旧端口识别、切换确认与译文。同步清理 [Go 测试](../../internal/docker/compose_test.go)、[浏览器样例](../../tests/smoke.cjs)和[迁移测试](../../tests/docker_errors.py)。保留 Dockge、OpenList 的原生桥接、Host 监听核验、手动重试和常规失败回滚。
 - [x] **W43（Beta.1 退出）**　移除 [Samba](../../internal/samba/config.go) 对未含受管 Keepalive 段的 Alpha.3 共享配置的兼容及[升级样例](../../internal/samba/config_test.go)。同时移除 [postinst](../../packaging/debian/postinst) 为 Alpha.3 策略服务补日志标识的升级逻辑及[虚拟机用例](../../tests/debian.py)，保留新建单元的日志标识。保留外部 socket options 和未知配置拒写测试，不删除用户共享。实机两项迁移已核实，移除后仍须复测新装及已迁移配置接管。
-- [ ] **W47（0.1.0 正式版退出）**　Beta.1 暂留供存量容器完成 `TZ` 刷新；`0.1.0` 正式版发布前移除 Alpha.5 及更早版本无 TZ、qBittorrent 无停机宽限的模板识别与测试，保留按实际时区重新部署。
-- [ ] **正式版零残留门禁（0.1.0 发版前）**　按[开发计划](plan.md#正式版发布前兼容逻辑清理)检查未标记分支，确认无任何旧测试版升级/双读/回退逻辑，复测全新安装和原生项目接管，确认未知配置拒绝写入。执行 `sh tests/compat.sh` 与 `sh packaging/debian/check-compat.sh 0.1.0` 验证零残留。
+- [x] **W47（0.1.0 正式版退出）**　已移除旧模板识别、重试分支和迁移样例。缺少 TZ 或 qBittorrent 停机宽限的配置拒绝接管。保留按实际时区重新部署。
+- [x] **正式版零残留门禁**　按[开发计划](plan.md#正式版发布前兼容逻辑清理)复核未标记分支，移除开发版排序，复测全新安装和原生项目接管，确认未知配置拒写。`sh tests/compat.sh` 与 `sh packaging/debian/check-compat.sh 0.1.0` 均通过。见[候选包验收](stable.md#候选包验收)。
 
 ## Alpha.2 开发与验收
 

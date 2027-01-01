@@ -32,15 +32,7 @@ func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.Close()
 	if req.Follow {
-		done := make(chan struct{})
-		defer close(done)
-		go func() {
-			select {
-			case <-s.shuttingDown:
-				conn.Close()
-			case <-done:
-			}
-		}()
+		defer closeOnShutdown(conn, s.shuttingDown)()
 	}
 	stop := context.AfterFunc(r.Context(), func() { conn.Close() })
 	defer stop()

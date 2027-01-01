@@ -78,6 +78,9 @@ func (s *Server) updateStatus(w http.ResponseWriter, r *http.Request) {
 			ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 			defer cancel()
 			list, arch, e := update.Check(ctx)
+			if ctx.Err() == context.Canceled {
+				return
+			}
 			c.attempt = time.Now()
 			if e == nil {
 				c.list, c.arch, c.checked = list, arch, c.attempt
@@ -127,7 +130,8 @@ func (s *Server) applyUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Print("开始更新 ", req.Version)
 	var result storage.Result
-	code, reason := contact(r, map[string]string{"SelfUpdate": req.Version}, 625*time.Second, func(d *json.Decoder) error { return d.Decode(&result) })
+	// The independent APT unit waits for this service to stop during installation.
+	code, reason := contact(r, map[string]string{"SelfUpdate": req.Version}, 625*time.Second, s.shuttingDown, func(d *json.Decoder) error { return d.Decode(&result) })
 	if code != 0 {
 		if code == 503 {
 			// APT can outlive the helper. Let the page reconcile from the restarted service.

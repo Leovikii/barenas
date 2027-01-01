@@ -160,6 +160,8 @@
 
 ## 候选包验收
 
+发布包另见[实机复验和正式版前待修复项](hardware.md#beta1-发布版实机复验)。
+
 2027-01-01 在 WSL Debian 隔离回环网络、Chromium 和 Debian 13 KVM 临时虚拟盘验证 amd64 包。SHA-256 为 `07d28bd9d920c95d4b46fb8cec004c13cd1e7e7d88a6b814b77bdfaa97cbd252`。未接触真实 NAS，虚拟机电源测试不代表物理主板唤醒或真实 UPS 断电验证。
 
 - **检查**　`gofmt`、`go vet ./...`、`go test -race ./...`、Prettier、TypeScript、Vite、deb 打包、Compose 四预设校验、兼容门禁、安装摘要、自动关机和 UPS 策略脚本均通过。

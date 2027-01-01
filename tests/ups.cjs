@@ -6,7 +6,10 @@ const create = process.argv[2] === "create";
 async function main() {
   const b = await chromium.launch();
   try {
-    const page = await b.newPage({ locale: "zh-CN" });
+    const page = await b.newPage({
+      locale: "zh-CN",
+      timezoneId: "Asia/Shanghai",
+    });
     page.setDefaultTimeout(45000);
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).click();
@@ -67,7 +70,13 @@ async function main() {
       );
       await click("系统设置");
       await page.getByRole("tab", { name: "系统维护" }).click();
-      console.log("maintenance", await (await timers).json());
+      const trim = (await (await timers).json()).find(
+        (t) => t.Name === "fstrim",
+      );
+      assert.equal(trim.Next, "2099-01-02T19:10:32Z");
+      assert.match(trim.Finished, /Z$/);
+      await page.getByText(/2099.*3:10:32/).waitFor();
+      console.log("PASS maintenance UTC and local display");
       await page.getByTitle("exit-code").filter({ hasText: "失败" }).waitFor();
       await page.getByText("未安装", { exact: true }).first().waitFor();
       await page.getByRole("tab", { name: "系统日志" }).click();

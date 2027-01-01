@@ -18,9 +18,11 @@ func fields(text string) map[string]string {
 		if ok && v != "n/a" {
 			switch k {
 			case "LastTriggerUSec", "NextElapseUSecRealtime", "ExecMainExitTimestamp":
-				if at, err := time.Parse("Mon 2006-01-02 15:04:05 UTC", v); err == nil {
-					v = at.Format(time.RFC3339)
+				at, err := time.Parse("Mon 2006-01-02 15:04:05 UTC", v)
+				if err != nil {
+					continue
 				}
+				v = at.Format(time.RFC3339)
 			}
 			m[k] = v
 		}
@@ -29,7 +31,7 @@ func fields(text string) map[string]string {
 }
 func show(ctx context.Context, unit, properties string) map[string]string {
 	cmd := exec.CommandContext(ctx, "/usr/bin/systemctl", "show", "--timestamp=utc", "--no-pager", "--property="+properties, unit)
-	cmd.Env = append(cmd.Environ(), "LC_ALL=C")
+	cmd.Env = append(cmd.Environ(), "LC_ALL=C", "TZ=UTC")
 	out, e := cmd.Output()
 	if e != nil {
 		return nil

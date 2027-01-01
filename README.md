@@ -8,14 +8,14 @@
 
 ## 快速开始
 
-当前为 [Alpha 测试版](https://github.com/Leovikii/barenas/releases)，建议使用独立测试机。准备 Debian 13 amd64、`curl` 和 `python3`，确保 **HTTP 80 端口空闲且仅对可信局域网开放**。
+准备 Debian 13 amd64、`curl` 和 `python3`，确保 **HTTP 80 端口空闲且仅对可信局域网开放**。详见[安装与使用说明](docs/0.1.0/release.md)。
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/Leovikii/barenas/main/packaging/debian/barenas-install.sh &&
 sudo sh barenas-install.sh
 ```
 
-当前请选择 **2 安装最新版（包含预览版）**。安装完成后 BareNAS 自动启动并随系统开机启动。
+选择 **1 安装正式版**。若[发布页](https://github.com/Leovikii/barenas/releases)尚无正式版，脚本会退出。安装完成后 BareNAS 自动启动并随系统开机启动。
 
 用浏览器访问 NAS 的局域网地址（例如 `http://192.168.1.10/`），创建管理员，按总览中的「初始化清单」设置共享和应用。
 

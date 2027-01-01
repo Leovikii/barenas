@@ -184,9 +184,20 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             send(r"""v=$(dpkg-deb -f next.deb Version); tag=${v/\~/-}; pkg=barenas_${tag}_amd64.deb; base=Leovikii/barenas/releases; assets=$base/download/$tag; mkdir -p $assets repos/$base/tags""")
             send("mv next.deb $assets/$pkg; (cd $assets; sha256sum $pkg > SHA256SUMS)")
             send("""printf '{"tag_name":"%s","draft":false,"prerelease":true,"assets":[{"name":"%s"},{"name":"SHA256SUMS"}]}' "$tag" "$pkg" >repos/$base/tags/$tag; printf '[%s]' "$(cat repos/$base/tags/$tag)" >repos/$base/index.html""")
-            send("""python3 -c 'import http.server as h,ssl; s=h.ThreadingHTTPServer(("127.0.0.1",443),h.SimpleHTTPRequestHandler); c=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain("fixture.crt","fixture.key"); s.socket=c.wrap_socket(s.socket,server_side=True); s.serve_forever()' >/tmp/fixture.log 2>&1 &""")
+            # Keep the reconnect check in flight when the browser reloads.
+            send("""python3 -c 'import http.server as h,ssl,time
+class Slow(h.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        time.sleep(0.4)
+        super().do_GET()
+s=h.ThreadingHTTPServer(("127.0.0.1",443),Slow)
+c=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+c.load_cert_chain("fixture.crt","fixture.key")
+s.socket=c.wrap_socket(s.socket,server_side=True)
+s.serve_forever()' >/tmp/fixture.log 2>&1 &""")
             send("sleep 1; systemctl restart barenas; echo release-ready-ok")
             wait(b"release-ready-ok")
+            send("oldpid=$(systemctl show barenas -p MainPID --value); test \"$oldpid\" -gt 0")
             try:
                 subprocess.run(["node", "tests/update.cjs"], check=True, timeout=240)
             finally:
@@ -194,6 +205,8 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                 wait(b"update-log-ok")
             send("""test "$(barenas version)" = "$tag"; test "$(dpkg-query -W -f='${Version}' barenas)" = "$v"; grep -q '"Error":""' /run/barenas-update.json; echo self-update-ok""")
             wait(b"self-update-ok")
+            send("""test "$(systemctl show barenas -p MainPID --value)" != "$oldpid"; journalctl -b -u barenas -o cat >/tmp/update-service; if grep -E 'context deadline exceeded|Main process exited|Failed with result' /tmp/update-service; then exit 1; fi; echo clean-stop-ok""")
+            wait(b"clean-stop-ok")
             send('sha256sum -c custom; test "$(readlink "$ups")" = /dev/null; echo custom-units-ok')
             wait(b"custom-units-ok")
             send("echo 2 | LANG=C sh barenas-install.sh | grep 'Same or newer version installed'; echo same-version-ok")
@@ -206,6 +219,11 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             send("""sed "s/$tag/$stable/g;s/true/false/" repos/$base/tags/$tag >stable.json; printf '[%s,%s]' "$(cat stable.json)" "$(cat repos/$base/tags/$tag)" >repos/$base/index.html""")
             send("""for choice in 1 2; do if echo $choice | LANG=zh_CN.UTF-8 sh barenas-install.sh >out 2>&1; then exit 1; fi; grep -F "BareNAS $stable (amd64)" out; grep '安装包校验失败' out; test ! -e /usr/bin/barenas; done; echo stable-first-ok""")
             wait(b"stable-first-ok")
+            # Exercise a real stable artifact alongside a newer prerelease.
+            if "~" not in subprocess.check_output(["dpkg-deb", "-f", previous, "Version"], text=True):
+                send("""release=$(dpkg-deb -f barenas.deb Version); dir=$base/download/$release; mkdir -p "$dir"; cp barenas.deb "$dir/barenas_${release}_amd64.deb"; (cd "$dir"; sha256sum *.deb >SHA256SUMS)""")
+                send("""sed "s/$stable/$release/g" stable.json >current.json; printf '[%s,%s]' "$(cat current.json)" "$(cat repos/$base/tags/$tag)" >repos/$base/index.html; echo 1 | installer; test "$(barenas version)" = "$release"; sha256sum -c state; echo stable-install-ok""")
+                wait(b"stable-install-ok")
             send("""printf '[%s]' "$(cat repos/$base/tags/$tag)" >repos/$base/index.html; echo 2 | installer; test "$(barenas version)" = "$tag"; sha256sum -c state; echo menu-install-ok""")
             wait(b"menu-install-ok")
             sys.exit(0)
@@ -324,9 +342,6 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                     for app in apps:
                         guest(f"cd /opt/docker/{app}; id=$(docker compose ps -q); docker inspect -f '{{{{.State.StartedAt}}}}' $id | cmp - /tmp/{app}.start; docker exec $id printenv TZ | grep -qx Asia/Shanghai")
                     for app in ["openlist","qbittorrent"]:
-                        if app=="openlist":
-                            # PRE_RELEASE_COMPAT W47: recover the Alpha.5 template. Remove before 0.1.0.
-                            guest("sed -i '/^      TZ: /d' /opt/docker/openlist/compose.yml")
                         before=api(path="docker?presets")["Settings"][app]
                         assert before["RefreshZone"]
                         api(dict(Action="redeploy",Template=app,Revision=before["Revision"],Disk=before["Disk"]))
@@ -469,9 +484,10 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             assert state["Charge"]==10 and state["Delay"]==state["Runtime"]==0
             print("PASS switched from outage delay to charge only",flush=True)
             # Only in the disposable guest. No discard or scrub command is run.
+            send("""timedatectl set-timezone Asia/Shanghai; systemctl stop fstrim.timer; printf '%s\\n' '[Timer]' 'OnCalendar=2099-01-03 03:10:32' 'AccuracySec=1s' >/run/systemd/system/fstrim.timer""")
             send("""systemctl stop fstrim.timer; printf '%s\\n' '[Service]' 'Type=oneshot' 'ExecStart=/usr/bin/false' >/run/systemd/system/fstrim.service; systemctl daemon-reload; systemctl show fstrim.service -p ExecStart | grep /usr/bin/false""")
             send("if systemctl start fstrim.service; then exit 1; fi; systemctl show fstrim.service -p Result | grep exit-code")
-            send("systemctl show fstrim.service -p ExecMainStartTimestampMonotonic >/tmp/last-run; systemctl show fstrim.timer -p LastTriggerUSec >/tmp/last-trigger")
+            send("systemctl start fstrim.timer; systemctl show fstrim.service -p ExecMainStartTimestampMonotonic >/tmp/last-run; systemctl show fstrim.timer -p LastTriggerUSec >/tmp/last-trigger")
             send("""printf '%s\\n' 'for i in $(seq 1 250); do' ' for j in $(seq 1 30); do echo "burst-$i-$j"; done' ' echo "password=fixture-hidden"; sleep .2' 'done' >/tmp/burst; systemd-run --unit=xfs_scrub@burst.service /bin/sh /tmp/burst; echo stress-ok""")
             wait(b"stress-ok")
             ui("maintenance")

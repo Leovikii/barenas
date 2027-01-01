@@ -17,19 +17,34 @@ func helper(w http.ResponseWriter, r *http.Request, request, result any, timeout
 }
 
 func exchange(w http.ResponseWriter, r *http.Request, request any, timeout time.Duration, receive func(*json.Decoder) error) bool {
-	code, reason := contact(r, request, timeout, receive)
+	code, reason := contact(r, request, timeout, nil, receive)
 	if code != 0 {
 		fail(w, 503, reason)
 		return false
 	}
 	return true
 }
-func contact(r *http.Request, request any, timeout time.Duration, receive func(*json.Decoder) error) (int, string) {
+func closeOnShutdown(conn net.Conn, shutdown <-chan struct{}) func() {
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-shutdown:
+			conn.Close()
+		case <-done:
+		}
+	}()
+	return func() { close(done) }
+}
+
+func contact(r *http.Request, request any, timeout time.Duration, shutdown <-chan struct{}, receive func(*json.Decoder) error) (int, string) {
 	conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(r.Context(), "unix", "/run/barenas-helper.sock")
 	if err != nil {
 		return 502, "硬件助手不可用"
 	}
 	defer conn.Close()
+	if shutdown != nil {
+		defer closeOnShutdown(conn, shutdown)()
+	}
 	if r.Method == "GET" {
 		stop := context.AfterFunc(r.Context(), func() { conn.Close() })
 		defer stop()

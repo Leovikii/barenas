@@ -31,25 +31,6 @@ var published = regexp.MustCompile(`(?m)^      - "([0-9]{1,5}):([0-9]{1,5})(/(tc
 
 const hostMode = "    network_mode: host\n"
 
-// PRE_RELEASE_COMPAT W47: compare and retry exact pre-Alpha.6 templates. Remove before 0.1.0.
-func storedPreset(r Request, targets []storage.Target, zone string) (string, error) {
-	if zone != "" {
-		return preset(r, targets, zone)
-	}
-	expected, err := preset(r, targets, "UTC")
-	if err != nil {
-		return "", err
-	}
-	expected = strings.Replace(expected, "      TZ: UTC\n", "", 1)
-	if r.Template == "peerbanhelper" {
-		expected = strings.Replace(expected, "    environment:\n", "", 1)
-	}
-	if r.Template == "qbittorrent" {
-		expected = strings.Replace(expected, "    stop_grace_period: 30s\n", "", 1)
-	}
-	return expected, nil
-}
-
 // Only a host port override may differ, and makes the project read-only.
 func recognize(name, y string) (Settings, bool) {
 	r := Request{Template: name}
@@ -65,7 +46,7 @@ func recognize(name, y string) (Settings, bool) {
 	}
 	_, value, _ := strings.Cut(y, "      TZ: ")
 	zone, _, _ := strings.Cut(value, "\n")
-	expected, err := storedPreset(r, targets, zone)
+	expected, err := preset(r, targets, zone)
 	if err != nil {
 		return Settings{}, false
 	}
