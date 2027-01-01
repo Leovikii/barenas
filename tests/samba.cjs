@@ -255,7 +255,7 @@ async function main() {
         const service = page.getByRole("switch", { name: "Samba 服务" });
         assert.equal(await service.isChecked(), checked);
         if (checked) {
-          await service.click();
+          await service.locator("..").click();
           await apply("停止服务");
         } else
           await Promise.all([
@@ -263,7 +263,7 @@ async function main() {
               (r) =>
                 r.url().endsWith("/shares") && r.request().method() === "GET",
             ),
-            service.click(),
+            service.locator("..").click(),
           ]);
       }
       const final = await (

@@ -1,4 +1,12 @@
-import { Button, Group, Popover, Stack, Text, Loader } from "@mantine/core";
+import {
+  Progress,
+  Button,
+  Group,
+  Popover,
+  Stack,
+  Text,
+  Loader,
+} from "@mantine/core";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { size } from "./size";
@@ -256,7 +264,19 @@ export function TaskMenu({
       </Popover.Target>
       <Popover.Dropdown mah="75dvh" style={{ overflowY: "auto" }}>
         <Stack gap="xs" style={{ overflowWrap: "anywhere" }} role="status">
-          <b>{Kind === "permissions" ? t("统一权限") : title}</b>
+          {transferring && task.Running && task.ID > 0 ? (
+            <>
+              <Group justify="space-between">
+                <b>{t(Kind === "move" ? "移动" : "复制")}</b>
+                <Text style={{ fontVariantNumeric: "tabular-nums" }}>
+                  {Index}%
+                </Text>
+              </Group>
+              <Progress aria-label={title} value={Index} size="sm" />
+            </>
+          ) : (
+            <b>{Kind === "permissions" ? t("统一权限") : title}</b>
+          )}
           {Kind === "permissions" && (
             <>
               <Text size="sm">{Target}</Text>
@@ -271,14 +291,17 @@ export function TaskMenu({
             </>
           )}
           {(task.Error || Kind !== "permissions") && (
-            <Text size="sm" c={task.Error ? "red" : undefined}>
+            <Text
+              size="sm"
+              c={task.Error ? "red" : transferring ? "dimmed" : undefined}
+            >
               {task.Error ? msg(task.Error) : detail}
             </Text>
           )}
           {transferring && task.Running && (
             <Button
               color="red"
-              variant="light"
+              variant="subtle"
               disabled={!task.ID}
               onClick={() =>
                 void call("files/cancel", "POST", { ID: task.ID }, true).catch(

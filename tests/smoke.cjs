@@ -416,6 +416,69 @@ async function main() {
       .locator(".mantine-Popover-dropdown")
       .getByRole("button", { name: "关闭" })
       .click();
+    const triggerUpdate = async (code) => {
+      await page.route(
+        "**/api/v1/update/apply",
+        (r) =>
+          r.fulfill({
+            status: code,
+            json: {
+              error:
+                code === 503 ? "操作结果未知，请刷新后检查" : "硬件助手不可用",
+            },
+          }),
+        { times: 1 },
+      );
+      await page.getByRole("button", { name: "更新", exact: true }).click();
+      await page.getByRole("button", { name: "确认更新" }).click();
+      await page
+        .getByRole("dialog", { name: "确认更新" })
+        .waitFor({ state: "hidden" });
+    };
+    await triggerUpdate(502);
+    await page.getByText("硬件助手不可用").waitFor();
+    await page
+      .locator(".mantine-Popover-dropdown")
+      .getByRole("button", { name: "关闭" })
+      .click();
+    const snap = await (
+      await page.request.get(url + "/api/v1/overview")
+    ).json();
+    const reloadVersion = async () => {
+      await Promise.all([
+        page.waitForEvent("framenavigated", {
+          predicate: (f) => f === page.mainFrame(),
+        }),
+        page.evaluate(
+          (v) =>
+            window.events.dispatchEvent(
+              new MessageEvent("overview.updated", {
+                data: JSON.stringify({ ...v, version: "0.2.0-beta.1" }),
+              }),
+            ),
+          snap,
+        ),
+      ]);
+      await page.getByText("关于", { exact: true }).waitFor();
+    };
+    await triggerUpdate(503);
+    assert(await page.getByRole("button", { name: "检查更新" }).isDisabled());
+    assert.equal(await page.getByText("操作结果未知，请刷新后检查").count(), 0);
+    await reloadVersion();
+    await page.getByRole("button", { name: "检查更新" }).click();
+    await page.getByText(/发现新版本 0.2.0-beta.1/).waitFor();
+    await Promise.all([
+      page.waitForResponse((r) => r.url().includes("update?auto=1")),
+      page.evaluate(() => window.events.dispatchEvent(new Event("open"))),
+    ]);
+    await page
+      .getByText(/发现新版本 0.2.0-beta.1/)
+      .waitFor({ state: "hidden" });
+    await reloadVersion();
+    console.log(
+      "PASS helper unavailable, uncertain update, cache refresh and external version reload",
+    );
+    await page.getByRole("button", { name: "检查更新" }).click();
     await page.getByRole("button", { name: "更新", exact: true }).click();
     await page.keyboard.press("Escape");
     await page.getByRole("dialog").waitFor({ state: "hidden" });
@@ -1359,6 +1422,11 @@ async function main() {
             .waitFor();
           assert.equal(await button(name).getAttribute("aria-current"), "page");
         }
+        await page.waitForTimeout(300);
+        await page.screenshot({
+          path: "build/b1-page" + names.indexOf(name) + "-" + width + ".png",
+          fullPage: true,
+        });
         const sections = await page.getByRole("tab").all();
         if (sections.length > 1) {
           await sections[1].hover();
@@ -1467,7 +1535,7 @@ async function main() {
       Auto: true,
       Hold: false,
       Reason: "",
-      AutoRevision: "a",
+      PolicyRevision: "a",
       Revision: "d",
       Installed: true,
       Active: true,
@@ -1502,18 +1570,21 @@ async function main() {
         return route.fulfill({ json: power });
       const data = route.request().postDataJSON();
       writes.push(data);
-      if (data.Action === "auto") {
-        power.Schedule = data.Schedule;
-        power.AutoRevision = "b";
-      }
-      if (data.Action === "hold") power.Hold = data.Enable;
-      if (data.Action === "wol") {
-        if (data.ID === "eth1")
-          return route.fulfill({
-            status: 409,
-            json: { error: "配置已变化，请刷新" },
-          });
-        power.Links[0].Enabled = true;
+      if (data.Action === "policy") {
+        assert.equal(data.Revision, power.PolicyRevision);
+        for (const [i, c] of data.Changes.entries()) {
+          if (c.Action === "auto") power.Schedule = c.Schedule;
+          if (c.Action === "hold") power.Hold = c.Enable;
+          if (c.Action === "wol") {
+            if (c.ID === "eth1")
+              return route.fulfill({
+                status: 409,
+                json: { error: "配置已变化，请刷新", applied: i },
+              });
+            power.Links[0].Enabled = c.Enable;
+          }
+        }
+        power.PolicyRevision = "b";
       }
       return route.fulfill({ status: 204 });
     });
@@ -1560,7 +1631,7 @@ async function main() {
       await nvme
         .getByRole("button", { name: "Format", exact: true })
         .getAttribute("data-variant"),
-      "light",
+      "subtle",
     );
     const sleeping = page.locator('[data-device="sda"]');
     const blockedFormat = sleeping.locator(".disk-foot span[tabindex]");
@@ -1653,7 +1724,10 @@ async function main() {
         );
         const [color, expected, bg] = await moon.evaluate((el, tone) => {
           const probe = document.createElement("span");
-          probe.style.color = "var(--mantine-color-" + tone + "-light-color)";
+          probe.style.color =
+            tone === "rose"
+              ? "var(--mantine-color-rose-5)"
+              : "var(--mantine-color-dark-1)";
           el.append(probe);
           const expected = getComputedStyle(probe).color;
           probe.remove();
@@ -1804,7 +1878,7 @@ async function main() {
       "硬盘休眠",
     );
     await visit("电源管理");
-    await tab("定时开关机").click();
+    await tab("电源策略").click();
     for (const [wake, auto, label] of [
       ["0", true, "已启用"],
       ["0", false, "未启用"],
@@ -1869,7 +1943,7 @@ async function main() {
       await page
         .locator(".mantine-Tabs-panel:visible .mantine-Paper-root")
         .count(),
-      2,
+      3,
     );
     await page.getByRole("combobox", { name: "连续空闲", exact: true }).click();
     await page.getByRole("option", { name: "自定义" }).click();
@@ -1887,27 +1961,28 @@ async function main() {
         .last(),
     );
     await page.getByRole("switch", { name: "保持开机至重启" }).press("Space");
+    await page.getByRole("switch", { name: "eth0 WOL" }).press("Space");
+    assert.equal(await page.locator("#policy-actions .action-bar").count(), 1);
     await button("应用").click();
     await button("应用").waitFor({ state: "hidden" });
     assert.equal(await page.getByRole("dialog").count(), 0);
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].Revision, "a");
     assert.deepEqual(
-      writes.map((w) => [w.Action, w.Revision]),
-      [
-        ["auto", "a"],
-        ["hold", "b"],
-      ],
+      writes[0].Changes.map((c) => c.Action),
+      ["auto", "hold", "wol"],
     );
-    await tab("网络唤醒").click();
+    await page.getByText("临时保持开机", { exact: true }).waitFor();
     for (const l of power.Links)
       await page.getByRole("switch", { name: l.Name + " WOL" }).press("Space");
     await button("应用").click();
     await page.getByText(/配置已变化，请刷新/).waitFor();
     await page.getByText(/已应用 eth0/).waitFor();
-    assert(await page.getByRole("switch", { name: "eth0 WOL" }).isChecked());
+    assert(!(await page.getByRole("switch", { name: "eth0 WOL" }).isChecked()));
     assert(!(await page.getByRole("switch", { name: "eth1 WOL" }).isChecked()));
     await page.unroute("**/api/v1/power");
     console.log(
-      "PASS shared page actions, column alignment, draft reset, revision chaining and partial failure",
+      "PASS shared page actions, column alignment, draft reset, single policy request and partial failure",
     );
     let logReads = 0;
     await page.route("**/api/v1/logs?*", async (route) => {
@@ -2352,18 +2427,19 @@ async function main() {
       await page.unroute("**/api/v1/ups");
     }
     const saved = structuredClone(fixture);
-    // PRE_RELEASE_COMPAT W33: Alpha.1/2 qBittorrent and PeerBanHelper bridge fixtures. Remove before 0.1.0.
     for (const [App, State, Ports] of [
       ["dockge", "running", "127.0.0.1:5001->5001/tcp"],
-      [
-        "qbittorrent",
-        "running",
-        "0.0.0.0:6881->6881/tcp, 0.0.0.0:18080->8080/tcp, [::]:18080->8080/tcp",
-      ],
+      ["qbittorrent", "running", ""],
       ["openlist", "exited", "0.0.0.0:5244->5244/tcp"],
-      ["peerbanhelper", "running", "0.0.0.0:9898->9898/udp"],
+      ["peerbanhelper", "running", ""],
     ]) {
-      fixture.Containers.push({ Name: App + "-1", App, State, Ports });
+      fixture.Containers.push({
+        Name: App + "-1",
+        App,
+        State,
+        Ports,
+        HostPort: App === "qbittorrent" ? "8080" : undefined,
+      });
       fixture.Presets[App] = "deployed";
     }
     fixture.Settings = {
@@ -2456,7 +2532,7 @@ async function main() {
       fixture.Settings[key].RefreshZone = false;
     }
     await button("刷新").click();
-    const expected = "http://" + new URL(page.url()).hostname + ":18080/";
+    const expected = "http://" + new URL(page.url()).hostname + ":8080/";
     assert.equal(await open.getAttribute("href"), expected);
     assert.equal(await page.locator("table a").count(), 0);
     await page
@@ -2767,6 +2843,10 @@ async function main() {
     await tab("Sharing").click();
     assert.equal(
       await button("＋ New share").getAttribute("data-variant"),
+      "default",
+    );
+    assert.equal(
+      await button("＋ New user").getAttribute("data-variant"),
       "light",
     );
     const guideDialog = page.getByRole("dialog");
@@ -2843,7 +2923,7 @@ async function main() {
         }
         assert.equal(
           await page.locator("#service-status").getByRole("switch").count(),
-          1,
+          0,
         );
         assert.equal(
           await page
@@ -2935,7 +3015,11 @@ async function main() {
     await page.getByText("Media", { exact: true }).waitFor();
     assert.equal(
       await button("＋ New share").getAttribute("data-variant"),
-      "filled",
+      "light",
+    );
+    assert.equal(
+      await button("＋ New user").getAttribute("data-variant"),
+      "default",
     );
     await button("＋ New share").click();
     const selectSpace = async (path) => {

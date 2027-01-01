@@ -121,7 +121,9 @@ func parse(data string) (string, []Share, error) {
 	if render(shares) != begin+body+end {
 		return "", nil, invalid
 	}
-	// PRE_RELEASE_COMPAT W43: Alpha.3 managed shares lack tuning. Require it before 0.1.0 unless externally configured.
+	if !strings.HasSuffix(before, tuning) && !socketOption.MatchString(before+after) {
+		return "", nil, invalid
+	}
 	before = strings.TrimSuffix(before, tuning)
 	return before + after, shares, nil
 }

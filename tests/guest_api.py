@@ -36,7 +36,11 @@ def connect(send, wait, password, default, *, setup=False):
             if isinstance(expected,int):
                 assert e.code==expected, e.code
                 return
-            text = json.load(e)["error"]
+            body = json.load(e)
+            if isinstance(expected,dict):
+                assert e.code==409 and expected.items() <= body.items() and body["error"], body
+                return
+            text = body["error"]
             if expected is None and e.code==409:
                 return text
             assert expected and e.code == 409 and expected in text, (e.code, text)

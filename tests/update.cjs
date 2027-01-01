@@ -26,7 +26,7 @@ async function run() {
     const target = (
       await page.getByRole("dialog").locator("b").innerText()
     ).split(" → ")[1];
-    assert.match(target, /^[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$/);
+    assert.match(target, /^[0-9]+\.[0-9]+\.[0-9]+-(?:alpha|beta|rc)\.[0-9]+$/);
     const reload = page.waitForEvent("framenavigated", {
       predicate: (f) => f === page.mainFrame(),
       timeout: 150000,

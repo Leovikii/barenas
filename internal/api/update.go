@@ -5,6 +5,7 @@ import (
 	"barenas/internal/storage"
 	"barenas/internal/update"
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
@@ -126,8 +127,18 @@ func (s *Server) applyUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Print("开始更新 ", req.Version)
 	var result storage.Result
-	if !helper(w, r, map[string]string{"SelfUpdate": req.Version}, &result, 625*time.Second) {
-		s.finishTask("操作结果未知，请刷新后检查", nil)
+	code, reason := contact(r, map[string]string{"SelfUpdate": req.Version}, 625*time.Second, func(d *json.Decoder) error { return d.Decode(&result) })
+	if code != 0 {
+		if code == 503 {
+			// APT can outlive the helper. Let the page reconcile from the restarted service.
+			s.mu.Lock()
+			s.task = taskState{ID: s.task.ID}
+			s.notify()
+			s.mu.Unlock()
+		} else {
+			s.finishTask(reason, nil)
+		}
+		fail(w, code, reason)
 		return
 	}
 	s.finishTask(result.Error, nil)

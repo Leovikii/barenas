@@ -23,12 +23,11 @@ func TestNativeConfig(t *testing.T) {
 	if err != nil || base != before || len(shares) != 1 || !slices.Equal(shares[0].Readers, share.Readers) || !slices.Equal(shares[0].Writers, share.Writers) || !strings.Contains(data, "root preexec close = yes") || !shares[0].Guest {
 		t.Fatal(data, shares, err)
 	}
-	// PRE_RELEASE_COMPAT W43: remove Alpha.3 upgrade fixture before 0.1.0.
-	if _, old, e := parse(before + render(shares)); e != nil || len(old) != 1 {
-		t.Fatal(e)
+	if _, _, e := parse(before + render(shares)); e == nil {
+		t.Fatal("missing socket options")
 	}
 	external := "[global]\n socket options = SO_KEEPALIVE\n"
-	if strings.Contains(compose(external, shares), tuning) {
+	if _, _, err := parse(compose(external, shares)); err != nil || strings.Contains(compose(external, shares), tuning) {
 		t.Fatal("overrode socket options")
 	}
 	if _, _, err = parse(strings.Replace(data, "read only = yes", "read only = no", 1)); err == nil {
@@ -44,7 +43,7 @@ func TestNativeConfig(t *testing.T) {
 		}
 	}
 	guest := Share{Name: "public", Path: "/srv/pool", Source: "pool", Guest: true}
-	_, parsed, err := parse(render([]Share{guest}))
+	_, parsed, err := parse(compose("", []Share{guest}))
 	if err != nil || len(parsed) != 1 {
 		t.Fatal(parsed, err)
 	}
@@ -79,7 +78,7 @@ func TestSharePaths(t *testing.T) {
 	for _, name := range []string{"8", "Media", "4T-Disk"} {
 		for _, sub := range []string{"", "photos/2026", "备份"} {
 			s := Share{Name: name, Path: "/srv/data", Source: "data", Subpath: sub, Guest: true}
-			data := render([]Share{s})
+			data := compose("", []Share{s})
 			_, got, err := parse(data)
 			if err != nil || len(got) != 1 || got[0].Subpath != sub || got[0].Path != s.Path {
 				t.Fatal(data, err)

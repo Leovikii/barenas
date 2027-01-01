@@ -18,8 +18,8 @@ import {
   Chip,
 } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { call } from "./api";
+import { useEffect, useState } from "react";
+import { call, Failure } from "./api";
 
 export type Disk = {
   Name: string;
@@ -41,7 +41,7 @@ type State = {
   Auto: boolean;
   Hold: boolean;
   Reason: string;
-  AutoRevision: string;
+  PolicyRevision: string;
   Schedule: typeof defaults;
   Revision: string;
   Active: boolean;
@@ -58,7 +58,7 @@ export async function readPower(): Promise<State> {
     typeof v?.Auto !== "boolean" ||
     typeof v.Hold !== "boolean" ||
     typeof v.Reason !== "string" ||
-    typeof v.AutoRevision !== "string" ||
+    typeof v.PolicyRevision !== "string" ||
     !Object.entries(defaults).every(
       ([k, x]) => typeof v.Schedule?.[k] === typeof x,
     ) ||
@@ -87,13 +87,12 @@ export async function readPower(): Promise<State> {
 }
 type Command = {
   Action: string;
-  Revision: string;
   ID?: string;
   Enable?: boolean;
   Schedule?: typeof defaults;
 };
 type Change = { body: Command; summary: string; feature?: string };
-type Submit = (changes: Change[], reset: () => void) => void;
+type Submit = (changes: Change[], reset: () => void, revision: string) => void;
 export default function Power({ online }: { online: boolean }) {
   const { t, msg } = useLocale();
   const {
@@ -115,153 +114,79 @@ export default function Power({ online }: { online: boolean }) {
       <LoadingState />
     );
   const disabled = !online || review.busy;
-  const save: Submit = async (changes, reset) => {
+  async function reload() {
+    await refetch();
+  }
+  const save: Submit = async (changes, reset, revision) => {
     report("");
     try {
-      const done: string[] = [];
       await review.run(
         [...new Set(changes.flatMap((c) => (c.feature ? [c.feature] : [])))],
         async () => {
           try {
-            for (const { body, summary } of changes) {
-              if (body.Action === "hold" && changes.length > 1) {
-                const current = await readPower();
-                const requested = changes[0].body.Schedule;
-                if (
-                  !current.Auto ||
-                  current.Hold !== s.Hold ||
-                  !requested ||
-                  !Object.keys(defaults).every(
-                    (k) =>
-                      current.Schedule[k as keyof typeof defaults] ===
-                      requested[k as keyof typeof defaults],
-                  )
-                )
-                  throw Error("配置已变化，请刷新");
-                body.Revision = current.AutoRevision;
-              }
-              if (body.Action !== "ethtool")
-                await call("power", "POST", body, true);
-              done.push(summary);
-            }
+            if (changes.length)
+              await call(
+                "power",
+                "POST",
+                {
+                  Action: "policy",
+                  Revision: revision,
+                  Changes: changes.map((c) => c.body),
+                },
+                true,
+              );
             report("");
             reset();
-          } catch (e) {
-            if (done.length) {
-              reset();
-              throw new Error(
-                t("已应用") +
-                  " " +
-                  done.join(", ") +
-                  " — " +
-                  msg((e as Error).message),
-              );
-            }
-            throw e;
           } finally {
             await refetch();
           }
         },
-        async () => {
-          await refetch();
-        },
+        reload,
       );
     } catch (e) {
-      report((e as Error).message);
+      if (e instanceof Failure && e.applied > 0) {
+        reset();
+        report(
+          t("已应用") +
+            " " +
+            changes
+              .slice(0, e.applied)
+              .map((c) => c.summary)
+              .join(", ") +
+            " — " +
+            msg(e.message),
+        );
+      } else report(msg((e as Error).message));
     }
   };
   return (
     <Stack>
       {review.modal()}
       {(error || message) && (
-        <Alert color="red">{msg(error?.message || message)}</Alert>
+        <Alert color="red">{error ? msg(error.message) : message}</Alert>
       )}
 
       <Tabs.Panel value="auto">
-        <SchedulePanel s={s} disabled={disabled} submit={save} />
-      </Tabs.Panel>
-      <Tabs.Panel value="wol">
-        <Stack>
-          <Paper>
-            <Group justify="space-between">
-              <b>
-                <IconNetwork className="module-icon" />
-                {t("网络唤醒")}
-              </b>
-              {!s.Ethtool && (
-                <Button
-                  disabled={disabled}
-                  onClick={() =>
-                    save(
-                      [
-                        {
-                          body: { Action: "ethtool", Revision: s.Revision },
-                          summary: t("检测网络唤醒"),
-                          feature: "wol",
-                        },
-                      ],
-                      () => {},
-                    )
-                  }
-                >
-                  {t("检测网络唤醒")}
-                </Button>
-              )}
-            </Group>
-            {s.Ethtool && !s.Links.length && <EmptyState />}
-            <Devices s={s} disabled={disabled} submit={save} />
-          </Paper>
-        </Stack>
+        <SchedulePanel
+          s={s}
+          disabled={disabled}
+          submit={save}
+          detect={() =>
+            void review
+              .run(["wol"], reload, reload)
+              .catch((e) => report(msg(e.message)))
+          }
+        />
       </Tabs.Panel>
     </Stack>
   );
 }
-type PanelProps = { s: State; disabled: boolean; submit: Submit };
-function Devices({ s, disabled, submit }: PanelProps) {
-  const { t } = useLocale();
-  const [draft, edit, reset, dirty, base] = useField("power/wol", {
-    revision: s.Revision,
-    values: Object.fromEntries<boolean>(
-      s.Links.map((l) => [l.Name, l.Enabled]),
-    ),
-  });
-  const { values } = draft;
-  const revision = draft.revision || s.Revision;
-  function set(id: string, value: boolean) {
-    edit({ ...draft, values: { ...values, [id]: value } });
-  }
-  const changes: Change[] = [];
-  for (const [ID, value] of Object.entries(values)) {
-    if (value === base.values[ID]) continue;
-
-    changes.push({
-      body: { Action: "wol", Revision: revision, ID, Enable: value },
-      summary: ID + " — " + (value ? t("开启") : t("停用")),
-    });
-  }
-  return (
-    <>
-      {s.Links.map((l) => (
-        <div className="setting-line" key={l.Name}>
-          {l.Name} {l.Supported ? "" : t("不支持或无法读取")}
-          <Switch
-            aria-label={l.Name + " WOL"}
-            disabled={disabled || !l.Supported}
-            checked={Boolean(values[l.Name] ?? l.Enabled)}
-            onChange={(e) => set(l.Name, e.currentTarget.checked)}
-          />
-        </div>
-      ))}
-      {dirty && (
-        <ActionBar
-          reset={reset}
-          disabled={disabled}
-          apply={() => submit(changes, reset)}
-        />
-      )}
-    </>
-  );
-}
+type PanelProps = {
+  s: State;
+  disabled: boolean;
+  submit: Submit;
+  detect: () => void;
+};
 function pickTime(event: React.MouseEvent<HTMLInputElement>) {
   try {
     event.currentTarget.showPicker?.();
@@ -269,7 +194,16 @@ function pickTime(event: React.MouseEvent<HTMLInputElement>) {
     /* The browser may block native pickers in frames. */
   }
 }
-function SchedulePanel({ s, disabled, submit }: PanelProps) {
+function SchedulePanel({ s, disabled, submit, detect }: PanelProps) {
+  useEffect(() => {
+    function focus() {
+      if (location.hash === "#power/wol")
+        document.getElementById("wake-on-lan")?.focus();
+    }
+    focus();
+    window.addEventListener("hashchange", focus);
+    return () => window.removeEventListener("hashchange", focus);
+  }, []);
   const { t, msg, locale } = useLocale();
   const days =
     locale === "en"
@@ -279,7 +213,8 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
     hold: s.Hold,
     enabled: s.Auto,
     plan: s.Schedule.Days ? s.Schedule : defaults,
-    revision: s.AutoRevision,
+    revision: s.PolicyRevision,
+    values: Object.fromEntries(s.Links.map((l) => [l.Name, l.Enabled])),
   });
   const { plan, enabled } = draft;
   const changes: Change[] = [];
@@ -291,18 +226,22 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
       body: {
         Action: enabled ? "auto" : "disable-auto",
         Schedule: plan,
-        Revision: draft.revision,
       },
-      summary: enabled
-        ? t("自动关机需在固件中启用 RTC 唤醒")
-        : t("停用自动关机"),
+      summary: enabled ? t("自动关机") : t("停用自动关机"),
       feature: enabled && plan.Hosts ? "ping" : "",
     });
   if (enabled && draft.hold !== base.hold)
     changes.push({
-      body: { Action: "hold", Enable: draft.hold, Revision: draft.revision },
+      body: { Action: "hold", Enable: draft.hold },
       summary: draft.hold ? t("保持开机至重启") : t("恢复自动关机"),
     });
+  for (const [ID, Enable] of Object.entries(draft.values)) {
+    if (Enable !== base.values[ID])
+      changes.push({
+        body: { Action: "wol", ID, Enable },
+        summary: ID + " " + (Enable ? t("开启") : t("停用")),
+      });
+  }
   function adjust(p: Partial<typeof defaults>) {
     edit({ ...draft, plan: { ...plan, ...p } });
   }
@@ -397,96 +336,131 @@ function SchedulePanel({ s, disabled, submit }: PanelProps) {
           )}
         </Stack>
       </Paper>
-      <Paper>
-        <Stack>
-          <b>
-            <IconClock className="module-icon" />
-            {t("定时唤醒（RTC）")}
-          </b>
-          <fieldset className="schedule" disabled={disabled || !enabled}>
-            <Stack gap="sm">
-              <TextInput
-                type="time"
-                onClick={pickTime}
-                label={t("唤醒时间（NAS 本地）")}
-                value={plan.WakeTime}
-                onChange={(e) => adjust({ WakeTime: e.currentTarget.value })}
-              />
-              <div role="group" aria-label={t("唤醒重复星期")}>
-                <Text size="sm" mb={6}>
-                  {t("唤醒重复星期")}
-                </Text>
-                <div className="weekdays">
-                  {days.map((day, i) => {
-                    const key = String(i + 1);
-                    return (
-                      <Chip
-                        key={key}
-                        size="xs"
-                        checked={plan.Days.includes(key)}
-                        onChange={(v) =>
-                          adjust({
-                            Days: v
-                              ? (plan.Days + key).split("").sort().join("")
-                              : plan.Days.replace(key, ""),
-                          })
-                        }
-                      >
-                        {day}
-                      </Chip>
-                    );
-                  })}
+      <Stack>
+        <Paper>
+          <Stack>
+            <b>
+              <IconClock className="module-icon" />
+              {t("定时唤醒（RTC）")}
+            </b>
+            <fieldset className="schedule" disabled={disabled || !enabled}>
+              <Stack gap="sm">
+                <TextInput
+                  type="time"
+                  onClick={pickTime}
+                  label={t("唤醒时间（NAS 本地）")}
+                  value={plan.WakeTime}
+                  onChange={(e) => adjust({ WakeTime: e.currentTarget.value })}
+                />
+                <div role="group" aria-label={t("唤醒重复星期")}>
+                  <Text size="sm" mb={6}>
+                    {t("唤醒重复星期")}
+                  </Text>
+                  <div className="weekdays">
+                    {days.map((day, i) => {
+                      const key = String(i + 1);
+                      return (
+                        <Chip
+                          key={key}
+                          size="xs"
+                          checked={plan.Days.includes(key)}
+                          onChange={(v) =>
+                            adjust({
+                              Days: v
+                                ? (plan.Days + key).split("").sort().join("")
+                                : plan.Days.replace(key, ""),
+                            })
+                          }
+                        >
+                          {day}
+                        </Chip>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            </Stack>
-            {enabled && !plan.Days && (
-              <Text size="sm" c="yellow">
-                {t("请至少选择一天")}
-              </Text>
+              </Stack>
+              {enabled && !plan.Days && (
+                <Text size="sm" c="yellow">
+                  {t("请至少选择一天")}
+                </Text>
+              )}
+            </fieldset>
+            <div className="kv-row card-foot">
+              <span>RTC</span>
+              {!s.Wake
+                ? t("不可用")
+                : s.Wake === "0"
+                  ? t(s.Auto ? "已启用" : "未启用")
+                  : t("已占用") +
+                    " (" +
+                    new Date(Number(s.Wake) * 1000).toLocaleString(locale) +
+                    ")"}
+            </div>
+            <div className="kv-row next-run">
+              <span>{t("下次计划")}</span>
+              {s.Auto ? s.NextWake || t("时间无效") : t("未启用")}
+            </div>
+            {dirty && (
+              <ActionBar
+                reset={reset}
+                disabled={
+                  disabled ||
+                  !changes.length ||
+                  (enabled &&
+                    (!plan.Days ||
+                      !plan.Idle ||
+                      !plan.Interval ||
+                      !plan.From ||
+                      !plan.Until ||
+                      !plan.WakeTime ||
+                      plan.Idle < 5 ||
+                      plan.Idle > limits.Shutdown ||
+                      plan.Interval > limits.Interval ||
+                      plan.Interval > plan.Idle ||
+                      plan.Interval < 1)) ||
+                  (enabled &&
+                    !s.Wake &&
+                    changes.some((c) => c.body.Action === "auto"))
+                }
+                apply={() => submit(changes, reset, draft.revision)}
+              />
             )}
-          </fieldset>
-          <div className="kv-row card-foot">
-            <span>RTC</span>
-            {!s.Wake
-              ? t("不可用")
-              : s.Wake === "0"
-                ? t(s.Auto ? "已启用" : "未启用")
-                : t("已占用") +
-                  " (" +
-                  new Date(Number(s.Wake) * 1000).toLocaleString(locale) +
-                  ")"}
-          </div>
-          <div className="kv-row next-run">
-            <span>{t("下次计划")}</span>
-            {s.Auto ? s.NextWake || t("时间无效") : t("未启用")}
-          </div>
-          {dirty && (
-            <ActionBar
-              reset={reset}
-              disabled={
-                disabled ||
-                !changes.length ||
-                (enabled &&
-                  (!plan.Days ||
-                    !plan.Idle ||
-                    !plan.Interval ||
-                    !plan.From ||
-                    !plan.Until ||
-                    !plan.WakeTime ||
-                    plan.Idle < 5 ||
-                    plan.Idle > limits.Shutdown ||
-                    plan.Interval > limits.Interval ||
-                    plan.Interval > plan.Idle ||
-                    plan.Interval < 1)) ||
-                (enabled &&
-                  !s.Wake &&
-                  changes.some((c) => c.body.Action === "auto"))
-              }
-              apply={() => submit(changes, reset)}
-            />
-          )}
-        </Stack>
-      </Paper>
+          </Stack>
+        </Paper>
+        <Paper id="wake-on-lan" tabIndex={-1}>
+          <Group justify="space-between">
+            <b>
+              <IconNetwork className="module-icon" />
+              {t("网络唤醒")}
+            </b>
+            {!s.Ethtool && (
+              <Button variant="light" disabled={disabled} onClick={detect}>
+                {t("检测网络唤醒")}
+              </Button>
+            )}
+          </Group>
+          {s.Ethtool && !s.Links.length && <EmptyState />}
+          {s.Links.map((l) => (
+            <div className="setting-line" key={l.Name}>
+              {l.Name} {l.Supported ? "" : t("不支持或无法读取")}
+              <Switch
+                aria-label={l.Name + " WOL"}
+                disabled={disabled || !l.Supported}
+                checked={draft.values[l.Name] ?? l.Enabled}
+                onChange={(e) =>
+                  edit({
+                    ...draft,
+                    values: {
+                      ...draft.values,
+                      [l.Name]: e.currentTarget.checked,
+                    },
+                  })
+                }
+              />
+            </div>
+          ))}
+        </Paper>
+      </Stack>
     </CardGrid>
   );
 }

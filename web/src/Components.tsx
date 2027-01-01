@@ -86,8 +86,10 @@ type Plan = ReturnType<typeof selection>;
 export function More({
   context,
   label,
+  expandedLabel,
   children,
 }: {
+  expandedLabel?: string;
   context: string;
   label: string;
   children: ReactNode;
@@ -103,7 +105,9 @@ export function More({
         px={0}
         aria-expanded={open}
         aria-controls={id}
-        aria-label={(open ? t("收起") : label) + " " + context}
+        aria-label={
+          (open ? (expandedLabel ?? t("收起")) : label) + " " + context
+        }
         rightSection={
           <IconChevronDown
             aria-hidden
@@ -116,7 +120,7 @@ export function More({
         }
         onClick={() => setOpen(!open)}
       >
-        {open ? t("收起") : label}
+        {open ? (expandedLabel ?? t("收起")) : label}
       </Button>
       <Collapse id={id} expanded={open}>
         {children}

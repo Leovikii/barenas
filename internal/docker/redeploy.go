@@ -22,8 +22,7 @@ type Settings struct {
 	Disk, Cache, Revision, Subpath string
 	zone                           string
 	RefreshZone                    bool
-	// PRE_RELEASE_COMPAT W33: expose pre-Alpha.3 bridge state for confirmation. Remove before 0.1.0.
-	Bridge, Retry bool
+	Retry                          bool
 }
 
 var sources = regexp.MustCompile(`(?m)^        source: (/srv/[a-zA-Z0-9][a-zA-Z0-9_]{0,47})(?:/(.+))?\n        target: (/storage|/downloads_temp)$`)
@@ -31,12 +30,6 @@ var sources = regexp.MustCompile(`(?m)^        source: (/srv/[a-zA-Z0-9][a-zA-Z0
 var published = regexp.MustCompile(`(?m)^      - "([0-9]{1,5}):([0-9]{1,5})(/(tcp|udp))?"$`)
 
 const hostMode = "    network_mode: host\n"
-
-// PRE_RELEASE_COMPAT W33: match Alpha.1/2 qBittorrent and PeerBanHelper ports. Remove before 0.1.0.
-var bridgePorts = map[string]string{
-	"qbittorrent":   "    ports:\n      - \"8080:8080\"\n      - \"6881:6881\"\n      - \"6881:6881/udp\"\n",
-	"peerbanhelper": "    ports:\n      - \"9898:9898\"\n",
-}
 
 // PRE_RELEASE_COMPAT W47: compare and retry exact pre-Alpha.6 templates. Remove before 0.1.0.
 func storedPreset(r Request, targets []storage.Target, zone string) (string, error) {
@@ -76,18 +69,6 @@ func recognize(name, y string) (Settings, bool) {
 	if err != nil {
 		return Settings{}, false
 	}
-	// PRE_RELEASE_COMPAT W28: recognize Alpha.1 OpenList and qBittorrent without explicit IDs. Remove before 0.1.0.
-	if name == "openlist" && !strings.Contains(y, "    user: ") {
-		expected = strings.Replace(expected, "    user: \"912:100\"\n    environment:\n      UMASK: \"002\"\n", "", 1)
-	}
-	if name == "qbittorrent" && r.Subpath == "Downloads" && !strings.Contains(y, "      PUID: ") {
-		expected = strings.Replace(expected, "      PUID: \"911\"\n      PGID: \"100\"\n      UMASK: \"002\"\n", "", 1)
-	}
-	// PRE_RELEASE_COMPAT W33: recognize Alpha.1/2 bridge projects without rewriting them. Remove before 0.1.0.
-	bridge := bridgePorts[name] != "" && !strings.Contains(y, hostMode)
-	if bridge {
-		expected = strings.Replace(expected, hostMode, bridgePorts[name], 1)
-	}
 	if expected != y {
 		normalized := published.ReplaceAllStringFunc(y, func(line string) string {
 			m := published.FindStringSubmatch(line)
@@ -102,7 +83,7 @@ func recognize(name, y string) (Settings, bool) {
 		}
 		return Settings{}, false
 	}
-	return Settings{Disk: r.Disk, Cache: r.Cache, Revision: fmt.Sprintf("%x", sha256.Sum256([]byte(y))), Subpath: r.Subpath, zone: zone, Bridge: bridge}, true
+	return Settings{Disk: r.Disk, Cache: r.Cache, Revision: fmt.Sprintf("%x", sha256.Sum256([]byte(y))), Subpath: r.Subpath, zone: zone}, true
 }
 func current(name string) (project, Settings, bool) {
 	dir := root + name

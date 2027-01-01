@@ -2,8 +2,8 @@
 set -eu
 cd "$(dirname "$0")/../.."
 npm --prefix web run build
-CGO_ENABLED=0 go build -trimpath -o build/barenas ./cmd/barenas
-CGO_ENABLED=0 go build -trimpath -o build/barenas-helper ./cmd/barenas-helper
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o build/barenas ./cmd/barenas
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o build/barenas-helper ./cmd/barenas-helper
 version=$(build/barenas version)
 sh packaging/debian/check-compat.sh "$version"
 
@@ -39,4 +39,4 @@ Maintainer: BareNAS developers <barenas@localhost>
 Depends: systemd, init-system-helpers, util-linux
 Description: Web interface for Debian NAS administration
 EOF
-dpkg-deb --root-owner-group --build "$stage" "build/barenas_${version}_${arch}.deb"
+dpkg-deb -Zxz -z9 --root-owner-group --build "$stage" "build/barenas_${version}_${arch}.deb"

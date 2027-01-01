@@ -1,5 +1,6 @@
 import {
   createTheme,
+  Button,
   defaultVariantColorsResolver,
   rgba,
   DEFAULT_THEME,
@@ -22,6 +23,21 @@ export const theme = createTheme({
   variantColorResolver(input) {
     const base = defaultVariantColorsResolver(input);
     const { variant, color, theme } = input;
+    if (
+      variant === "subtle" &&
+      (color === "rose" || color === "gray" || color === "red" || !color)
+    ) {
+      const tint =
+        color === "red" || color === "rose"
+          ? theme.colors[color][5]
+          : theme.colors.dark[1];
+      return {
+        ...base,
+        background: "transparent",
+        hover: rgba(tint, 0.12),
+        color: tint,
+      };
+    }
     if (
       !color ||
       variant !== "light" ||
@@ -60,7 +76,18 @@ export const theme = createTheme({
         },
       },
     },
-    Button: { defaultProps: { size: "sm", radius: "md" } },
+    Button: Button.extend({
+      defaultProps: { size: "sm", radius: "md" },
+      vars: (theme, props) => ({
+        root:
+          props.variant === "subtle" && !props.color
+            ? {
+                "--button-color": theme.colors.dark[1],
+                "--button-hover": rgba(theme.colors.dark[1], 0.12),
+              }
+            : {},
+      }),
+    }),
     Badge: {
       defaultProps: { variant: "light", radius: "sm", tt: "none", size: "lg" },
     },

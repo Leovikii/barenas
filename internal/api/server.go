@@ -34,7 +34,12 @@ type Server struct {
 	passwordMu      sync.Mutex
 	followers       chan struct{}
 	shuttingDown    <-chan struct{}
-	sample          monitor.Snapshot
+	sampleMu        sync.Mutex
+	sampler         monitor.Sampler
+	viewers         int
+	timer           *time.Timer
+	sampled         time.Time
+	sample          []byte
 	changed         chan struct{}
 	auth            auth
 	healthCache     map[string]storage.Health
@@ -102,8 +107,7 @@ func (s *Server) Run(ctx context.Context, socket string) error {
 	web := server(s.handler())
 	defer local.Close()
 	defer web.Close()
-	var sampler monitor.Sampler
-	s.sample = sampler.Sample()
+	s.sampler = monitor.NewSampler()
 	log.Print("WebUI listening on ", Address)
 	done := make(chan error, 2)
 	go func() { done <- web.Serve(tcp) }()
@@ -111,8 +115,6 @@ func (s *Server) Run(ctx context.Context, socket string) error {
 	if err := notifyReady(os.Getenv("NOTIFY_SOCKET")); err != nil {
 		return err
 	}
-	ticker := time.NewTicker(2 * time.Second)
-	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -121,14 +123,51 @@ func (s *Server) Run(ctx context.Context, socket string) error {
 			return errors.Join(local.Shutdown(stop), web.Shutdown(stop))
 		case err := <-done:
 			return err
-		case <-ticker.C:
-			x := sampler.Sample()
-			s.mu.Lock()
-			s.sample = x
-			s.notify()
-			s.mu.Unlock()
 		}
 	}
+}
+
+// Serialize reads separately so slow sensors never hold the session lock.
+func (s *Server) overview(delta int) []byte {
+	s.sampleMu.Lock()
+	defer s.sampleMu.Unlock()
+	s.viewers += delta
+	if delta < 0 {
+		if s.viewers == 0 && s.timer != nil {
+			s.timer.Stop()
+			s.timer = nil
+		}
+		return nil
+	}
+	return s.sampleOverview()
+}
+func (s *Server) sampleOverview() []byte {
+	const interval = 2 * time.Second
+	if time.Since(s.sampled) >= interval || s.sample == nil {
+		x := s.sampler.Sample()
+		data, err := json.Marshal(x)
+		if err != nil {
+			log.Print("总览编码失败")
+			return nil
+		}
+		s.mu.Lock()
+		s.sample, s.sampled = data, x.At
+		s.notify()
+		s.mu.Unlock()
+	}
+	if s.viewers > 0 && s.timer == nil {
+		var timer *time.Timer
+		timer = time.AfterFunc(time.Until(s.sampled.Add(interval)), func() {
+			s.sampleMu.Lock()
+			defer s.sampleMu.Unlock()
+			if s.timer == timer {
+				s.timer = nil
+				s.sampleOverview()
+			}
+		})
+		s.timer = timer
+	}
+	return s.sample
 }
 func server(h http.Handler) *http.Server {
 	return &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
@@ -225,10 +264,13 @@ func (s *Server) handler() http.Handler {
 		send(w, 200, links)
 	})
 	mux.HandleFunc("GET /overview", func(w http.ResponseWriter, r *http.Request) {
-		s.mu.Lock()
-		v := s.sample
-		s.mu.Unlock()
-		send(w, 200, v)
+		data := s.overview(0)
+		if data == nil {
+			fail(w, 500, "读取失败")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(data)
 	})
 	mux.HandleFunc("GET /update", s.updateStatus)
 	mux.HandleFunc("PUT /update", s.updateStatus)
@@ -303,6 +345,19 @@ func (s *Server) handler() http.Handler {
 			return
 		}
 		if !strings.HasPrefix(r.URL.Path, prefix+"/") {
+			p := r.URL.Path
+			if (strings.HasPrefix(p, "/assets/") || strings.HasPrefix(p, "/apps/") || p == "/barenas.svg") && fs.ValidPath(p[1:]) {
+				f, err := fs.Stat(s.files, p[1:])
+				if err != nil || !f.Mode().IsRegular() {
+					http.NotFound(w, r)
+					return
+				}
+				cache := "public, max-age=86400"
+				if strings.HasPrefix(p, "/assets/") {
+					cache = "public, max-age=31536000, immutable"
+				}
+				w.Header().Set("Cache-Control", cache)
+			}
 			static.ServeHTTP(w, r)
 			return
 		}
@@ -327,13 +382,15 @@ func (s *Server) handler() http.Handler {
 func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	rc := http.NewResponseController(w)
+	s.overview(1)
+	defer s.overview(-1)
 	var last time.Time
 	var storageRev, updateRev uint64
 	var previous taskState
 	first := true
 	for {
 		s.mu.Lock()
-		x, signal := s.sample, s.changed
+		b, at, signal := s.sample, s.sampled, s.changed
 		nextUpdate := s.updateRevision
 		nextStorage := s.storageRevision
 		next := s.task
@@ -377,15 +434,11 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 			}
 			storageRev = nextStorage
 		}
-		if !last.Equal(x.At) {
-			b, e := json.Marshal(x)
-			if e != nil {
+		if !last.Equal(at) {
+			if _, e := fmt.Fprintf(w, "event: overview.updated\ndata: %s\n\n", b); e != nil {
 				return
 			}
-			if _, e = fmt.Fprintf(w, "event: overview.updated\ndata: %s\n\n", b); e != nil {
-				return
-			}
-			last = x.At
+			last = at
 		}
 		if rc.Flush() != nil {
 			return

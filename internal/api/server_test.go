@@ -16,10 +16,55 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/fstest"
 	"testing/synctest"
 	"time"
 )
 
+func TestOverviewDemand(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &Server{changed: make(chan struct{}), sampler: monitor.NewSampler()}
+		first := s.overview(0)
+		if !json.Valid(first) || s.timer != nil {
+			t.Fatal("one-shot")
+		}
+		if &first[0] != &s.overview(1)[0] || &first[0] != &s.overview(1)[0] {
+			t.Fatal("duplicate sample")
+		}
+		s.overview(-1)
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+		if string(first) == string(s.sample) {
+			t.Fatal("no broadcast")
+		}
+		s.overview(-1)
+		last := s.sampled
+		time.Sleep(6 * time.Second)
+		if s.timer != nil || !s.sampled.Equal(last) {
+			t.Fatal("idle sampling")
+		}
+		s.overview(1)
+		if !s.sampled.After(last) {
+			t.Fatal("stale reconnect")
+		}
+		s.overview(-1)
+	})
+}
+func TestStaticCache(t *testing.T) {
+	files := fstest.MapFS{"index.html": {}, "assets/a-123.js": {}, "apps/test.png": {}, "barenas.svg": {}}
+	s, e := New(t.TempDir(), files)
+	if e != nil {
+		t.Fatal(e)
+	}
+	h := s.handler()
+	for p, want := range map[string]string{"/": "no-store", "/index.html": "no-store", "/api/v1/setup": "no-store", "/assets/missing": "no-store", "/assets/a-123.js": "public, max-age=31536000, immutable", "/apps/test.png": "public, max-age=86400", "/barenas.svg": "public, max-age=86400"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "http://localhost"+p, nil))
+		if got := w.Header().Get("Cache-Control"); got != want {
+			t.Errorf("%s: %s", p, got)
+		}
+	}
+}
 func TestSharedServices(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := &Server{changed: make(chan struct{})}

@@ -98,7 +98,7 @@ func parseSchedule(unit string) (Schedule, error) {
 	}
 	return p, nil
 }
-func (s *State) automatic(ctx context.Context, r Request) error {
+func (s *State) automatic(ctx context.Context, r Change, revision string) error {
 	ctl := func(args ...string) bool { return native.Systemctl(ctx, args...) }
 	s.Auto = ctl("is-active", "--quiet", "barenas-auto.timer")
 	reason, _ := os.ReadFile(reasonDir + "/reason")
@@ -109,7 +109,7 @@ func (s *State) automatic(ctx context.Context, r Request) error {
 	var err error
 	old := map[string][]byte{}
 	for _, file := range []string{serviceFile, timerFile, params} {
-		b, e := os.ReadFile(file)
+		b, e := policyFile(file)
 		if e != nil && !os.IsNotExist(e) {
 			return e
 		}
@@ -121,7 +121,7 @@ func (s *State) automatic(ctx context.Context, r Request) error {
 			return errors.New("请核对本机自动关机文件")
 		}
 	}
-	s.AutoRevision = fmt.Sprintf("%x-%t-%t", sha256.Sum256([]byte(fmt.Sprintf("%q", old))), s.Auto, s.Hold)
+	s.autoRevision = fmt.Sprintf("%x-%t-%t", sha256.Sum256([]byte(fmt.Sprintf("%q", old))), s.Auto, s.Hold)
 	if r.Action == "list" {
 		if s.Auto && old[params] != nil {
 			cmd := exec.CommandContext(ctx, "/bin/sh", "-c", wake+"\nalarm=$(next_wake) && date -d \"@$alarm\" '+%F %R %Z'")
@@ -132,7 +132,7 @@ func (s *State) automatic(ctx context.Context, r Request) error {
 		}
 		return nil
 	}
-	if r.Revision != s.AutoRevision {
+	if revision != s.autoRevision {
 		return errors.New("自动关机策略已变化，请刷新")
 	}
 	if r.Action == "disable-auto" && s.Auto {
@@ -164,6 +164,9 @@ func (s *State) automatic(ctx context.Context, r Request) error {
 		if _, e := os.Stat("/usr/bin/ping"); e != nil {
 			return errors.New("请先安装 iputils-ping")
 		}
+	}
+	if old[serviceFile] != nil && string(old[serviceFile]) != unit || old[timerFile] != nil && string(old[timerFile]) != s.Schedule.timer() {
+		return errors.New("请核对本机自动关机文件")
 	}
 	next := map[string][]byte{params: []byte(r.Schedule.config()), serviceFile: []byte(unit), timerFile: []byte(r.Schedule.timer())}
 	for file, b := range next {

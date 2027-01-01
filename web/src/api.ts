@@ -42,6 +42,7 @@ export class Failure extends Error {
     readonly status: number,
     message: string,
     readonly blocks: { code: string; name: string; path: string }[] = [],
+    readonly applied = 0,
   ) {
     super(message);
   }
@@ -87,6 +88,9 @@ export async function call(
             [b?.code, b?.name, b?.path].every((x) => typeof x === "string"),
           )
         : [],
+      Number.isSafeInteger(data?.applied) && data.applied > 0
+        ? data.applied
+        : 0,
     );
   return data;
 }

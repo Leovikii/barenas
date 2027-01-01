@@ -259,7 +259,7 @@ export default function Browse({ online }: { online: boolean }) {
             <>
               <Button
                 size="compact-sm"
-                variant="light"
+                variant="default"
                 disabled={disabled}
                 onClick={() => {
                   setName("");
@@ -274,7 +274,7 @@ export default function Browse({ online }: { online: boolean }) {
                   <Button
                     key={Action}
                     size="compact-sm"
-                    variant={active ? "filled" : "light"}
+                    variant={active && Action === "move" ? "light" : "default"}
                     disabled={disabled || !active}
                     onClick={() =>
                       setClip({ Action, From: folder, Names: selected })
@@ -301,6 +301,7 @@ export default function Browse({ online }: { online: boolean }) {
           <CardGrid>
             {data.Targets.map((d) => {
               const pool = pools.some((p) => p.target === d.path);
+              const member = pools.some((p) => p.members.includes(d.path));
               const Icon = pool ? IconFolders : IconDatabase;
               const cap = data.Capacity?.find((v) => v.Path === d.path);
               return (
@@ -316,14 +317,8 @@ export default function Browse({ online }: { online: boolean }) {
                       <Icon className="module-icon" />
                       <b>{d.path.slice(5)}</b>
                     </Group>
-                    <Badge variant="light">
-                      {t(
-                        pool
-                          ? "合并"
-                          : pools.some((p) => p.members.includes(d.path))
-                            ? "合并成员"
-                            : "独立",
-                      )}
+                    <Badge color={pool ? "blue" : member ? "gray" : "green"}>
+                      {t(pool ? "合并" : member ? "合并成员" : "独立")}
                     </Badge>
                   </Group>
                   {cap ? (
