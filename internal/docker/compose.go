@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 const root = "/opt/docker/"
@@ -21,7 +22,16 @@ var badPath = errors.New("挂载目录不可用，请核对磁盘、目录及 cr
 var names = []string{"dockge", "qbittorrent", "peerbanhelper", "openlist"}
 
 func IsPreset(name string) bool { return slices.Contains(names, name) }
-func preset(r Request, targets []storage.Target) (string, error) {
+
+var zoneID = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_+/-]*$`)
+
+func preset(r Request, targets []storage.Target, zone string) (string, error) {
+	if !zoneID.MatchString(zone) || zone == "Local" {
+		return "", invalid
+	}
+	if _, err := time.LoadLocation(zone); err != nil {
+		return "", invalid
+	}
 	if r.Subpath != "" && r.Disk == "" || !IsPreset(r.Template) || r.Template != "qbittorrent" && (r.Cache != "" || r.Disk != "" && r.Template != "openlist") {
 		return "", invalid
 	}
@@ -34,7 +44,7 @@ func preset(r Request, targets []storage.Target) (string, error) {
 	if err != nil {
 		return "", invalid
 	}
-	y := string(data)
+	y := strings.Replace(string(data), "${TZ:?Select the NAS time zone}", zone, 1)
 	location := r.Disk
 	if r.Subpath != "" {
 		if !native.ValidSubpath(r.Subpath) {

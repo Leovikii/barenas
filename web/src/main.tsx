@@ -328,7 +328,7 @@ function ChecklistView({
           <Button
             variant={key === nextStep ? "light" : "subtle"}
             rightSection={<IconArrowRight size={15} />}
-            onClick={() => navigate(key)}
+            onClick={() => navigate(key, key === "shares" ? "dirs" : undefined)}
           >
             {label}
           </Button>
@@ -516,12 +516,13 @@ const Power = lazy(() => import("./Power"));
 const UPS = lazy(() => import("./UPS"));
 import Docker, { Apps } from "./Docker";
 import Interfaces from "./Interfaces";
+const Browse = lazy(() => import("./Browse"));
 const Shares = lazy(() => import("./Shares"));
 const Storage = lazy(() => import("./Storage"));
 const pages = {
   overview: ["总览", IconLayoutDashboard],
   storage: ["存储管理", IconServer],
-  shares: ["文件共享", IconFolderShare],
+  shares: ["文件管理", IconFolderShare],
   docker: ["Docker", IconBrandDocker],
   power: ["电源管理", IconPower],
   settings: ["系统设置", IconSettings],
@@ -529,7 +530,7 @@ const pages = {
 type Page = keyof typeof pages;
 const sections: Partial<Record<Page, Record<string, string>>> = {
   storage: { disks: "物理磁盘", merged: "合并存储" },
-  shares: { dirs: "共享目录", users: "用户" },
+  shares: { browse: "文件浏览", dirs: "文件共享" },
   power: { ups: "UPS", auto: "定时开关机", wol: "网络唤醒" },
   settings: { general: "常规设置", maintenance: "系统维护", logs: "系统日志" },
 };
@@ -602,9 +603,6 @@ function Timezone({
         <label htmlFor="timezone">{t("时区")}</label>
         <Text size="sm" c={error ? "red" : "dimmed"}>
           {error ? msg(error.message) : (data?.Local ?? t("加载中"))}
-        </Text>
-        <Text size="xs" c="dimmed">
-          {t("开关机计划按 NAS 时区执行")}
         </Text>
       </div>
       <Select
@@ -1077,7 +1075,13 @@ function Dashboard({ user }: { user: string }) {
                   </Suspense>
                 ) : page === "shares" ? (
                   <Suspense fallback={<LoadingState />}>
-                    <Shares navigate={navigate} online={writable} />
+                    <Tabs.Panel value={tab!}>
+                      {tab === "browse" ? (
+                        <Browse online={writable} />
+                      ) : (
+                        <Shares navigate={navigate} online={writable} />
+                      )}
+                    </Tabs.Panel>
                   </Suspense>
                 ) : page === "storage" ? (
                   <Suspense fallback={<LoadingState />}>

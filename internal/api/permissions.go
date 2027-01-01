@@ -10,7 +10,7 @@ import (
 )
 
 type taskState struct {
-	ID                                      int64
+	ID, Rate                                int64
 	Kind, Target, Stage, Error              string
 	Running                                 bool
 	Index, Total, Changed, Skipped, Partial int

@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 总览 | Overview | — |
 | 存储管理 | Storage | 物理磁盘 Physical disks / 合并存储 Merged storage |
-| 文件共享 | File sharing | 共享目录 Shares / 用户 Users |
+| 文件管理 | Files | 文件浏览 Browse / 文件共享 Sharing |
 | Docker | Docker | — |
 | 电源管理 | Power | UPS UPS / 定时开关机 Auto power / 网络唤醒 Wake-on-LAN |
 | 系统设置 | Settings | 常规设置 General / 系统维护 Maintenance / 系统日志 System logs |
@@ -62,6 +62,11 @@
 | Windows 网络发现 | Windows network discovery | 随 Samba 启停 |
 | 子目录（选填） | Subfolder (optional) | 留空时共享所选挂载根目录 |
 | 解除共享 | Stop sharing | 仅移除共享定义，保留目录和文件 |
+| 存储空间 / 新建文件夹 | Storage spaces / New folder | 文件浏览根视图（磁盘卡片）与目录创建 |
+| 移动 / 复制 / 移动到此处 / 复制到此处 | Move / Copy / Move here / Copy here | 文件浏览吸底浮动栏后台迁移操作 |
+| 覆盖同名文件 | Overwrite existing files | 默认关闭。同名目录始终合并，开关只影响同名普通文件 |
+| 共享用户 | Share users | 文件共享页下方的用户分区 |
+| 合并池重叠 | Pool overlap | 合并池与其自身成员盘间禁止互迁的状态标记 |
 | 解除合并 | Unmerge | 保留各成员挂载和原有文件 |
 | UPS 低电量告警 | UPS low battery alert | 默认项，仅使用 NUT 原生保护 |
 | 断电时长 / 剩余电量 / 剩余续航 | Time on battery / Battery charge / Remaining runtime | 单选附加条件 |

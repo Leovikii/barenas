@@ -7,10 +7,18 @@ import (
 	"testing"
 )
 
+func TestPresetZone(t *testing.T) {
+	for _, z := range []string{"", "Local", "No/Such", "../etc", "UTC\n    privileged: true", "$TZ"} {
+		if _, err := preset(Request{Template: "dockge"}, nil, z); err == nil {
+			t.Fatal(z)
+		}
+	}
+}
+
 func TestPresets(t *testing.T) {
 	targets := []storage.Target{{Path: "/srv/data"}, {Path: "/srv/ssd"}}
 	for _, r := range []Request{{Template: "../dockge"}, {Template: "qbittorrent"}, {Template: "dockge", Disk: "/srv/data"}, {Template: "openlist", Cache: "/srv/data"}, {Template: "qbittorrent", Disk: "/srv/data", Cache: "/srv/missing"}} {
-		if _, e := preset(r, targets); e == nil {
+		if _, e := preset(r, targets, "Asia/Shanghai"); e == nil {
 			t.Fatal(r)
 		}
 	}
@@ -20,12 +28,29 @@ func TestPresets(t *testing.T) {
 			r.Disk = "/srv/data"
 			r.Cache = "/srv/ssd"
 		}
-		y, e := preset(r, targets)
+		y, e := preset(r, targets, "Asia/Shanghai")
 		if e != nil || strings.Contains(y, "docker.sock") != (name == "dockge") {
 			t.Fatal(name, e)
 		}
 		if s, ok := recognize(name, y); !ok || s.Disk != r.Disk || s.Cache != r.Cache || s.Revision == "" {
 			t.Fatal(name, s)
+		}
+		if !strings.Contains(y, "      TZ: Asia/Shanghai\n") || name == "qbittorrent" && !strings.Contains(y, "    stop_grace_period: 30s\n") {
+			t.Fatal(y)
+		}
+		// PRE_RELEASE_COMPAT W47: Alpha.5 templates without TZ. Remove before 0.1.0.
+		legacy := strings.Replace(y, "      TZ: Asia/Shanghai\n", "", 1)
+		if name == "peerbanhelper" {
+			legacy = strings.Replace(legacy, "    environment:\n", "", 1)
+		}
+		if name == "qbittorrent" {
+			legacy = strings.Replace(legacy, "    stop_grace_period: 30s\n", "", 1)
+		}
+		if retry, err := storedPreset(r, targets, ""); err != nil || retry != legacy {
+			t.Fatal(name, "retry")
+		}
+		if s, ok := recognize(name, legacy); !ok || s.Revision == "" || s.zone != "" {
+			t.Fatal(name, legacy)
 		}
 		if _, ok := recognize(name, y+"#external"); ok {
 			t.Fatal("unexpected external edit")
@@ -52,7 +77,7 @@ func TestPresets(t *testing.T) {
 				t.Fatal(y)
 			}
 			r.Disk = "/srv/data"
-			y, e = preset(r, targets)
+			y, e = preset(r, targets, "Asia/Shanghai")
 			if e != nil || !strings.Contains(y, "source: /srv/data\n        target: /storage\n        bind:\n          create_host_path: false") {
 				t.Fatal(y, e)
 			}
@@ -110,35 +135,35 @@ func TestDownloadPaths(t *testing.T) {
 		r := Request{Template: name, Disk: "/srv/data"}
 		for _, sub := range []string{"", "TV Show", "Movies/动画", "openlist/storage", "qbittorrent/incomplete"} {
 			r.Subpath = sub
-			y, err := preset(r, targets)
+			y, err := preset(r, targets, "Asia/Shanghai")
 			settings, ok := recognize(r.Template, y)
 			if err != nil || !ok || settings.Subpath != sub || settings.Disk != r.Disk {
 				t.Fatal(sub, err, settings)
 			}
 		}
 		for _, r.Subpath = range []string{"../etc", "/tmp", "a//b", "abc\n    privileged: true", "lost+found", "Downloads ", "a #1", "$HOME", "a/lost+found"} {
-			if _, err := preset(r, targets); err == nil {
+			if _, err := preset(r, targets, "Asia/Shanghai"); err == nil {
 				t.Fatal(r)
 			}
 		}
 	}
 	r := Request{Template: "openlist", Subpath: "data"}
-	if _, err := preset(r, targets); err == nil {
+	if _, err := preset(r, targets, "Asia/Shanghai"); err == nil {
 		t.Fatal("subpath without disk")
 	}
 	r = Request{Template: "qbittorrent", Disk: "/srv/data", Cache: "/srv/data"}
-	if _, err := preset(r, targets); err == nil {
+	if _, err := preset(r, targets, "Asia/Shanghai"); err == nil {
 		t.Fatal("cache overlap")
 	}
 }
 
 func TestPublishedOpenList(t *testing.T) {
-	y, err := preset(Request{Template: "openlist"}, nil)
+	y, err := preset(Request{Template: "openlist"}, nil, "UTC")
 	if err != nil {
 		t.Fatal(err)
 	}
 	// PRE_RELEASE_COMPAT W28: Alpha.1 OpenList without user and umask. Remove before 0.1.0.
-	original := strings.Replace(y, "    user: \"912:100\"\n    environment:\n      UMASK: \"002\"\n", "", 1)
+	original := strings.Replace(strings.Replace(y, "      TZ: UTC\n", "", 1), "    user: \"912:100\"\n    environment:\n      UMASK: \"002\"\n", "", 1)
 	if s, ok := recognize("openlist", original); !ok || s.Revision == "" || original == y {
 		t.Fatal(s)
 	}

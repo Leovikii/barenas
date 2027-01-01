@@ -1,6 +1,6 @@
 # BareNAS 0.1.0 开发计划
 
-当前开发 [0.1.0-alpha.5](alpha.5.md)，已发布版本为 `0.1.0-alpha.4`。目标平台为 Debian 13 Minimal。WebUI 是唯一日常管理界面，轻量 CLI 仅负责诊断与恢复。实际进度见[开发台账](ledger.md)。
+当前开发 [0.1.0-alpha.6](alpha.6.md)，已发布版本为 `0.1.0-alpha.5`。目标平台为 Debian 13 Minimal。WebUI 是唯一日常管理界面，轻量 CLI 仅负责诊断与恢复。实际进度见[开发台账](ledger.md)。
 
 [全局规范](../../AGENTS.md) · [依赖清单](#依赖清单) · [功能总览](#功能总览) · [开发阶段与验收](#开发阶段与验收) · [性能审计](#性能审计)
 
@@ -49,6 +49,7 @@ WebUI ─ 同源 REST / JSON + SSE ─┐
 | 多盘合并 | `mergerfs` | 可选合并空间 |
 | SMB 共享 | `samba` | 共享、用户和权限管理 |
 | Windows 网络发现 | `wsdd2`（Debian 13） | 随 Samba 启停 |
+| 本地后台文件迁移 | `rsync` | 跨盘移动、复制、实时进度与安全删源（按需单装，不拉装 Samba） |
 | Docker | `docker-ce`、`docker-ce-cli`、`containerd.io`、`docker-compose-plugin` | 官方引擎、CLI、容器运行时和 Compose |
 | UPS | `nut-server`、`nut-client` | 设备驱动、状态查询、断电保护 |
 | 定时开关机 | systemd timer、内核 wakealarm、procps、iproute2，指定设备探测使用 iputils-ping | 调度、唤醒及回读校验 |
@@ -81,7 +82,7 @@ WebUI 提交结构化业务动作。后端模块校验权限、参数和当前�
 | --- | --- | --- |
 | 总览 | Linux 内核统计、hwmon、各服务共享快照 | 主机与版本、运行时间、CPU 和温度、内存、实时网络速率、网络接口、已部署的内置应用入口、磁盘和池容量、UPS 电量与供电、服务异常及详情跳转 |
 | 存储管理 | lsblk、文件系统工具、findmnt、fstab、mergerfs、hd-idle、smartmontools | 物理磁盘（统一卡片：格式化、单盘挂载/卸载、机械盘休眠弹窗、按需 SMART 详情弹窗与休眠日志入口）、合并存储（基于已挂载独立卷创建、编辑和解除 mergerfs 合并池） |
-| 文件共享 | Samba、testparm、smbpasswd、wsdd2 | 管理共享、用户、权限、访客和网络发现 |
+| 文件管理 | rsync、renameat2、Samba、testparm、smbpasswd、wsdd2 | 文件浏览（磁盘卡片首页、统一地址栏、后台移动/复制与新建文件夹）、文件共享（Samba 开关、共享目录、共享用户、权限、访客和网络发现） |
 | Docker | Docker Engine、Compose CLI | 控制服务、部署固定预设、复用存储参数重新部署、打开内置应用、只读列出其他容器 |
 | 电源管理 | NUT（upsc、upsd、upsmon、upssched）、systemd timer、RTC、ethtool | UPS 供电状态与断电保护、定时开关机（自动关机与 RTC 定时唤醒）、网络唤醒（WOL） |
 | 系统设置 | BareNAS 版本与发布源、systemd、journalctl 与 hd-idle 原生日志 | 常规设置（语言、初始化引导、系统组件、关于与按需自更新）、系统维护（XFS 与 SSD TRIM 计划及结果）、系统日志（按授权来源读取、脱敏、实时跟随与筛选，历史按游标每页 100 条向前加载） |
@@ -100,13 +101,13 @@ WebUI 提交结构化业务动作。后端模块校验权限、参数和当前�
 | --- | --- |
 | 基础组件（必需） | barenas、systemd、init-system-helpers、util-linux |
 | 存储管理 | smartmontools、fdisk、xfsprogs、e2fsprogs、mergerfs、hd-idle |
-| 文件共享 | samba、wsdd2 |
+| 文件管理 | samba、wsdd2、rsync |
 | Docker | docker-ce、docker-ce-cli、containerd.io、docker-compose-plugin |
 | 电源管理 | ethtool、nut-server、nut-client、iputils-ping |
 
 GET /components 批量读取 dpkg 状态，按需刷新。POST /components 基于后端白名单仅补装用户确认的缺失包，请求只含 Packages 和 DockerSource（表示读取清单时的源状态）。助手加锁复核，拒绝重复、已安装、基础及白名单外的包。安装时限 600 秒，超时尝试停止 barenas-apt.service。更新和安装失败分别提示，详细输出留在本机 journal。未安装时保留设置，读失败明确报错。安装弹窗直接列出所选包、软件源与密钥路径，用户点确认后直接执行。先补包再回读，不自动提交原草稿。BareNAS 安装流程不创建共享、容器或磁盘策略，不提供卸载、更新和归属记录。卸载控制器后保留原生服务。
 
-组件安装只提交用户确认的缺失包，每批执行一次 `apt-get update`，再按存储管理、文件共享、Docker、电源管理的顺序对有缺包的组分别执行 `apt-get --no-remove -y install <包名>`。分组失败时保留已安装的包。GET 与 SSE 提供当前进度，页面重新连接后接管正在进行的安装，不自动重提。推荐包和依赖升级由本机策略决定。WebUI 非交互安装若需删除已有包则中止，避免代用户同意卸载。需要时添加安装弹窗中列出的 Docker 官方源与签名密钥。无全局 APT 策略、更新或卸载管理。
+组件安装只提交用户确认的缺失包，每批执行一次 `apt-get update`，再按存储管理、文件管理、Docker、电源管理的顺序对有缺包的组分别执行 `apt-get --no-remove -y install <包名>`。分组失败时保留已安装的包。GET 与 SSE 提供当前进度，页面重新连接后接管正在进行的安装，不自动重提。推荐包和依赖升级由本机策略决定。WebUI 非交互安装若需删除已有包则中止，避免代用户同意卸载。需要时添加安装弹窗中列出的 Docker 官方源与签名密钥。无全局 APT 策略、更新或卸载管理。
 
 第三方服务由软件包和 systemd 决定是否启动、是否开机自启。安装时不屏蔽服务、不写入业务配置，完成后重新读取。用户单独确认后才调整开关、磁盘策略、UPS 或部署应用。关闭 Docker 时同步关闭 socket，防止意外唤起。实测 hd-idle 初装保留 START_HD_IDLE=false，进程退出，休眠未启用。仅在服务实际运行且未指定参数时，按 Debian 13 软件包默认值显示 10 分钟。安装后不强制停用，也不自动启用先前停用的服务。离线条件仅在测试环境处理。
 
@@ -159,6 +160,8 @@ Web 通过 `GET /setup` 查询是否需要初始化，`POST /setup` 提交用户
 | GET /overview | 最近一次采样快照。读取不触发新探测 |
 | GET /events | SSE 流，事件名为 `overview.updated`、`storage.updated`、`task.progress`、`system.suspend`、`update.changed` |
 | GET /services | 总览的挂载容量、UPS 供电状态与异常服务。一次 systemctl show 批量读取三个单元的 ActiveState。Samba、Docker 分别表示 smbd.service、docker.service 活跃，Power 表示 UPS 有状态或 barenas-auto.timer 活跃。清单自动勾选并锁定就绪项，允许手动跳过未就绪项 |
+| POST /files | 已登录管理员提交 `Action`。根视图 `roots` 返回可用卷和容量缓存。`list`、`mkdir` 使用 `From`（挂载点 path、卷标识 source、相对目录 Dir）。`copy`、`move` 另传 `To`、`Names` 和布尔值 `Replace`，受理返回 202。 |
+| POST /files/cancel | 按当前文件任务 ID 取消，成功返回 204，任务变化返回 409。`task.progress` 事件的 Index 为百分比，Rate 为字节每秒，Skipped 为跳过数。 |
 | GET、POST /timezone | 登录后读取本机时区、当地时间快照及可选时区（`Zone`、`Local`、`Zones`）。提交 `From` 与 `To`，助手核对当前值、互斥锁及本机清单，再用 timedatectl 设置并复核。成功返回 204，原值冲突返回 409。 |
 | GET、POST /components | 查询组件与功能包清单，按白名单安装确认的缺失包 |
 | GET、POST /storage | 查询设备或执行独立挂载、卸载和合并空间增删改 |
@@ -263,13 +266,17 @@ CPU 能效、SATA 链路、PCIe ASPM、网卡 EEE、磁盘预读、写缓存及�
 | 误操作 | 对受保护设备、错误标识、取消、换盘、多会话同时提交进行测试。拒绝的请求无写入，同一计划最多执行一次 |
 | 中断与恢复 | 模拟分区、格式化及挂载失败和客户端断线。重连后状态准确，无重复格式化，挂载失败可恢复配置并单独重试 |
 
-## 文件共享（A9）
+## 文件管理（A9）
+
+默认「文件浏览」只展示已挂载的数据卷与合并池，仅读已有容量缓存。点开卷后按层访问。跨盘移动和全部复制按需安装 rsync，同盘优先直接重命名。合并同名目录，默认跳过同名文件，显式开启覆盖时只替换同名普通文件。任务可跨浏览器接管，取消保留已完成项，安全边界见 [W49](alpha.6.md)。
+
+### 文件共享（A9）
 
 保存受管共享时在 Samba 全局段配置 TCP Keepalive，空闲 300 秒后每 60 秒探测一次，连续 3 次无应答时回收死链。尊重外部配置中的 socket options。此设置影响同一服务上的所有新连接。
 
-「文件共享」仅保留「共享目录」「用户」两个标签。参考 Docker 在页顶标题行放置统一的 Samba 服务开关，启停时同步控制已安装的 `wsdd2`（Windows 网络发现），不设独立发现开关；「新建共享」「新建用户」置于对应标签内容区顶部右侧。复用挂载路径选择器和资源表格。新建、编辑或解除共享，配置共享用户与密码、只读或读写权限。访客访问默认关闭。应用前用 testparm 校验，失败保留原配置。「解除共享」仅移除共享定义，保留目录及文件。
+「文件共享」标签依次展示共享目录、共享用户。参考 Docker 在页顶标题行放置统一的 Samba 服务开关，启停时同步控制已安装的 `wsdd2`（Windows 网络发现），不设独立发现开关；「新建共享」「新建用户」置于对应分区标题右侧。复用挂载路径选择器和资源表格。新建、编辑或解除共享，配置共享用户与密码、只读或读写权限。访客访问默认关闭。应用前用 testparm 校验，失败保留原配置。「解除共享」仅移除共享定义，保留目录及文件。
 
-- 文件共享页使用 `GET /api/v1/shares` 读取实际配置、可用挂载和服务状态。写入通过 `POST /api/v1/shares` 提交结构化动作和版本摘要。组件按「文件共享」分类整体安装 `samba` 与 `wsdd2`，原生仅装 Samba 的主机照常可管理。
+- 文件共享页使用 `GET /api/v1/shares` 读取实际配置、可用挂载和服务状态。写入通过 `POST /api/v1/shares` 提交结构化动作和版本摘要。「文件管理」组件组包含 samba、wsdd2 和 rsync。共享按需只安装 samba 和 wsdd2，原生仅装 Samba 的主机照常可管理。
 - 共享路径默认为已验证挂载点的根目录（例如 `/srv/media`），可选填相对子目录（例如 `backup`），不再强制把共享名绑定为子目录（前端选定空间后自动预填默认共享名）。仅使用符合 UUID 持久配置的卷和所有成员均可用的池。新建空子目录或首次共享空根目录时赋予 Debian 原生 `users` 组可写权限（`2775`），不递归更改已有非空目录的属主。当 ext4 根目录为 `root:root 0755` 且仅含原生空目录 `lost+found` 时，也按空根处理，不更改 `lost+found`。受限助手使用补充组 GID 100 保留目录的 setgid 位，写入后复核组和权限。强制组权限仅作用于新建项，本机同组成员在路径可访问时也能读写。
 - Samba 用户直接以 `pdbedit -L` 为准，支持复用已有 Debian 普通用户（`1000 ≤ UID < 65534`）或新建无登录 shell 的专用账号，均加入原生 `users` 组并使用独立 SMB 密码，不再创建私有 `bnsfiles` 账号或组。共享按登录用户的原生 Linux 身份访问，通过 `force group = +users`（仅已有组成员切换组，访客不额外取得组权限） 与 `0664/0775` 掩码及 `force create mode = 0060`、`force directory mode = 0070` 协作。每个共享分别指定禁止、只读或读写，访客开启后只读。移除用户前先解除授权，仅删除 Samba 凭据，绝不删除本机系统账号。
 - 配置直接写入 `/etc/samba/smb.conf` 的独立区段。保留其他设置，区段内容无法完整解析时拒绝覆盖。配置中使用原生 `root preexec` 与 `findmnt` 检查挂载，与预期不符时拒绝连接。共享使用中的卷或池禁止卸载、修改或删除。
@@ -281,7 +288,7 @@ CPU 能效、SATA 链路、PCIe ASPM、网卡 EEE、磁盘预读、写缓存及�
 Docker 和文件共享在标题行显示实际服务状态和开关。开启同步启用开机启动，关闭同步禁用并提示影响。Docker 同时处理 docker.service 和 docker.socket，Samba 控制 smbd。缺包复用安装确认。组件与版本不在业务页展示。
 
 - Docker 单页同时展示内置应用和其他容器。仅在引擎运行时批量读取容器，复用现有查询缓存。总览可见且引擎运行时约每 30 秒刷新，隐藏或离开即暂停。只为已核实的内置应用提供 WebUI 跳转。桥接项目读取实际端口映射，Host 模式的 qBittorrent 和 PeerBanHelper 按已核实的宿主监听端口跳转。其他容器只读展示名称、状态和发布端口，不做 WebUI 发现或端口探测。
-- 预设按需单独部署。只接受固定模板和已有挂载点。使用标准 `/opt/docker/<名称>/compose.yml`。首次部署时遇到同名目录、容器、项目或端口占用则停止。仅允许 qBittorrent 和 OpenList 在原部署表单中修改已有存储参数并重新部署。其余编辑、更新、日志、删除和外部项目管理交由 SSH 或 Dockge。系统日志保留 Docker 服务。
+- 预设按需单独部署。只接受固定模板和已有挂载点。使用标准 `/opt/docker/<名称>/compose.yml`。首次部署时遇到同名目录、容器、项目或端口占用则停止。四个预设部署时写入 NAS 当前 TZ，qBittorrent 停机宽限 30 秒。更改 NAS 时区不会自动更新已有容器。仅允许 qBittorrent 和 OpenList 在原部署表单中修改存储或主动同步时区并重新部署。其余编辑、更新、日志、删除和外部项目管理交由 SSH 或 Dockge。系统日志保留 Docker 服务。
 - [Dockge 1.5.0](https://github.com/louislam/dockge/releases/tag/1.5.0) 支持 [compose.yml](https://github.com/louislam/dockge/blob/1.5.0/common/util-common.ts)。遵循官方镜像通道 louislam/dockge:1。DOCKGE_STACKS_DIR 与双端路径均为 /opt/docker，可手动扫描项目。自身也位于扫描范围，使用 SSH 维护 Dockge 本身。仅此固定模板挂载 Docker socket，权限等同宿主 root。确认前提示，限制可信网络，立即创建独立管理员。不接入 Dockge API。
 
 | 预设 | 端口 | 挂载 |

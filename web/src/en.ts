@@ -1,7 +1,44 @@
 export const en = {
+  移动: "Move",
+  移动到此处: "Move here",
+  复制到此处: "Copy here",
+  准备移动: "Ready to move",
+  准备复制: "Ready to copy",
+  确认移动: "Confirm move",
+  确认复制: "Confirm copy",
+  文件夹名称: "Folder name",
+  文件夹名称无效: "Invalid folder name",
+  新建文件夹: "New folder",
+  返回上一级: "Up one level",
+  来源: "From",
+  目标: "To",
+  覆盖同名文件: "Overwrite existing files",
+  全选: "Select all",
+  暂无容量缓存: "Capacity not cached",
+  空文件夹: "Empty folder",
+  已跳过不支持的项目: "Unsupported items skipped",
+  "合并文件夹，替换同名文件，保留目标独有文件":
+    "Merge folders and replace matching files. Keep other destination files.",
+  "合并文件夹，跳过同名文件": "Merge folders and skip existing files.",
+  "跳过的文件留在来源。取消不会撤回已移动的文件。":
+    "Skipped files stay at the source. Canceling keeps completed moves.",
+  取消任务: "Cancel task",
+  传输完成: "Transfer complete",
+  已跳过: "Skipped",
+  "目录或挂载已变化，请刷新": "Folder or mount changed. Refresh and try again.",
+  "请检查来源、目标和所选项目":
+    "Check the source, destination and selected items.",
+  "无法新建文件夹，请检查名称和权限":
+    "Cannot create folder. Check the name and permissions.",
+  "传输失败，请检查空间、权限及文件状态":
+    "Transfer failed. Check space, permissions and file status.",
+  "任务已取消，已完成的项目不会回滚":
+    "Task canceled. Completed items were kept.",
+  "任务已变化，请刷新": "Task changed. Refresh and try again.",
   时区: "Time zone",
 
-  "开关机计划按 NAS 时区执行": "Schedules use NAS time",
+  "重新部署将同步 NAS 时区并短暂中断服务":
+    "Redeploying will sync the NAS time zone and briefly interrupt service.",
   无匹配时区: "No matching time zone",
   时区已更新: "Time zone updated",
   无法读取系统时区: "Cannot read the system time zone",
@@ -350,7 +387,10 @@ export const en = {
   不可校正扇区: "Uncorrectable sectors",
   没有可用的文件系统: "No available file systems",
   请至少选择两个成员: "Select at least two members.",
-  文件共享: "File sharing",
+  文件管理: "Files",
+  文件浏览: "Browse",
+  文件共享: "Sharing",
+  共享用户: "Share users",
   服务: "Services",
   电源: "Power",
   系统设置: "Settings",

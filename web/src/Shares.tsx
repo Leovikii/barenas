@@ -25,11 +25,10 @@ import {
   Select,
   Stack,
   Switch,
-  Tabs,
   TextInput,
 } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
-import { validPassword, call } from "./api";
+import { queries, validPassword, call } from "./api";
 
 type Share = Target & {
   name: string;
@@ -219,15 +218,14 @@ export default function Shares({
     if (!draft) return;
     report("");
     try {
-      const features = s?.installed ? [] : ["shares"];
+      const features = s?.installed ? [] : ["samba"];
       await review.run(
         features,
         () => apply(draft),
-        async () => {
-          const next = (await refetch()).data;
-          if (!next) return;
-          if (a === "service") close();
-          else modify({ ...draft, revision: next.revision });
+        () => {
+          if (a === "service") return close();
+          const next = queries.getQueryData<State>(["storage", "shares"]);
+          if (next) modify({ ...draft, revision: next.revision });
         },
         a === "service" && !draft.enabled ? (
           t("停止 Samba 会断开共享连接")
@@ -259,7 +257,7 @@ export default function Shares({
   const resource = a === "create" || a === "edit";
   const name = resource ? share.name : (draft?.user ?? "");
   const needUser = !!s.targets.length && !s.users.length && !s.shares.length;
-  const users = () => navigate("shares", "users");
+  const users = () => open("add-user");
   const duplicate =
     a === "create" &&
     s.shares.some((sh) => sh.name.toLowerCase() === name.toLowerCase())
@@ -477,123 +475,119 @@ export default function Shares({
         disabled={disabled}
         toggle={() => open("service", empty, "", !s.running)}
       />
-      <Tabs.Panel value="dirs">
-        <Stack>
-          <Group justify="end">
-            <Button
-              variant={needUser ? "light" : "filled"}
-              disabled={disabled || !s.targets.length}
-              onClick={() =>
-                open("create", {
-                  ...empty,
-                  ...only,
-                })
-              }
-            >
-              ＋ {t("新建共享")}
-            </Button>
-          </Group>
-          {!s.targets.length ? (
-            <EmptyState
-              action={<Guide onClick={() => navigate("storage", "disks")} />}
-            >
-              {t("请先挂载数据卷")}
-            </EmptyState>
-          ) : (
-            !s.shares.length && (
-              <EmptyState
-                action={needUser && <Guide users onClick={users} />}
-              />
-            )
-          )}
-          <CardGrid>
-            {s.shares.map((sh) => (
-              <Paper key={sh.name}>
-                <div className="card-head">
-                  <b>
-                    <IconFolderShare className="module-icon" />
-                    {sh.name}
-                  </b>
-                  {fullPath(sh)}
-                </div>
-                {!s.targets.some(
-                  (t) => t.path === sh.path && t.source === sh.source,
-                ) && <Alert color="red">{t("挂载不可用")}</Alert>}
-                <Group mt="xs" gap="xs">
-                  <Badge color="blue">{t("只读")}</Badge>
-                  {[...sh.readers, ...(sh.guest ? [t("访客")] : [])].join(
-                    t("、"),
-                  ) || "—"}
-                </Group>
-                <Group mt="xs" gap="xs">
-                  <Badge color="green">{t("读写")}</Badge>
-                  {sh.writers.join(t("、")) || "—"}
-                </Group>
-                <Group className="card-foot" justify="space-between">
+      <Stack>
+        <Group justify="space-between">
+          <b>{t("共享目录")}</b>
+          <Button
+            variant={needUser ? "light" : "filled"}
+            disabled={disabled || !s.targets.length}
+            onClick={() =>
+              open("create", {
+                ...empty,
+                ...only,
+              })
+            }
+          >
+            ＋ {t("新建共享")}
+          </Button>
+        </Group>
+        {!s.targets.length ? (
+          <EmptyState
+            action={<Guide onClick={() => navigate("storage", "disks")} />}
+          >
+            {t("请先挂载数据卷")}
+          </EmptyState>
+        ) : (
+          !s.shares.length && (
+            <EmptyState action={needUser && <Guide users onClick={users} />} />
+          )
+        )}
+        <CardGrid>
+          {s.shares.map((sh) => (
+            <Paper key={sh.name}>
+              <div className="card-head">
+                <b>
+                  <IconFolderShare className="module-icon" />
+                  {sh.name}
+                </b>
+                {fullPath(sh)}
+              </div>
+              {!s.targets.some(
+                (t) => t.path === sh.path && t.source === sh.source,
+              ) && <Alert color="red">{t("挂载不可用")}</Alert>}
+              <Group mt="xs" gap="xs">
+                <Badge color="blue">{t("只读")}</Badge>
+                {[...sh.readers, ...(sh.guest ? [t("访客")] : [])].join(
+                  t("、"),
+                ) || "—"}
+              </Group>
+              <Group mt="xs" gap="xs">
+                <Badge color="green">{t("读写")}</Badge>
+                {sh.writers.join(t("、")) || "—"}
+              </Group>
+              <Group className="card-foot" justify="space-between">
+                <Button
+                  variant="light"
+                  color="red"
+                  leftSection={<IconUnlink size={15} />}
+                  disabled={disabled}
+                  onClick={() => open("delete", sh)}
+                >
+                  {t("解除共享")}
+                </Button>
+                <Button
+                  variant="subtle"
+                  leftSection={<IconEdit size={15} />}
+                  disabled={disabled}
+                  onClick={() => open("edit", sh)}
+                >
+                  {t("编辑")}
+                </Button>
+              </Group>
+            </Paper>
+          ))}
+        </CardGrid>
+      </Stack>
+      <Stack>
+        <Group justify="space-between">
+          <b>{t("共享用户")}</b>
+          <Button disabled={disabled} onClick={() => open("add-user")}>
+            ＋ {t("新建用户")}
+          </Button>
+        </Group>
+        {!s.users.length && <EmptyState />}
+        <CardGrid>
+          {s.users.map((user) => (
+            <Paper key={user}>
+              <div className="card-head user-row">
+                <b>
+                  <IconUser className="module-icon" />
+                  {user}
+                </b>
+                <Group justify="end">
                   <Button
                     variant="light"
                     color="red"
-                    leftSection={<IconUnlink size={15} />}
+                    leftSection={<IconUserMinus size={15} />}
                     disabled={disabled}
-                    onClick={() => open("delete", sh)}
+                    onClick={() => open("remove-user", empty, user)}
                   >
-                    {t("解除共享")}
+                    {t("移除")}
                   </Button>
                   <Button
                     variant="subtle"
-                    leftSection={<IconEdit size={15} />}
+                    leftSection={<IconKey size={15} />}
                     disabled={disabled}
-                    onClick={() => open("edit", sh)}
+                    onClick={() => open("password", empty, user)}
                   >
-                    {t("编辑")}
+                    {t("修改密码")}
                   </Button>
                 </Group>
-              </Paper>
-            ))}
-          </CardGrid>
-        </Stack>
-      </Tabs.Panel>
-      <Tabs.Panel value="users">
-        <Stack>
-          <Group justify="end">
-            <Button disabled={disabled} onClick={() => open("add-user")}>
-              ＋ {t("新建用户")}
-            </Button>
-          </Group>
-          {!s.users.length && <EmptyState />}
-          <CardGrid>
-            {s.users.map((user) => (
-              <Paper key={user}>
-                <div className="card-head user-row">
-                  <b>
-                    <IconUser className="module-icon" />
-                    {user}
-                  </b>
-                  <Group justify="end">
-                    <Button
-                      variant="light"
-                      color="red"
-                      leftSection={<IconUserMinus size={15} />}
-                      disabled={disabled}
-                      onClick={() => open("remove-user", empty, user)}
-                    >
-                      {t("移除")}
-                    </Button>
-                    <Button
-                      variant="subtle"
-                      leftSection={<IconKey size={15} />}
-                      disabled={disabled}
-                      onClick={() => open("password", empty, user)}
-                    >
-                      {t("修改密码")}
-                    </Button>
-                  </Group>
-                </div>
-              </Paper>
-            ))}
-          </CardGrid>
-        </Stack>
-      </Tabs.Panel>
+              </div>
+            </Paper>
+          ))}
+        </CardGrid>
+      </Stack>
     </Stack>
   );
 }

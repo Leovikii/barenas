@@ -3,6 +3,7 @@ services:
     image: openlistteam/openlist:latest
     user: "912:100"
     environment:
+      TZ: ${TZ:?Select the NAS time zone}
       UMASK: "002"
     restart: unless-stopped
     ports:

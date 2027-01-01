@@ -5,6 +5,7 @@ services:
     ports:
       - "5001:5001"
     environment:
+      TZ: ${TZ:?Select the NAS time zone}
       DOCKGE_STACKS_DIR: /opt/docker
     volumes:
       - type: bind

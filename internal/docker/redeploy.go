@@ -20,6 +20,8 @@ import (
 
 type Settings struct {
 	Disk, Cache, Revision, Subpath string
+	zone                           string
+	RefreshZone                    bool
 	// PRE_RELEASE_COMPAT W33: expose pre-Alpha.3 bridge state for confirmation. Remove before 0.1.0.
 	Bridge, Retry bool
 }
@@ -36,6 +38,25 @@ var bridgePorts = map[string]string{
 	"peerbanhelper": "    ports:\n      - \"9898:9898\"\n",
 }
 
+// PRE_RELEASE_COMPAT W47: compare and retry exact pre-Alpha.6 templates. Remove before 0.1.0.
+func storedPreset(r Request, targets []storage.Target, zone string) (string, error) {
+	if zone != "" {
+		return preset(r, targets, zone)
+	}
+	expected, err := preset(r, targets, "UTC")
+	if err != nil {
+		return "", err
+	}
+	expected = strings.Replace(expected, "      TZ: UTC\n", "", 1)
+	if r.Template == "peerbanhelper" {
+		expected = strings.Replace(expected, "    environment:\n", "", 1)
+	}
+	if r.Template == "qbittorrent" {
+		expected = strings.Replace(expected, "    stop_grace_period: 30s\n", "", 1)
+	}
+	return expected, nil
+}
+
 // Only a host port override may differ, and makes the project read-only.
 func recognize(name, y string) (Settings, bool) {
 	r := Request{Template: name}
@@ -49,7 +70,9 @@ func recognize(name, y string) (Settings, bool) {
 		}
 		targets = append(targets, storage.Target{Path: m[1]})
 	}
-	expected, err := preset(r, targets)
+	_, value, _ := strings.Cut(y, "      TZ: ")
+	zone, _, _ := strings.Cut(value, "\n")
+	expected, err := storedPreset(r, targets, zone)
 	if err != nil {
 		return Settings{}, false
 	}
@@ -79,7 +102,7 @@ func recognize(name, y string) (Settings, bool) {
 		}
 		return Settings{}, false
 	}
-	return Settings{r.Disk, r.Cache, fmt.Sprintf("%x", sha256.Sum256([]byte(y))), r.Subpath, bridge, false}, true
+	return Settings{Disk: r.Disk, Cache: r.Cache, Revision: fmt.Sprintf("%x", sha256.Sum256([]byte(y))), Subpath: r.Subpath, zone: zone, Bridge: bridge}, true
 }
 func current(name string) (project, Settings, bool) {
 	dir := root + name

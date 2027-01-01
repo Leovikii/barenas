@@ -26,7 +26,7 @@ func TestSharedServices(t *testing.T) {
 		var calls atomic.Int32
 		read := func(context.Context) monitor.Services {
 			calls.Add(1)
-			return monitor.Services{UPS: "OL"}
+			return monitor.Services{UPS: "OL", Volumes: []monitor.Volume{{Path: "/srv/test"}}}
 		}
 		var wg sync.WaitGroup
 		for range 12 {
@@ -40,7 +40,13 @@ func TestSharedServices(t *testing.T) {
 		if calls.Load() != 1 {
 			t.Fatal(calls.Load())
 		}
+		if len(s.capacity) != 1 {
+			t.Fatal("missing capacity cache")
+		}
 		s.notifyStorage()
+		if len(s.capacity) != 0 {
+			t.Fatal("stale capacity")
+		}
 		s.serviceSummary(read)
 		if calls.Load() != 2 {
 			t.Fatal("stale after change")

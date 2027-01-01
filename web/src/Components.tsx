@@ -22,7 +22,7 @@ import { useLocale } from "./locale";
 const labels: Record<string, string> = {
   base: "基础组件",
   storage: "存储管理",
-  shares: "文件共享",
+  shares: "文件管理",
   docker: "Docker",
   power: "电源管理",
 };

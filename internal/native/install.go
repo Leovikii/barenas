@@ -19,7 +19,7 @@ type Group struct {
 var groups = []Group{
 	{"base", []string{"barenas", "systemd", "init-system-helpers", "util-linux"}},
 	{"storage", []string{"smartmontools", "fdisk", "xfsprogs", "e2fsprogs", "mergerfs", "hd-idle"}},
-	{"shares", []string{"samba", "wsdd2"}},
+	{"shares", []string{"samba", "wsdd2", "rsync"}},
 	{"docker", []string{"docker-ce", "docker-ce-cli", "containerd.io", "docker-compose-plugin"}},
 	{"power", []string{"nut-server", "nut-client", "ethtool", "iputils-ping"}},
 }
@@ -69,6 +69,7 @@ func Components(ctx context.Context) (Status, error) {
 
 func catalog(data string) Status {
 	s := Status{Groups: groups, Installed: map[string]bool{}, Features: map[string][]string{
+		"samba": {"samba", "wsdd2"}, "transfer": {"rsync"},
 		"xfs": {"fdisk", "xfsprogs"}, "ext4": {"fdisk", "e2fsprogs"}, "pool": {"mergerfs"}, "health": {"smartmontools"},
 		"nut": {"nut-server", "nut-client"}, "idle": {"hd-idle"}, "wol": {"ethtool"}, "ping": {"iputils-ping"},
 	}}
