@@ -1,6 +1,7 @@
 package docker
 
 import (
+	"barenas/internal/native"
 	"barenas/internal/storage"
 	templates "barenas/templates/docker"
 	"context"
@@ -21,7 +22,7 @@ var names = []string{"dockge", "qbittorrent", "peerbanhelper", "openlist"}
 
 func IsPreset(name string) bool { return slices.Contains(names, name) }
 func preset(r Request, targets []storage.Target) (string, error) {
-	if r.Subpath != "" && r.Template != "qbittorrent" || !IsPreset(r.Template) || r.Template != "qbittorrent" && (r.Cache != "" || r.Disk != "" && r.Template != "openlist") {
+	if r.Subpath != "" && r.Disk == "" || !IsPreset(r.Template) || r.Template != "qbittorrent" && (r.Cache != "" || r.Disk != "" && r.Template != "openlist") {
 		return "", invalid
 	}
 	for _, path := range []string{r.Disk, r.Cache} {
@@ -34,34 +35,37 @@ func preset(r Request, targets []storage.Target) (string, error) {
 		return "", invalid
 	}
 	y := string(data)
+	location := r.Disk
+	if r.Subpath != "" {
+		if !native.ValidSubpath(r.Subpath) {
+			return "", badPath
+		}
+		for _, part := range strings.Split(r.Subpath, "/") {
+			if !segment.MatchString(part) || part == "lost+found" {
+				return "", badPath
+			}
+		}
+		location += "/" + r.Subpath
+	}
 	switch r.Template {
 	case "qbittorrent":
 		if r.Disk == "" {
 			return "", badPath
 		}
-		download := r.Disk
-		if r.Subpath != "" {
-			for _, part := range strings.Split(r.Subpath, "/") {
-				if !segment.MatchString(part) || strings.TrimSpace(part) != part || part == "lost+found" {
-					return "", badPath
-				}
-			}
-			download += "/" + r.Subpath
-		}
 		if r.Cache != "" {
 			temp := r.Cache + "/qbittorrent/incomplete"
-			if strings.HasPrefix(temp+"/", download+"/") || strings.HasPrefix(download+"/", temp+"/") {
+			if strings.HasPrefix(temp+"/", location+"/") || strings.HasPrefix(location+"/", temp+"/") {
 				return "", errors.New("下载缓存与完成目录不能重叠")
 			}
 		}
-		y = strings.Replace(y, "${DOWNLOADS_PATH:?Select a mounted download directory}", download, 1)
+		y = strings.Replace(y, "${DOWNLOADS_PATH:?Select a mounted download directory}", location, 1)
 		if r.Cache != "" {
 			y = strings.Replace(y, "./incomplete", r.Cache+"/qbittorrent/incomplete", 1)
 		}
 	case "openlist":
 		if r.Disk != "" {
 			y += `      - type: bind
-        source: ` + r.Disk + `/openlist/storage
+        source: ` + location + `
         target: /storage
         bind:
           create_host_path: false
@@ -157,7 +161,7 @@ func (p project) validate(ctx context.Context, targets []storage.Target, own *It
 		if p.name == "dockge" && v.Source == v.Target && (v.Source == "/var/run/docker.sock" || v.Source == "/opt/docker") {
 			continue
 		}
-		if base, rel := anchor(v.Source, root+p.name, targets); base == "" || rel == "" && (p.name != "qbittorrent" || v.Target != "/storage") {
+		if base, rel := anchor(v.Source, root+p.name, targets); base == "" || rel == "" && (v.Target != "/storage" || p.name != "qbittorrent" && p.name != "openlist") {
 			return nil, badPath
 		}
 		paths = append(paths, v.Source)

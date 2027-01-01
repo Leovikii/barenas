@@ -944,8 +944,128 @@ async function main() {
         .waitFor();
       await page.getByRole("dialog").waitFor({ state: "hidden" });
     }
+    async function bilingual(name, locator) {
+      const original = await page.locator("html").getAttribute("lang");
+      for (const lang of [original === "en" ? "zh-CN" : "en", original]) {
+        await page.evaluate((lang) => {
+          localStorage.setItem("barenas.language", lang);
+          dispatchEvent(
+            new StorageEvent("storage", {
+              key: "barenas.language",
+              newValue: lang,
+            }),
+          );
+        }, lang);
+        await page.waitForFunction(
+          (lang) => document.documentElement.lang === lang,
+          lang,
+        );
+        await visual(name + "-" + lang, locator);
+      }
+    }
+    async function visual(name, locator) {
+      const old = page.viewportSize();
+      for (const width of [375, 1280]) {
+        await page.setViewportSize({ width, height: 820 });
+        await page.waitForTimeout(240);
+        await locator.evaluate((el) => {
+          const rect = el.getBoundingClientRect();
+          const row = el.querySelector(".user-row");
+          const mid = (node) => {
+            const r = node.getBoundingClientRect();
+            return r.y + r.height / 2;
+          };
+          if (row && Math.abs(mid(row) - mid(el)) > 1)
+            throw Error("user not centered");
+          for (const arrow of el.querySelectorAll(
+            ".mantine-NumberInput-section .tabler-icon-chevron-down",
+          )) {
+            const unit = arrow.closest("button").previousElementSibling;
+            if (Math.abs(mid(unit) - mid(arrow)) > 1)
+              throw Error("unit not centered");
+          }
+          if (rect.width > innerWidth) throw Error("overflow");
+        });
+        await locator.screenshot({
+          path: "build/a5-" + name + "-" + width + ".png",
+        });
+        assert(
+          await locator.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+        );
+      }
+      await page.setViewportSize(old);
+    }
+    let zone = "Etc/UTC",
+      zoneReads = 0,
+      zoneWrites = 0;
+    await page.route("**/api/v1/timezone", (route) => {
+      if (route.request().method() === "POST") {
+        const { From, To } = route.request().postDataJSON();
+        assert.equal(From, zone);
+        zone = To;
+        zoneWrites++;
+        return route.fulfill({ status: 204 });
+      }
+      zoneReads++;
+      return route.fulfill({
+        json: {
+          Zone: zone,
+          Zones: ["Etc/UTC", "Asia/Shanghai", "America/Argentina/Buenos_Aires"],
+          Local:
+            zone === "Asia/Shanghai"
+              ? "2026-12-31 22:34 CST"
+              : "2026-12-31 14:34 UTC",
+        },
+      });
+    });
     await visit("系统设置");
     await tab("常规设置").waitFor();
+    const tz = page.locator("#timezone");
+    await page.locator("#timezone:enabled").waitFor();
+    const zoneCard = page
+      .locator(".general .mantine-Paper-root")
+      .filter({ has: tz });
+    const initialSize = page.viewportSize();
+    for (const width of [375, 1280]) {
+      await page.setViewportSize({ width, height: 820 });
+      for (const lang of ["zh-CN", "en"]) {
+        await page.locator("#language").selectOption(lang);
+        if (width === 1280) await visual("general-" + lang, zoneCard);
+        assert.deepEqual(
+          await zoneCard
+            .locator(".setting-line")
+            .evaluateAll((rows) =>
+              rows.map((r) => getComputedStyle(r).paddingTop),
+            ),
+          ["10px", "10px", "10px"],
+        );
+        await tz.fill(lang === "en" ? "utc" : "shang");
+        if (lang === "en")
+          await page.getByRole("option", { name: "Etc/UTC" }).click();
+        else {
+          await tz.press("ArrowDown");
+          await tz.press("Enter");
+        }
+        await page
+          .getByText(lang === "en" ? "Time zone updated" : "时区已更新", {
+            exact: true,
+          })
+          .waitFor();
+        await page.locator("#timezone:enabled").waitFor();
+        await zoneCard
+          .getByText(lang === "en" ? /14:34 UTC/ : /22:34 CST/)
+          .waitFor();
+      }
+    }
+    await page.setViewportSize(initialSize);
+    assert.equal(zoneWrites, 4);
+    assert.equal(zoneReads, 5);
+    zone = "Asia/Shanghai";
+    await button("Refresh").click();
+    await zoneCard.getByText(/22:34 CST/).waitFor();
+    assert.equal(zoneReads, 6);
+    await page.locator("#language").selectOption("zh-CN");
+    console.log("PASS timezone keyboard, mouse, refresh and row layout");
     assert.equal(await page.getByText(/温度单位|华氏/).count(), 0);
     assert.equal(
       (await page.request.get(url + "/api/v1/settings")).status(),
@@ -1014,10 +1134,13 @@ async function main() {
     await selected("系统维护");
     await page.locator(".mantine-Tabs-panel:visible").waitFor();
     await page.screenshot({ path: "build/settings18.png" });
+    await tab("常规设置").click();
+    await page.locator("#timezone:enabled").waitFor();
     proc.kill();
     await once(proc, "exit");
     await page.locator(".offline").waitFor();
     assert(await page.locator(".system-power").isDisabled());
+    assert(await tz.isDisabled());
     proc = service();
     await ready();
     await page.locator(".system-power:enabled").waitFor({ timeout: 12000 });
@@ -1633,6 +1756,7 @@ async function main() {
     assert(await button("应用").isEnabled());
     await idleSwitch.press("Space");
     await page.getByLabel("空闲时间（分钟）").fill("35");
+    await bilingual("idle", page.getByRole("dialog"));
     await button("选择预设").click();
     await page.getByRole("option", { name: "30 分钟" }).waitFor();
     await page.keyboard.press("Escape");
@@ -1738,16 +1862,21 @@ async function main() {
         .count(),
       2,
     );
-    await page
-      .getByRole("combobox", { name: "连续空闲（分钟）", exact: true })
-      .click();
+    await page.getByRole("combobox", { name: "连续空闲", exact: true }).click();
     await page.getByRole("option", { name: "自定义" }).click();
     await page.getByLabel("自定义 连续空闲（分钟）").fill("5");
-    await page.getByRole("combobox", { name: "检查间隔（分钟）" }).click();
+    await page.getByRole("combobox", { name: "检查间隔" }).click();
     await page.getByRole("option", { name: "10 分钟", exact: true }).click();
     await page.getByText("检查间隔不能超过连续空闲时间").waitFor();
     assert(await button("应用").isDisabled());
     await page.getByLabel("自定义 连续空闲（分钟）").fill("45");
+    await bilingual(
+      "power",
+      page
+        .locator(".mantine-Paper-root")
+        .filter({ has: page.locator(".mantine-NumberInput-input") })
+        .last(),
+    );
     await page.getByRole("switch", { name: "保持开机至重启" }).press("Space");
     await button("应用").click();
     await button("应用").waitFor({ state: "hidden" });
@@ -1913,6 +2042,9 @@ async function main() {
       .click();
     const dialog21 = page.getByRole("dialog");
     await page.waitForTimeout(240);
+    await dialog21.getByRole("combobox", { name: "最小剩余空间" }).click();
+    await page.getByRole("option", { name: "自定义" }).click();
+    await bilingual("pool", dialog21);
     const top = (await dialog21.boundingBox()).y;
     assert.equal(
       await dialog21.getByLabel("挂载目录").inputValue(),
@@ -2011,6 +2143,26 @@ async function main() {
       await page.getByRole("dialog").waitFor({ state: "hidden" });
       assert.equal(await page.getByRole("tab").count(), 0);
       await page.emulateMedia({ reducedMotion: "no-preference" });
+      await button("部署").last().click();
+      const localFolder = page.getByLabel("子目录（选填）");
+      assert.equal(await localFolder.count(), 0);
+      await page
+        .getByLabel("本地存储")
+        .filter({ visible: true })
+        .first()
+        .click();
+      await page.getByRole("option", { name: /^\/srv\/a / }).click();
+      await localFolder.fill("影集");
+      await page.getByText("/srv/a/影集", { exact: true }).waitFor();
+      await page
+        .getByLabel("本地存储")
+        .filter({ visible: true })
+        .first()
+        .click();
+      await page.getByRole("option", { name: "不挂载" }).click();
+      assert.equal(await localFolder.count(), 0);
+      await button("取消").click();
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
       await button("部署").nth(1).click();
       await page.getByText("/srv/media", { exact: true }).waitFor();
       const login = page.getByLabel("WebUI 用户名", { exact: true }),
@@ -2128,6 +2280,14 @@ async function main() {
         }
         const input = page.getByLabel(label);
         assert.equal(await input.inputValue(), String(start));
+        if (start === 90)
+          await bilingual(
+            "ups",
+            page
+              .locator(".mantine-Paper-root")
+              .filter({ has: page.locator(".mantine-NumberInput-input") })
+              .last(),
+          );
         assert.equal(
           await page.locator(".mantine-NumberInput-controls").count(),
           0,
@@ -2198,6 +2358,12 @@ async function main() {
       fixture.Presets[App] = "deployed";
     }
     fixture.Settings = {
+      openlist: {
+        Subpath: "openlist/storage",
+        Disk: "/srv/a",
+        Cache: "",
+        Revision: "openlist",
+      },
       qbittorrent: {
         Subpath: "",
         Disk: "/srv/a",
@@ -2266,7 +2432,27 @@ async function main() {
     const expected = "http://" + new URL(page.url()).hostname + ":18080/";
     assert.equal(await open.getAttribute("href"), expected);
     assert.equal(await page.locator("table a").count(), 0);
-    await button("编辑").click();
+    await page
+      .locator(".preset")
+      .filter({ hasText: "OpenList" })
+      .getByRole("button", { name: "编辑" })
+      .click();
+    const openFolder = page.getByLabel("子目录（选填）");
+    assert.equal(await openFolder.inputValue(), "openlist/storage");
+    assert(await button("重新部署").isDisabled());
+    await openFolder.fill("");
+    await page
+      .getByText("/srv/a/openlist/storage → /srv/a", { exact: false })
+      .waitFor();
+    assert(await button("重新部署").isEnabled());
+    await bilingual("openlist-edit", page.getByRole("dialog"));
+    await button("取消").click();
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    await page
+      .locator(".preset")
+      .filter({ hasText: "qBittorrent" })
+      .getByRole("button", { name: "编辑" })
+      .click();
     await page.getByText("/srv/a", { exact: true }).waitFor();
     assert.equal(
       await page.getByLabel("WebUI 密码", { exact: true }).count(),
@@ -2443,7 +2629,19 @@ async function main() {
       .click();
     await page.getByRole("option", { name: /^\/srv\/a / }).click();
 
+    const folder = page.getByLabel("Subfolder (optional)");
+    await page.getByText("/srv/a", { exact: true }).waitFor();
+    await page.getByText(/Binding the root/).waitFor();
+    await bilingual("openlist", page.getByRole("dialog"));
+    await folder.fill("openlist/storage");
     await page.getByText("/srv/a/openlist/storage", { exact: true }).waitFor();
+    await page
+      .getByLabel("Local storage")
+      .filter({ visible: true })
+      .first()
+      .click();
+    await page.getByRole("option", { name: "No mount" }).click();
+    assert.equal(await folder.count(), 0);
     await button("Cancel").click();
     await page.getByRole("dialog").waitFor({ state: "hidden" });
     await button("Deploy").nth(2).click();
@@ -2719,6 +2917,7 @@ async function main() {
     assert.equal(await editor.getByLabel("Share name").inputValue(), "custom");
     await button("Cancel").click();
     await tab("Users").click();
+    await bilingual("user", page.locator(".user-row").first().locator(".."));
     await button("＋ New user").click();
     await editor.getByLabel("Username").fill("alice");
     await editor.getByText("Username already exists.").waitFor();

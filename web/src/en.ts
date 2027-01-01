@@ -1,4 +1,16 @@
 export const en = {
+  时区: "Time zone",
+
+  "开关机计划按 NAS 时区执行": "Schedules use NAS time",
+  无匹配时区: "No matching time zone",
+  时区已更新: "Time zone updated",
+  无法读取系统时区: "Cannot read the system time zone",
+  系统不支持该时区: "Unsupported system time zone",
+  "时区已变化，请刷新": "Time zone changed. Refresh and try again.",
+  "无法确认时区设置结果，请刷新":
+    "Could not verify the time zone. Refresh to check.",
+  "设置时区失败，原时区未改变":
+    "Could not change the time zone. The previous setting is unchanged.",
   容器用户和组: "Container UID and GID",
   "绑定根目录后，容器可访问该卷下的全部顶层目录。":
     "Binding the root exposes every top-level folder on this volume to the container.",
@@ -426,6 +438,8 @@ export const en = {
 
   开始: "Start",
   结束: "End",
+  连续空闲: "Idle time",
+  检查间隔: "Check interval",
   "连续空闲（分钟）": "Idle time (min)",
   "检查间隔（分钟）": "Check interval (min)",
   在线时保持开机: "Stay awake while these hosts are online",

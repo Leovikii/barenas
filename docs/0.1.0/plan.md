@@ -1,6 +1,6 @@
 # BareNAS 0.1.0 开发计划
 
-当前开发 [0.1.0-alpha.4](alpha.4.md)，已发布版本为 `0.1.0-alpha.3`。目标平台为 Debian 13 Minimal。WebUI 是唯一日常管理界面，轻量 CLI 仅负责诊断与恢复。实际进度见[开发台账](ledger.md)。
+当前开发 [0.1.0-alpha.5](alpha.5.md)，已发布版本为 `0.1.0-alpha.4`。目标平台为 Debian 13 Minimal。WebUI 是唯一日常管理界面，轻量 CLI 仅负责诊断与恢复。实际进度见[开发台账](ledger.md)。
 
 [全局规范](../../AGENTS.md) · [依赖清单](#依赖清单) · [功能总览](#功能总览) · [开发阶段与验收](#开发阶段与验收) · [性能审计](#性能审计)
 
@@ -110,7 +110,7 @@ GET /components 批量读取 dpkg 状态，按需刷新。POST /components 基�
 
 第三方服务由软件包和 systemd 决定是否启动、是否开机自启。安装时不屏蔽服务、不写入业务配置，完成后重新读取。用户单独确认后才调整开关、磁盘策略、UPS 或部署应用。关闭 Docker 时同步关闭 socket，防止意外唤起。实测 hd-idle 初装保留 START_HD_IDLE=false，进程退出，休眠未启用。仅在服务实际运行且未指定参数时，按 Debian 13 软件包默认值显示 10 分钟。安装后不强制停用，也不自动启用先前停用的服务。离线条件仅在测试环境处理。
 
-Alpha.2 顶栏提供睡眠、重启和关机，单次确认后由受限助手核对互斥锁。断线时禁用。暂不纳入主机名或时区修改、系统更新操作。维护任务只读展示。存储范围不含 RAID、ZFS、LVM 管理、复杂分区。mergerfs 不提供数据冗余。
+Alpha.2 顶栏提供睡眠、重启和关机，单次确认后由受限助手核对互斥锁。断线时禁用。Alpha.5 起在常规设置提供基于 `timedatectl` 的原生时区切换；暂不纳入主机名修改、系统时钟手调、NTP 配置与系统更新操作。维护任务只读展示。存储范围不含 RAID、ZFS、LVM 管理、复杂分区。mergerfs 不提供数据冗余。
 
 ## 开发阶段与验收
 
@@ -159,6 +159,7 @@ Web 通过 `GET /setup` 查询是否需要初始化，`POST /setup` 提交用户
 | GET /overview | 最近一次采样快照。读取不触发新探测 |
 | GET /events | SSE 流，事件名为 `overview.updated`、`storage.updated`、`task.progress`、`system.suspend`、`update.changed` |
 | GET /services | 总览的挂载容量、UPS 供电状态与异常服务。一次 systemctl show 批量读取三个单元的 ActiveState。Samba、Docker 分别表示 smbd.service、docker.service 活跃，Power 表示 UPS 有状态或 barenas-auto.timer 活跃。清单自动勾选并锁定就绪项，允许手动跳过未就绪项 |
+| GET、POST /timezone | 登录后读取本机时区、当地时间快照及可选时区（`Zone`、`Local`、`Zones`）。提交 `From` 与 `To`，助手核对当前值、互斥锁及本机清单，再用 timedatectl 设置并复核。成功返回 204，原值冲突返回 409。 |
 | GET、POST /components | 查询组件与功能包清单，按白名单安装确认的缺失包 |
 | GET、POST /storage | 查询设备或执行独立挂载、卸载和合并空间增删改 |
 | GET /health | 只读单盘健康状态与原生自检记录 |
@@ -288,7 +289,7 @@ Docker 和文件共享在标题行显示实际服务状态和开关。开启同�
 | Dockge | 桥接，TCP 5001:5001 | 项目内 data、项目根和 Docker socket |
 | qBittorrent | Host 网络，WebUI 默认 TCP 8080，BT 端口由应用管理 | 下载空间必选，缓存默认系统盘 |
 | PeerBanHelper | Host 网络，WebUI 默认 TCP 9898 | 项目内 data |
-| OpenList | 桥接，TCP 5244:5244 | 配置留在项目内 data，可选挂载选定空间下的 openlist/storage 至 /storage |
+| OpenList | 桥接，TCP 5244:5244 | 配置留在项目内 data，可选挂载选定空间根目录（或指定子目录）至 /storage |
 
 唯一独立或合并空间自动选中，合并成员只允许手选。多个候选由用户决定。无下载位置禁用 qBittorrent 部署。使用长格式绑定和 bind.create_host_path: false，拒绝缺盘、符号链接、嵌套挂载和不可写目录。
 

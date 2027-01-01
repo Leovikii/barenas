@@ -9,7 +9,7 @@ import (
 	"os"
 )
 
-const Version = "0.1.0-alpha.4"
+const Version = "0.1.0-alpha.5"
 
 func ValidPassword(p string) bool {
 	for i := 0; i < len(p); i++ {

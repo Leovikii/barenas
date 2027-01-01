@@ -223,6 +223,8 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("PUT /update", s.updateStatus)
 	mux.HandleFunc("POST /update/check", s.updateStatus)
 	mux.HandleFunc("POST /update/apply", s.applyUpdate)
+	mux.HandleFunc("GET /timezone", s.timezone)
+	mux.HandleFunc("POST /timezone", s.timezone)
 	mux.HandleFunc("GET /power", s.power)
 	mux.HandleFunc("POST /power", s.power)
 	mux.HandleFunc("POST /system/power", func(w http.ResponseWriter, r *http.Request) {
@@ -297,7 +299,7 @@ func (s *Server) handler() http.Handler {
 			}
 		}
 		switch r.Method + " " + strings.TrimPrefix(r.URL.Path, prefix) {
-		case "POST /system/power", "POST /storage", "POST /storage/apply", "POST /storage/preview", "POST /power", "POST /shares", "POST /ups", "POST /docker":
+		case "POST /timezone", "POST /system/power", "POST /storage", "POST /storage/apply", "POST /storage/preview", "POST /power", "POST /shares", "POST /ups", "POST /docker":
 			s.mu.Lock()
 			busy := s.task.Running
 			s.mu.Unlock()

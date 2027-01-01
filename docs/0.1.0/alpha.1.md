@@ -91,7 +91,7 @@ W22 的功能修复和发布已完成。当前整机验收进度见[台账](ledg
 
 - **位置**：`.github/workflows/ci.yml`、`.github/workflows/cd.yml` 及仓库 `main` 分支 Ruleset
 - **Ruleset 保护策略**：
-  - 保护 `refs/heads/main`：要求通过 Pull Request 合并（仅启用 Squash merge，合并前由人工保证 PR 标题为极简英文）、禁止强推与删分支；
+  - 保护 `refs/heads/main`：要求通过 Pull Request 合并（Alpha.1 至 Alpha.4 使用 Squash，Alpha.4 发布后仅允许 Merge commit，合并标题沿用极简英文 PR 标题）、禁止强推与删分支；
   - 启用必填状态检查（固定聚合检查名或必选 job），并勾选 **Require branches to be up to date before merging**（来源分支落后于 `main` 时禁止合并）；
   - 版本标签不设保护规则，允许撤版后重发。重发同一版本前须删除原 Release 和对应标签，再触发 main 构建并重新验收。
 - **CI 流程（`.github/workflows/ci.yml`，`pull_request` → `main`）**：

@@ -45,9 +45,7 @@ func recognize(name, y string) (Settings, bool) {
 			r.Cache = m[1]
 		} else {
 			r.Disk = m[1]
-			if name == "qbittorrent" {
-				r.Subpath = m[2]
-			}
+			r.Subpath = m[2]
 		}
 		targets = append(targets, storage.Target{Path: m[1]})
 	}

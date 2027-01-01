@@ -19,6 +19,8 @@ import { createRoot } from "react-dom/client";
 import {
   MantineProvider,
   Button,
+  Select,
+  Text,
   TextInput,
   PasswordInput,
   Paper,
@@ -570,6 +572,67 @@ const systemActions = {
     "正在关机…",
   ],
 } as const;
+function Timezone({
+  disabled,
+  perform,
+}: {
+  disabled: boolean;
+  perform: (action: () => Promise<void>) => Promise<void>;
+}) {
+  const { t, msg } = useLocale();
+  const { data, error, isFetching } = useQuery({
+    queryKey: ["timezone"],
+    staleTime: 0,
+    queryFn: async () => {
+      const x = await call("timezone");
+      if (
+        typeof x?.Zone !== "string" ||
+        typeof x.Local !== "string" ||
+        !Array.isArray(x.Zones) ||
+        !x.Zones.every((v: unknown) => typeof v === "string") ||
+        !x.Zones.includes(x.Zone)
+      )
+        throw new Error("无法读取系统时区");
+      return x as { Zone: string; Local: string; Zones: string[] };
+    },
+  });
+  return (
+    <div className="setting-line zone">
+      <div>
+        <label htmlFor="timezone">{t("时区")}</label>
+        <Text size="sm" c={error ? "red" : "dimmed"}>
+          {error ? msg(error.message) : (data?.Local ?? t("加载中"))}
+        </Text>
+        <Text size="xs" c="dimmed">
+          {t("开关机计划按 NAS 时区执行")}
+        </Text>
+      </div>
+      <Select
+        id="timezone"
+        searchable
+        allowDeselect={false}
+        nothingFoundMessage={t("无匹配时区")}
+        data={data?.Zones ?? []}
+        value={data?.Zone ?? null}
+        disabled={disabled || !data || !!error || isFetching}
+        onChange={(to) => {
+          if (!to || !data || to === data.Zone) return;
+          void perform(async () => {
+            try {
+              await call("timezone", "POST", { From: data.Zone, To: to });
+              notify("时区已更新");
+            } finally {
+              await Promise.all([
+                queries.invalidateQueries({ queryKey: ["timezone"] }),
+                queries.invalidateQueries({ queryKey: ["storage", "power"] }),
+              ]);
+            }
+          });
+        }}
+      />
+    </div>
+  );
+}
 function Dashboard({ user }: { user: string }) {
   const { t, msg } = useLocale();
   const [logRevision, refreshLogs] = useState(0);
@@ -914,6 +977,10 @@ function Dashboard({ user }: { user: string }) {
                             refreshLogs((v) => v + 1);
                             return;
                           }
+                          if (page === "settings" && tab === "general")
+                            void queries.invalidateQueries({
+                              queryKey: ["timezone"],
+                            });
                           if (page === "settings")
                             await queries.invalidateQueries({
                               queryKey: [
@@ -1031,7 +1098,13 @@ function Dashboard({ user }: { user: string }) {
                               <IconSettings className="module-icon" />
                               {t("常规设置")}
                             </b>
-                            <LanguagePicker />
+                            <LanguagePicker settings />
+                            {tab === "general" && (
+                              <Timezone
+                                disabled={!writable || busy}
+                                perform={perform}
+                              />
+                            )}
                             <div className="setting-line">
                               <span>{t("初始化引导")}</span>
                               <Button

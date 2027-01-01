@@ -111,11 +111,11 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     </Language.Provider>
   );
 }
-export function LanguagePicker() {
+export function LanguagePicker({ settings = false }: { settings?: boolean }) {
   const { choice, select } = useContext(Language)!;
   const { t } = useLocale();
   return (
-    <div className="kv-row language">
+    <div className={settings ? "setting-line language" : "kv-row language"}>
       <label htmlFor="language">{t("语言")}</label>
       <NativeSelect
         id="language"

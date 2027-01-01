@@ -1,10 +1,20 @@
-# BareNAS 0.1.0-alpha.4 开发台账
+# BareNAS 0.1.0-alpha.5 开发台账
 
-[开发计划](plan.md) · [Alpha.4 问题与计划](alpha.4.md) · [Alpha.3 问题与计划](alpha.3.md) · [Alpha.2 问题与验证](alpha.2.md) · [Alpha.1 实施与验证](alpha.1.md) · [实机清单](hardware.md) · [开发阶段记录](dev.md)
+[开发计划](plan.md) · [Alpha.5 问题与计划](alpha.5.md) · [Alpha.4 问题与验证](alpha.4.md) · [Alpha.3 问题与计划](alpha.3.md) · [Alpha.2 问题与验证](alpha.2.md) · [Alpha.1 实施与验证](alpha.1.md) · [实机清单](hardware.md) · [开发阶段记录](dev.md)
+
+## Alpha.5 开发与验收
+
+2026-12-31 进入问题确认与计划阶段，基线与已发布版本为 `0.1.0-alpha.4`。2027-01-01 完成 [Alpha.5 候选包验收](alpha.5.md#候选包验收)，未发布。
+
+| 编号 | 范围 | 状态 | 依据与定稿方案 |
+| --- | --- | --- | --- |
+| W44 | A7 局部控件与行间距对齐收口 | 候选包验证通过 | [W44](alpha.5.md#w44-局部控件与行间距对齐收口) 修复「文件共享 → 用户」单行卡片因继承 `.card-head` 下边距导致偏上不居中；统一 `PresetNumber` 自定义输入框标题（不跳变不重复单位）及右侧单位与线性下拉箭头垂直居中；统一「系统设置 → 常规设置」中「语言」与「初始化引导」行的 `.setting-line` 上下内边距与分隔线留白。 |
+| W45 | A4、A7、A11 系统时区与 NAS 本地时间 | 候选包验证通过 | [W45](alpha.5.md#w45-系统时区与-nas-本地时间) 在「系统设置 → 常规设置」增加「时区」行，左侧展示当前 NAS 本地时间（无额外轮询），右侧提供基于本机 `timedatectl list-timezones` 的可搜索 `Select`，经受限助手白名单校验后调用原生 `timedatectl set-timezone` 一步生效并记审计；不做手调时钟或 NTP 表单。 |
+| W46 | A9、A11 OpenList 本地存储对齐 qBittorrent | 候选包验证通过 | [W46](alpha.5.md#w46-openlist-本地存储对齐-qbittorrent默认卷根--子目录选填) 取消 OpenList 预设强拼 `/openlist/storage`，改为与 qBittorrent 一致的「本地存储（默认卷根）+ 子目录选填」挂载至 `/storage`，保留 `create_host_path: false` 与权限核验；旧版 `/openlist/storage` 自然识别为子目录，支持直接编辑清空切至卷根。 |
 
 ## Alpha.4 开发与验收
 
-2026-12-30 进入问题确认与计划阶段，基线与已发布版本为 `0.1.0-alpha.3`。2026-12-31 源码进入 `0.1.0-alpha.4`，见[候选包验收](alpha.4.md#候选包验收)。
+2026-12-31 已关闭开发阶段，已发布版本为 `0.1.0-alpha.4`，见[候选包验收](alpha.4.md#候选包验收)与[审计复验](alpha.4.md#alpha4-代码审计复验)。发布后完成[实机复验](hardware.md#alpha4-发布版实机复验)，Samba 新参数及首次探测计时已验证，异常断联回收时长待实测。
 
 | 编号 | 范围 | 状态 | 依据与定稿方案 |
 | --- | --- | --- | --- |
@@ -34,7 +44,7 @@
 
 - [ ] **W28**　移除 [旧身份识别](../../internal/docker/redeploy.go) 和[对应样例](../../internal/docker/compose_test.go)。范围为 Alpha.1 未显式指定身份的 OpenList、qBittorrent 模板。保留拒绝未知身份的测试。
 - [ ] **W33**　移除 Alpha.1/2 qBittorrent 与 PeerBanHelper 的旧桥接模板识别、`Bridge` 字段、旧端口识别、切换确认与译文。同步清理 [Go 测试](../../internal/docker/compose_test.go)、[浏览器样例](../../tests/smoke.cjs)和[迁移测试](../../tests/docker_errors.py)。保留 Dockge、OpenList 的原生桥接、Host 监听核验、手动重试和常规失败回滚。
-- [ ] **W43**　正式版前移除 [Samba](../../internal/samba/config.go) 对未含受管 Keepalive 段的 Alpha.3 共享配置的兼容及[升级样例](../../internal/samba/config_test.go)。同时移除 [postinst](../../packaging/debian/postinst) 为 Alpha.3 策略服务补日志标识的升级逻辑及[虚拟机用例](../../tests/debian.py)，保留新建单元的日志标识。保留外部 socket options 和未知配置拒写测试，不删除用户共享。
+- [ ] **W43**　正式版前移除 [Samba](../../internal/samba/config.go) 对未含受管 Keepalive 段的 Alpha.3 共享配置的兼容及[升级样例](../../internal/samba/config_test.go)。同时移除 [postinst](../../packaging/debian/postinst) 为 Alpha.3 策略服务补日志标识的升级逻辑及[虚拟机用例](../../tests/debian.py)，保留新建单元的日志标识。保留外部 socket options 和未知配置拒写测试，不删除用户共享。实机两项迁移已核实，移除后仍须复测新装及已迁移配置接管。
 - [ ] **发布复核**　按[开发计划](plan.md#正式版发布前兼容逻辑清理)检查未标记分支，复测全新安装和原生项目接管，确认未知配置拒绝写入。执行 `sh tests/compat.sh`，并以正式版本号运行打包流程验证零残留。
 
 ## Alpha.2 开发与验收
@@ -48,8 +58,8 @@
 | W26 | A11 日志追溯与脱敏 | 隔离验收通过 | `barenas` 纳入 `barenas-apt.service`，`ups` 纳入 `nut-driver-enumerator.service`；补齐动作、耗时与脱敏失败原因；日志查看器支持按需加载更早记录。 |
 | W27 | A9、A11 qBittorrent 直接使用成员盘根目录 | 隔离验收通过 | 取消强拼 `/Downloads`，改为「存储空间（默认盘根）+ 子目录选填」并明示根目录可见范围；`directory.go` 放行已核验挂载根并保留 `create_host_path: false`。保留 `unless-stopped`，核验缺盘重启时 UID 911 无法写入底层空挂载目录。 |
 | W28 | A9、A11 容器统一 `users` 组协作与「统一权限」 | 隔离验收通过 | 容器改用 `<1000` 独立非重号 UID + 统一 `PGID=100 (users)` + `UMASK=002`；不静默改权，在已挂载磁盘卡片与容器受阻现场提供显式「统一权限」（保属主、目录 `g+rwxs`、文件 `g+rw`、跳过 ACL 和特殊项、防符号链接/跨盘）及弹窗实时进度/后台接管。 |
-| W29 | A10 定时唤醒计划与 RTC 状态 | 待实机验收 | 保持自动关机前写入硬件闹钟逻辑不变，前端将 `RTC` 状态简化为常态三态「不可用 / 已启用 / 未启用」（外部写入闹钟时显示「已占用」）；S5 实际开机按实机清单验收。 |
-| W30 | A7、A10 顶栏系统电源操作与连接态精简 | 待实机验收 | 隔离虚拟机 HTTP 接口、S3 睡眠恢复、重启与关机通过。在线常态隐藏「已连接」，顶栏账户左侧新增全局电源菜单（睡眠 / 重启 / 关机），断线时显示「连接中」并禁用；单层确认并检查存储/安装互斥锁，由助手延迟执行原生 `systemctl`；暂不做物理电源键配置。 |
+| W29 | A10 定时唤醒计划与 RTC 状态 | 实机通过 | 保持自动关机前写入硬件闹钟逻辑不变，前端将 `RTC` 状态简化为常态三态「不可用 / 已启用 / 未启用」（外部写入闹钟时显示「已占用」）；2026-12-31 与 2027-01-01 实机连续两轮通过夜间自动关机与 RTC S5 准时开机。 |
+| W30 | A7、A10 顶栏系统电源操作与连接态精简 | 实机通过 | 隔离虚拟机与实机均验证通过睡眠、重启、关机与服务恢复。在线常态隐藏「已连接」，顶栏账户左侧新增全局电源菜单（睡眠 / 重启 / 关机），断线时显示「连接中」并禁用；单层确认并检查存储/安装互斥锁，由助手延迟执行原生 `systemctl`；暂不做物理电源键配置。 |
 | W31 | A1、A2、A11 本机状态、安装摘要与终端着色 | 隔离验收通过 | `barenas status` 分行显示版本、监听与管理员状态，按实际状态给出建号引导。安装脚本只调用一次，直接展示输出，仅检查退出码，补充局域网 WebUI 地址和 CLI 提示。保留失败排查提示、TTY 着色及 `NO_COLOR` 支持。 |
 
 ## Alpha.1 任务记录

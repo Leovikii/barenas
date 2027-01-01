@@ -6,11 +6,24 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestTimezoneAudit(t *testing.T) {
+	var out bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&out)
+	defer log.SetOutput(previous)
+	Audit("timezone", "apply", time.Now(), "")
+	Audit("timezone", "apply", time.Now(), "系统不支持该时区")
+	if strings.Count(out.String(), "module=timezone action=apply") != 2 || !strings.Contains(out.String(), "success=true") || !strings.Contains(out.String(), "success=false") {
+		t.Fatal(out.String())
+	}
+}
 
 func TestLogBurst(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

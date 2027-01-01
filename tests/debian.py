@@ -292,7 +292,7 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                 sys.exit(0)
             ui("create")
             if presets:
-                for dev in (("vdd",) if os.environ.get("VM_QBIT") else ("vdd","vde","vdf","vdg")):
+                for dev in (("vde",) if os.environ.get("VM_OPENLIST") else ("vdd",) if os.environ.get("VM_QBIT") else ("vdd","vde","vdf","vdg")):
                     send(f"docker load -q -i /dev/{dev}; echo loaded-ok")
                     wait(b"loaded-ok")
                 send(f"head -c {layer.stat().st_size} /dev/vdi >/opt/vue.tar.gz; tar tzf /opt/vue.tar.gz | grep -qx vuetorrent/public/index.html; echo mod-ok")
@@ -300,6 +300,24 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                 # Only the isolated guest forces local images. Delegate to its real Compose plugin.
                 send("""mkdir -p /usr/local/lib/docker/cli-plugins; plugin=/usr/local/lib/docker/cli-plugins/docker-compose; printf '%s\\n' '#!/bin/sh' 'case "$*" in *"/opt/docker/qbittorrent/compose.yml up -d --wait") test -f /opt/docker/qbittorrent/modcache/vuetorrent.vuetorrent-lsio-mod.latest.tar.xz || cp /opt/vue.tar.gz /opt/docker/qbittorrent/modcache/vuetorrent.vuetorrent-lsio-mod.latest.tar.xz;; esac' 'case "$*" in *" up -d --wait") set -- "$@" --pull never;; esac' 'exec /usr/libexec/docker/cli-plugins/docker-compose "$@"' >"$plugin"; chmod +x "$plugin"; echo plugin-ok""")
                 wait(b"plugin-ok")
+                if os.environ.get("VM_OPENLIST"):
+                    from guest_api import connect
+                    api,guest=connect(send,wait,passwd,"docker")
+                    guest("echo root >/srv/data1/visible")
+                    req=dict(Template="openlist",Disk="/srv/data1")
+                    api(dict(req,Action="deploy"))
+                    guest("cd /opt/docker/openlist; echo keep >data/marker; docker compose exec -T openlist grep -qx root /storage/visible </dev/null")
+                    for sub in ["openlist/storage","Media/TV Show",""]:
+                        prior=api(path="docker?presets")["Settings"]["openlist"]
+                        api(dict(req,Action="redeploy",Revision=prior["Revision"],Subpath=sub))
+                        assert api(path="docker?presets")["Settings"]["openlist"]["Subpath"]==sub
+                        guest("grep -qx keep data/marker; grep -q 'create_host_path: false' compose.yml; docker compose exec -T openlist sh -c 'echo test >/storage/check' </dev/null; grep -qx test '/srv/data1/"+sub+"/check'")
+                    guest("grep -qx test /srv/data1/openlist/storage/check; grep -qx test '/srv/data1/Media/TV Show/check'; docker compose exec -T openlist grep -qx root /storage/visible </dev/null")
+                    guest("docker compose stop </dev/null; systemctl stop srv-data1.mount; test ! -e /srv/data1/visible; test $(stat -c %u:%a /srv/data1) = 0:755; docker compose start </dev/null")
+                    guest("docker compose exec -T openlist id -u </dev/null | grep -qx 912; if docker compose exec -T openlist touch /storage/no-disk </dev/null; then exit 1; fi; test ! -e /srv/data1/no-disk")
+                    guest("docker compose stop </dev/null; systemctl start srv-data1.mount; docker compose start </dev/null; docker compose exec -T openlist grep -qx root /storage/visible </dev/null")
+                    print("PASS OpenList root, legacy folder, nested subpath, preserved config and data",flush=True)
+                    sys.exit(0)
                 from docker_errors import conflicts
                 conflicts(send,wait,passwd)
                 ui("deploy")
@@ -418,12 +436,12 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             wait(b"maintenance-readonly-ok")
         elif presets:
             pool=bool(os.environ.get("VM_POOL"))
-            paths="mountpoint /srv/pool; test -d /srv/pool; test -d incomplete" if pool else "test -d /srv/data1; test -d /srv/data2/qbittorrent/incomplete; test -d /srv/data1/openlist/storage; test ! -d incomplete"
+            paths="mountpoint /srv/pool; test -d /srv/pool; test -d incomplete" if pool else "test -d /srv/data1; test -d /srv/data2/qbittorrent/incomplete; test ! -d /srv/data1/openlist/storage; test ! -d incomplete"
             send(f"cd /opt/docker/qbittorrent; test -f config/qBittorrent/categories.json; test $(stat -c %u /opt/docker/openlist/data) = 912; {paths}; echo paths-ok")
             wait(b"paths-ok")
             if not pool:
                 from docker_errors import redeploy
-                send("""cd /opt/docker/openlist; docker compose exec -T openlist sh -c 'test $(id -u) = 912 && test $(id -g) = 100 && touch /storage/write-check' </dev/null; test $(stat -c %u:%g /srv/data1/openlist/storage/write-check) = 912:100; echo identity-ok""")
+                send("""cd /opt/docker/openlist; docker compose exec -T openlist sh -c 'test $(id -u) = 912 && test $(id -g) = 100 && touch /storage/write-check' </dev/null; test $(stat -c %u:%g /srv/data1/write-check) = 912:100; echo identity-ok""")
                 wait(b"identity-ok")
                 redeploy(send,wait,passwd)
             send("systemctl stop barenas; echo independent-ok")
@@ -696,6 +714,21 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                 send("echo network-ok")
                 wait(b"network-ok")
                 api,guest=connect(send,wait,secrets.token_hex(16),"system/power",setup=True)
+                guest("cat /sys/block/vdb/stat >/run/zone-disk; cat /sys/class/rtc/rtc0/wakealarm >/run/zone-alarm; systemctl show barenas -p MainPID >/run/zone-pid")
+                zone=api(path="timezone")
+                assert "Asia/Shanghai" in zone["Zones"] and zone["Zone"]=="Etc/UTC",zone["Zone"]
+                change=dict(From=zone["Zone"],To="Asia/Shanghai")
+                api(dict(change,To="../etc"),"timezone",expected="系统不支持该时区")
+                assert api(change,"timezone") is None
+                local=api(path="timezone")
+                assert local["Zone"]=="Asia/Shanghai" and local["Local"].endswith(" CST")
+                guest("""test "$(timedatectl show -p Timezone --value)" = Asia/Shanghai; journalctl -b -u 'barenas-helper@*' | grep 'module=timezone action=apply.*success=true'""")
+                guest("timedatectl set-timezone Europe/Paris")
+                api(dict(From="Asia/Shanghai",To="UTC"),"timezone",expected="时区已变化")
+                assert api(path="timezone")["Zone"]=="Europe/Paris"
+                api(dict(From="Europe/Paris",To="Asia/Shanghai"),"timezone")
+                guest("cmp /sys/block/vdb/stat /run/zone-disk; cmp /sys/class/rtc/rtc0/wakealarm /run/zone-alarm; systemctl show barenas -p MainPID | cmp - /run/zone-pid")
+                print("PASS timezone write, audit, external change, unchanged service, data disk and alarm",flush=True)
                 api(dict(Action="invalid"),expected=400)
                 guest("grep -qw mem /sys/power/state; echo +20 >/sys/class/rtc/rtc0/wakealarm; cat /sys/class/rtc/rtc0/wakealarm")
                 assert api(dict(Action="suspend")) is None
@@ -709,6 +742,8 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                 network()
                 guest("systemctl is-system-running --wait || test $(systemctl is-system-running) = degraded; systemctl is-active barenas")
                 assert api(path="session")["username"]=="test"
+                assert api(path="timezone")["Zone"]=="Asia/Shanghai"
+                print("PASS timezone persisted",flush=True)
                 assert api(dict(Action="poweroff")) is None
                 wait(b"Power down")
                 print("PASS HTTP 204 before reboot and poweroff, session retained",flush=True)
