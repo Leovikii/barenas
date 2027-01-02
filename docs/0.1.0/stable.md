@@ -1,6 +1,6 @@
 # BareNAS 0.1.0 正式版
 
-基于 [Beta.1 发布版复验](hardware.md#beta1-发布版实机复验)。状态见[开发台账](ledger.md#正式版实施与验收)。本轮修复已复现的问题，退出测试版兼容，验证正式版候选包。
+基于 [Beta.1 发布版复验](https://github.com/Leovikii/barenas/blob/0.1.0/docs/0.1.0/hardware.md#beta1-发布版实机复验)。状态见[开发台账](ledger.md#正式版实施与验收)。本轮修复已复现的问题，退出测试版兼容，验证正式版候选包。
 
 ## W56 维护时间
 

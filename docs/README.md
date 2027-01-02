@@ -2,7 +2,7 @@
 
 [0.1.1 开发计划](0.1.1/plan.md) · [问题台账](0.1.1/ledger.md) · [实机记录](0.1.1/hardware.md)
 
-[0.1.0 开发计划](0.1.0/plan.md) · [发布台账](0.1.0/ledger.md) · [开发阶段记录](0.1.0/dev.md)
+[0.1.0 安装与使用](0.1.0/release.md) · [技术基线](0.1.0/plan.md) · [发布台账与历史记录](0.1.0/ledger.md)
 
 ## 构建与验证
 
@@ -25,4 +25,4 @@ NODE_PATH="$HOME/.cache/barenas-test/node_modules" sh tests/smoke.sh
 
 ## 开发文档
 
-[全局规范](../AGENTS.md) · [设计规范](design.md) · [术语表](glossary.md) · [实机验收](0.1.0/hardware.md)
+[全局规范](../AGENTS.md) · [设计规范](design.md) · [术语表](glossary.md) · [实机验收清单](0.1.0/hardware.md#实机验收清单)
