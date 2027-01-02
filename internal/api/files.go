@@ -18,6 +18,18 @@ func (s *Server) filesRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Action != "move" && req.Action != "copy" {
+		if req.Action == "mkdir" {
+			resources, err := storage.Resources(req.From.Target)
+			if err != nil {
+				fail(w, 409, err.Error())
+				return
+			}
+			j := s.admit(w, "", "", "", resources...)
+			if j == nil {
+				return
+			}
+			defer s.finish(j, "")
+		}
 		var out storage.Listing
 		if !helper(w, r, map[string]any{"files": req}, &out, 30*time.Second) {
 			return
@@ -38,29 +50,38 @@ func (s *Server) filesRequest(w http.ResponseWriter, r *http.Request) {
 		}{out, capacity})
 		return
 	}
-	if !s.beginTask(w, req.Action, "") {
+	resources, err := storage.Resources(req.From.Target, req.To.Target)
+	if err != nil {
+		fail(w, 409, err.Error())
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 24*time.Hour)
-	s.mu.Lock()
-	s.cancelTransfer = cancel
-	s.mu.Unlock()
+	req.Resources = resources
+	j := s.admit(w, req.Action, req.From.Path+" → "+req.To.Path, "", resources...)
+	if j == nil {
+		return
+	}
 	go func() {
-		defer cancel()
-		result := s.transferFiles(ctx, req)
+		defer j.cancel()
+		if !<-j.ready {
+			return
+		}
+		ctx, stop := context.WithTimeout(j.ctx, 24*time.Hour)
+		defer stop()
+		result := s.transferFiles(ctx, req, j)
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		s.cancelTransfer = nil
-		s.task.Running = false
-		s.task.Index = result.Percent
-		s.task.Skipped = result.Skipped
-		s.task.Changed = result.Changed
-		s.task.Error = result.Error
-		s.notify()
+		j.Index = result.Percent
+		j.Skipped = result.Skipped
+		j.Changed = result.Changed
+		if result.Error == "任务已取消，已完成的项目不会回滚" {
+			j.Canceled = true
+			result.Error = ""
+		}
+		s.finishLocked(j, result.Error)
 	}()
-	send(w, http.StatusAccepted, true)
+	send(w, http.StatusAccepted, map[string]int64{"ID": j.ID})
 }
-func (s *Server) transferFiles(ctx context.Context, req storage.Files) storage.TransferProgress {
+func (s *Server) transferFiles(ctx context.Context, req storage.Files, j *job) storage.TransferProgress {
 	failed := storage.TransferProgress{Error: "操作结果未知，请刷新后检查"}
 	conn, err := net.DialTimeout("unix", "/run/barenas-helper.sock", time.Second)
 	if err != nil {
@@ -82,25 +103,11 @@ func (s *Server) transferFiles(ctx context.Context, req storage.Files) storage.T
 			return p
 		}
 		s.mu.Lock()
-		s.task.Index = p.Percent
-		s.task.Rate = p.Rate
-		s.task.Skipped = p.Skipped
-		s.task.Changed = p.Changed
-		s.notify()
+		j.Index = p.Percent
+		j.Rate = p.Rate
+		j.Skipped = p.Skipped
+		j.Changed = p.Changed
+		s.changedTasks()
 		s.mu.Unlock()
 	}
-}
-func (s *Server) cancelFiles(w http.ResponseWriter, r *http.Request) {
-	var req struct{ ID int64 }
-	if !input(w, r, &req) {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.cancelTransfer == nil || req.ID != s.task.ID {
-		fail(w, 409, "任务已变化，请刷新")
-		return
-	}
-	s.cancelTransfer()
-	w.WriteHeader(204)
 }

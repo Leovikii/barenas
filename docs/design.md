@@ -127,7 +127,7 @@ Docker 在标题行显示状态与服务开关，文件共享在「文件管理 
 
 ### 活跃任务胶囊
 
-0.1.1 目标，执行规则见[开发计划](0.1.1/plan.md#任务执行与互斥)。按项目安装的 Mantine 9.9.2 核对，沿用 [TaskMenu](../web/src/Task.tsx)、[主题](../web/src/theme.ts)和共用动效。
+执行规则见[开发计划](0.1.1/plan.md#任务执行与互斥)。按项目安装的 Mantine 9.9.2 核对，沿用 [TaskMenu](../web/src/Task.tsx)、[主题](../web/src/theme.ts)和共用动效。
 
 - **入口**　只保留一个 `Button`。单项显示动作和必要的对象或进度，例如「复制 52%」「UPS 电池短测」。多项显示「运行中 2　等待中 5」，有失败或待确认项时保留文字或带名称的状态图标。窄屏优先保留数量和状态，完整含义写入可访问名称。无活跃项和未处理结果时隐藏。
 - **浮层**　受控 [Popover](https://mantine.dev/core/popover/) 使用单个原生按钮作为 Target，`position="bottom-end"`，无遮罩，默认宽 320 px，窄屏两侧至少留 12 px。允许翻转、平移避让边缘。内容用 [ScrollArea.Autosize](https://mantine.dev/core/scroll-area/) 限高至可用空间与 75dvh 中较小值，只纵向滚动。单项直接显示，多项依次列出运行中、等待中、需处理，省略空组，用 `Stack`、`Group` 和组间 `Divider`，不叠卡片或弹窗。

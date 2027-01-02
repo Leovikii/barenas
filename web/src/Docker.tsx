@@ -19,7 +19,7 @@ import {
   IconBrandDocker,
   IconExternalLink,
 } from "@tabler/icons-react";
-import { startTask, taskFailure, type Recovery } from "./Task";
+import { startTask, useTasks, type Recovery } from "./Task";
 import { useEffect, useState } from "react";
 import { Permissions } from "./Permissions";
 import { validPassword, call, queries, Failure } from "./api";
@@ -64,6 +64,8 @@ export default function Docker({
     staleTime: 0,
   });
   const review = useAction(online);
+  const tasks = useTasks().filter((x) => x.Running);
+  const service = tasks.find((x) => x.Kind === "docker-service");
   const [template, choose] = useState<keyof typeof apps>();
   const restore = useQuery<Recovery | null>({
     queryKey: ["restore-deployment"],
@@ -88,7 +90,7 @@ export default function Docker({
       <LoadingState />
     );
   const others = s.Containers.filter((c) => !c.App);
-  const disabled = !online || review.busy || !!error;
+  const disabled = !online || review.busy || !!error || !!service;
   async function submit(
     Template?: string,
     Disk = "",
@@ -116,30 +118,29 @@ export default function Docker({
         Template || !s.Installed ? ["docker"] : [],
         async () => {
           try {
-            if (Template) {
-              choose(undefined);
-              setDraft(undefined);
-              queries.setQueryData(["failed-deployment"], null);
-              startTask("docker", Template);
-            }
-            try {
+            if (!Template) {
               await call("docker", "POST", body, true);
-            } catch (e) {
-              if (!Template) throw e;
-              queries.setQueryData(["failed-deployment"], {
-                Template,
-                Disk,
-                Cache,
-                Revision,
-                Subpath,
-                targets: s.Targets,
-                blocks: e instanceof Failure ? e.blocks : [],
-                error: (e as Error).message,
-              });
-              taskFailure(e);
               return;
             }
             choose(undefined);
+            setDraft(undefined);
+            const failed = startTask("docker", Template);
+            try {
+              const accepted = await call("docker", "POST", body, true);
+              if (Number.isSafeInteger(accepted?.ID))
+                queries.setQueryData(["deployment", accepted.ID], {
+                  Template,
+                  Disk,
+                  Cache,
+                  Revision,
+                  Subpath,
+                  targets: s.Targets,
+                  blocks: [],
+                  error: "",
+                });
+            } catch (e) {
+              failed(e);
+            }
           } finally {
             await refetch({ cancelRefetch: false });
           }
@@ -150,8 +151,9 @@ export default function Docker({
         !Template && s.Running
           ? t("停止 Docker 会影响运行中的容器")
           : undefined,
-        !Template,
+        false,
         t("停止服务"),
+        !Template && !s.Running ? "docker" : undefined,
       );
     } catch (e) {
       if (e instanceof Failure) setBlocks(e.blocks);
@@ -161,11 +163,12 @@ export default function Docker({
   return (
     <Stack>
       <ServiceSwitch
+        busyAction={service?.Action}
         name={t("Docker 服务")}
         installed={s.Installed}
         running={s.Running}
         failed={s.Failed}
-        disabled={disabled}
+        disabled={disabled || tasks.some((x) => x.Kind === "docker")}
         toggle={() => submit()}
       />
       {(error || (!template && message)) && (
@@ -179,6 +182,9 @@ export default function Docker({
       </b>
       <CardGrid>
         {Object.entries(apps).map(([key, name]) => {
+          const job = tasks.find(
+            (x) => x.Kind === "docker" && x.Target === key,
+          );
           const state = s.Presets[key],
             c = s.Containers.find((x) => x.App === key),
             url = c && link(c);
@@ -194,7 +200,15 @@ export default function Docker({
                     <AppIcon app={key as keyof typeof apps} />
                     {name}
                   </b>
-                  {c ? (
+                  {job ? (
+                    <Badge color="blue">
+                      {job.Waiting
+                        ? t("等待部署")
+                        : job.Action === "redeploy"
+                          ? t("重新部署中")
+                          : t("部署中")}
+                    </Badge>
+                  ) : c ? (
                     <Status c={c} />
                   ) : (
                     s.Running &&
@@ -224,7 +238,10 @@ export default function Docker({
                         variant={edit ? "subtle" : "light"}
                         leftSection={edit ? <IconEdit size={15} /> : undefined}
                         disabled={
-                          disabled || s.ListError || (s.Installed && !s.Running)
+                          !!job ||
+                          disabled ||
+                          s.ListError ||
+                          (s.Installed && !s.Running)
                         }
                         onClick={() => {
                           report("");

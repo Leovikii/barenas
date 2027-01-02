@@ -53,7 +53,7 @@ def exercise(send, wait, password):
         conflict=client(body,"storage/apply",expected=None)
         if conflict is None:
             return True
-        assert any(x in conflict for x in ("已有存储操作","设备","身份","确认无效"))
+        assert any(x in conflict for x in ("已有任务正在执行","已有存储操作","设备","身份","确认无效"))
         return False
     second=preview(v,other)
     with ThreadPoolExecutor(2) as pool:

@@ -1,6 +1,7 @@
 import { useLocale } from "./locale";
 import {
   Alert,
+  Loader,
   Badge,
   Button,
   Group,
@@ -48,6 +49,7 @@ export function useMemory<T>(key: string, initial: T) {
 }
 
 export function ServiceSwitch({
+  busyAction,
   inline,
   name,
   installed,
@@ -56,6 +58,7 @@ export function ServiceSwitch({
   disabled,
   toggle,
 }: {
+  busyAction?: string;
   inline?: boolean;
   name: string;
   installed: boolean;
@@ -65,7 +68,12 @@ export function ServiceSwitch({
   toggle: () => void;
 }) {
   const { t } = useLocale();
-  const badge = (
+  const badge = busyAction ? (
+    <Group gap={4} role="status">
+      <Loader size="xs" />
+      {busyAction === "enable" ? t("正在启动") : t("正在停止")}
+    </Group>
+  ) : (
     <Badge color={failed ? "red" : running ? "green" : "gray"}>
       {!installed
         ? t("未安装")
@@ -81,7 +89,7 @@ export function ServiceSwitch({
       aria-label={name}
       labelPosition="left"
       checked={running}
-      disabled={disabled}
+      disabled={disabled || !!busyAction}
       onChange={toggle}
       label={inline ? undefined : badge}
     />

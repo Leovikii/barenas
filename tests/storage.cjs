@@ -9,6 +9,17 @@ async function main() {
     const page = await context.newPage();
     page.setDefaultTimeout(60000);
     const url = "http://127.0.0.1";
+    await page.addInitScript(() => {
+      window.EventSource = class extends EventSource {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener(
+            "task.progress",
+            (e) => (window.tasks = JSON.parse(e.data).Tasks),
+          );
+        }
+      };
+    });
     await page.goto(url);
     page.on("pageerror", (e) => console.error(e.message));
     await page.getByLabel("用户名").fill("test");
@@ -42,6 +53,15 @@ async function main() {
       await click(name);
       const r = await response;
       if (!r.ok()) throw Error(await r.text());
+      if (r.status() === 202) {
+        const { ID } = await r.json();
+        const done = await page.waitForFunction(
+          (id) => window.tasks?.find((t) => t.ID === id && !t.Running),
+          ID,
+          { timeout: 235000 },
+        );
+        assert.equal((await done.jsonValue()).Error, "");
+      }
     }
     const missing = async () => {
       const s = await (
@@ -322,12 +342,14 @@ async function main() {
     await editor.getByText("/srv/data2", { exact: true }).click();
     await submit("保存");
     await dialog.waitFor({ state: "hidden" });
+    await page.locator(".pool-member").nth(1).waitFor({ state: "detached" });
     assert.equal(await page.locator(".pool-member").count(), 1);
     console.log("PASS: pool updated");
     await click("解除合并");
 
     await submit("确认解除合并");
     await dialog.waitFor({ state: "hidden" });
+    await page.getByText("暂无数据", { exact: true }).waitFor();
     assert.deepEqual(
       await (await page.request.get(url + "/api/v1/storage/pools")).json(),
       [],

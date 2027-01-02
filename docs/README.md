@@ -23,6 +23,13 @@ npm install --prefix "$HOME/.cache/barenas-test" playwright@1.66.1
 NODE_PATH="$HOME/.cache/barenas-test/node_modules" sh tests/smoke.sh
 ```
 
+Ubuntu 基础回归需要 QEMU、qemu-img 和 genisoimage。对已校验的 Ubuntu Server 24.04、26.04 官方 amd64 云镜像分别执行，测试在临时虚拟盘验证安装、建号、时区与日志、查询、卸载和重装。
+
+```sh
+sh tests/ubuntu.sh noble-server-cloudimg-amd64.img build/barenas_0.1.1_amd64.deb
+sh tests/ubuntu.sh resolute-server-cloudimg-amd64.img build/barenas_0.1.1_amd64.deb
+```
+
 ## 开发文档
 
 [全局规范](../AGENTS.md) · [设计规范](design.md) · [术语表](glossary.md) · [实机验收清单](0.1.0/hardware.md#实机验收清单)

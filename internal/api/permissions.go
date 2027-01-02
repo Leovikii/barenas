@@ -9,38 +9,6 @@ import (
 	"time"
 )
 
-type taskState struct {
-	ID, Rate                                int64
-	Kind, Target, Stage, Error              string
-	Running                                 bool
-	Index, Total, Changed, Skipped, Partial int
-}
-
-func (s *Server) beginTask(w http.ResponseWriter, kind, target string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.task.Running {
-		fail(w, 409, "已有任务正在执行")
-		return false
-	}
-	s.task = taskState{ID: s.task.ID + 1, Kind: kind, Target: target, Running: true}
-	s.notify()
-	return true
-}
-func (s *Server) finishTask(reason string, p *storage.Progress) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.task.Running = false
-	s.task.Error = reason
-	if p != nil {
-		s.task.Index = p.Processed
-		s.task.Skipped = p.Skipped
-		s.task.Changed = p.Changed
-		s.task.Partial = p.Partial
-	}
-	s.notify()
-}
-
 func (s *Server) permissions(w http.ResponseWriter, r *http.Request) {
 	var req storage.Permissions
 	if !input(w, r, &req) {
@@ -54,7 +22,13 @@ func (s *Server) permissions(w http.ResponseWriter, r *http.Request) {
 	if req.Subpath != "" {
 		path += "/" + req.Subpath
 	}
-	if !s.beginTask(w, "permissions", path) {
+	resources, err := storage.Resources(req.Target)
+	if err != nil {
+		fail(w, 409, err.Error())
+		return
+	}
+	j := s.admit(w, "permissions", path, "", resources...)
+	if j == nil {
 		return
 	}
 	var p storage.Progress
@@ -68,8 +42,8 @@ func (s *Server) permissions(w http.ResponseWriter, r *http.Request) {
 				return nil
 			}
 			s.mu.Lock()
-			s.task.Index = p.Processed
-			s.notify()
+			j.Index = p.Processed
+			s.changedTasks()
 			s.mu.Unlock()
 		}
 	})
@@ -77,7 +51,7 @@ func (s *Server) permissions(w http.ResponseWriter, r *http.Request) {
 		p.Done = true
 		p.Error = "操作结果未知，请刷新后检查"
 	}
-	s.finishTask(p.Error, &p)
+	s.finishPermissions(j, p)
 	auditPermissions(req, p, time.Since(start))
 	p.Reasons = nil
 	if ok {

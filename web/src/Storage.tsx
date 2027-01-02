@@ -1,3 +1,4 @@
+import { useTasks } from "./Task";
 import { Permissions } from "./Permissions";
 import { PresetNumber } from "./PresetNumber";
 import {
@@ -27,7 +28,7 @@ import { readPower, type Disk } from "./Power";
 import { usePools, useServices, memberPaths, type Pool } from "./spaces";
 import { useLocale } from "./locale";
 import { useField, useMemory } from "./draft";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Button,
   Tooltip,
@@ -44,7 +45,7 @@ import {
   Switch,
 } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
-import { Failure, call, queries, refreshStorage } from "./api";
+import { Failure, call, queries } from "./api";
 import { size } from "./size";
 
 const disabledReasons: Record<string, string> = {
@@ -142,18 +143,36 @@ function asVolume(d: Device): Volume {
   };
 }
 export default function Storage({ page, online, navigate }: Props) {
+  const storageTask = useTasks().find(
+    (x) => x.Running && (x.Kind === "format" || x.Kind === "volume"),
+  );
   const { t, msg } = useLocale();
   const [selected, select] = useMemory<Volume | undefined>(
     "storage/" + page + "/selection",
     undefined,
   );
 
-  const { data, error } = useQuery({
+  const restore = useQuery<Volume | null>({
+    queryKey: ["restore-volume", page],
+    enabled: false,
+  }).data;
+  useEffect(() => {
+    if (restore && !selected) {
+      select(restore);
+      queries.setQueryData(["restore-volume", page], null);
+    }
+  }, [restore, selected, select, page]);
+  const { data, error, isFetching } = useQuery({
     queryKey: ["storage"],
     queryFn: devices,
     staleTime: 0,
   });
-  const { data: pools, error: poolError } = usePools();
+  const {
+    data: pools,
+    error: poolError,
+    isFetching: refreshingPools,
+  } = usePools();
+  const canChange = online && !storageTask && !isFetching && !refreshingPools;
   const { data: services } = useServices();
   const {
     data: power,
@@ -220,6 +239,11 @@ export default function Storage({ page, online, navigate }: Props) {
   );
   return (
     <>
+      {storageTask && (
+        <Text role="status">
+          {t("正在应用")} {storageTask.Target}
+        </Text>
+      )}
       {editor}
       <AppModal opened={!!align} onClose={closeAlign} title={t("统一权限")}>
         {align && (
@@ -244,7 +268,7 @@ export default function Storage({ page, online, navigate }: Props) {
               pools={pools}
               services={services}
               select={select}
-              online={online}
+              online={canChange}
             />
           )}
         </Tabs.Panel>
@@ -432,7 +456,7 @@ export default function Storage({ page, online, navigate }: Props) {
                               color="red"
                               leftSection={<IconEraser size={15} />}
                               size="xs"
-                              disabled={!online || !d.canFormat}
+                              disabled={!canChange || !d.canFormat}
                               onClick={() =>
                                 select({
                                   name: d.name,
@@ -490,7 +514,7 @@ export default function Storage({ page, online, navigate }: Props) {
                               )
                             }
                             size="xs"
-                            disabled={!online}
+                            disabled={!canChange}
                             onClick={() => select(choices[0])}
                           >
                             {mount && unmount
@@ -1001,14 +1025,9 @@ function VolumeEditor({
     setError("");
     setBlocks([]);
     try {
-      const finish = async () => {
-        await refreshStorage();
-        dismiss();
-      };
       if (token) {
         await call("storage/apply", "POST", { token }, true);
-        await finish();
-        notify();
+        dismiss();
       } else if (format) {
         await review.run(
           [plan.fs],
@@ -1026,10 +1045,18 @@ function VolumeEditor({
           false,
         );
       } else {
-        await review.run(pool && !danger ? ["pool"] : [], async () => {
-          await call("storage", "POST", plan, true);
-          await finish();
-        });
+        await review.run(
+          pool && !danger ? ["pool"] : [],
+          async () => {
+            const ack = await call("storage", "POST", plan, true);
+            if (Number.isSafeInteger(ack?.ID))
+              queries.setQueryData(["volume", ack.ID], plan);
+            dismiss();
+          },
+          undefined,
+          undefined,
+          false,
+        );
       }
     } catch (e) {
       setError((e as Error).message);

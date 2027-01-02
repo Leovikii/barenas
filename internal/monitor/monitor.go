@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"barenas/internal/config"
+	"barenas/internal/native"
 	"bufio"
 	"fmt"
 	"os"
@@ -53,7 +54,7 @@ func read(path string) string {
 	return strings.TrimSpace(string(b))
 }
 func NewSampler() Sampler {
-	s := Sampler{osName: "Debian " + read("/etc/debian_version")}
+	s := Sampler{osName: native.OS().Name}
 	paths, _ := filepath.Glob("/sys/class/hwmon/hwmon*/name")
 	for _, p := range paths {
 		switch read(p) {

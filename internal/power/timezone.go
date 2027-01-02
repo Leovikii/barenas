@@ -50,7 +50,7 @@ func Timezone(ctx context.Context) (ZoneState, string) {
 }
 
 func SetTimezone(ctx context.Context, r ZoneChange) string {
-	lock, err := storage.Lock()
+	lock, err := storage.Shared("timezone", nil)
 	if err != nil {
 		return "请等待存储或组件操作完成"
 	}

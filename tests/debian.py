@@ -312,7 +312,7 @@ s.serve_forever()' >/tmp/fixture.log 2>&1 &""")
                 from guest_api import connect
                 api,guest=connect(send,wait,passwd,"docker",setup=True)
                 catalog=api(path="components")
-                api(dict(Packages=catalog["Features"]["docker"],DockerSource=catalog["DockerSource"]),"components")
+                api(dict(Packages=catalog["Features"]["docker"],DockerSource=catalog["DockerSource"],DockerRepository=catalog["DockerRepository"]),"components")
                 guest("chmod 2775 /srv/data1/Anime; timedatectl set-timezone Asia/Shanghai")
             else:
                 ui("create")
@@ -327,11 +327,31 @@ s.serve_forever()' >/tmp/fixture.log 2>&1 &""")
                 wait(b"plugin-ok")
                 if os.environ.get("VM_ZONE"):
                     apps=["dockge","openlist","qbittorrent","peerbanhelper"]
+                    root = next(t for t in api(dict(Action="roots"),"files")["Targets"] if t["path"]=="/srv/data2")
+                    guest("mkdir /srv/data2/dest; touch /srv/data2/{one,two,three}")
+                    jobs=[]
                     for app in apps:
                         req=dict(Action="deploy",Template=app)
                         if app=="qbittorrent":
                             req.update(Disk="/srv/data1",Credentials=dict(Username="operator",Password="Qb!"+passwd))
-                        api(req)
+                        jobs.append(api(req,respond_async=True)["ID"])
+                    api(req,expected=409)
+                    api(dict(Action="disable"),expected=409)
+                    for name in ("one","two","three"):
+                        jobs.append(api(dict(Action="move", From=root, To=dict(root,Dir="dest"), Names=[name]),"files")["ID"])
+                    deadline=time.monotonic()+1100
+                    while time.monotonic()<deadline:
+                        rows=[t for t in api(path="events")["Tasks"] if t["ID"] in jobs]
+                        assert len(rows)==7 and "Qb!" not in json.dumps(rows)
+                        assert not any(t["Error"] for t in rows),[(t["Kind"],t["Error"]) for t in rows]
+                        if not any(t["Running"] for t in rows):
+                            break
+                        time.sleep(3)
+                    assert [t["ID"] for t in rows if t["Kind"]=="docker" and not t["Running"]]==jobs[:4]
+                    assert [t["ID"] for t in rows if t["Kind"]=="move" and not t["Running"]]==jobs[4:]
+                    guest("for f in one two three; do test -f /srv/data2/dest/$f; test ! -e /srv/data2/$f; done")
+                    print("PASS four queued deployments and three moves",flush=True)
+                    for app in apps:
                         guest(f"cd /opt/docker/{app}; id=$(docker compose ps -q); docker inspect -f '{{{{.State.StartedAt}}}}' $id >/tmp/{app}.start; docker exec $id printenv TZ | grep -qx Asia/Shanghai; docker exec $id date +%z")
                         if app=="peerbanhelper":
                             guest("""echo 'class ZoneCheck { public static void main(String[] args) {System.out.println(java.time.ZonedDateTime.now());} }' | docker exec -i "$id" sh -c 'cat >/tmp/ZoneCheck.java; java /tmp/ZoneCheck.java' | tee /tmp/java-clock | grep -F '+08:00[Asia/Shanghai]'""")
@@ -418,6 +438,8 @@ s.serve_forever()' >/tmp/fixture.log 2>&1 &""")
             send("grep -qx START_HD_IDLE=true /etc/default/hd-idle.barenas.bak; test $(grep -o wwn- /etc/default/hd-idle.barenas.bak | wc -l) = 1; test $(grep -o wwn- /etc/default/hd-idle | wc -l) = 2")
             from guest_api import connect
             api,guest=connect(send,wait,passwd,"power")
+            from ups_quick import verify
+            verify(api,guest)
             stale=api()
             guest(r"""sed -i '/^HD_IDLE_OPTS=/s/"$/ -a \/dev\/disk\/by-id\/wwn-0x5000000000000999 -i 1200"/' /etc/default/hd-idle; printf '%s\n' '# local setting' 'EXTRA_OPTION=keep' >>/etc/default/hd-idle""")
             api(dict(Action="idle",Revision=stale["Revision"],Timers={d["ID"]:15 for d in stale["Disks"]}),expected="配置已变化")
@@ -835,6 +857,8 @@ s.serve_forever()' >/tmp/fixture.log 2>&1 &""")
                 api(partial,"power",expected="策略已变化")
                 partial["Revision"]=api(path="power")["PolicyRevision"]
                 api(partial,"power",expected={"applied":1,"error":"电源策略已变化，请刷新"})
+                guest("""journalctl -b -u barenas.service -o cat >/run/policy-audit; grep 'module=power action=policy .*success=true .*partial=false' /run/policy-audit; grep 'module=power action=policy .*success=false applied=0 partial=false' /run/policy-audit; grep 'module=power action=policy .*success=false applied=1 partial=true' /run/policy-audit""")
+                print("PASS power policy audit for successful, rejected and partial saves",flush=True)
                 after=api(path="power")
                 assert after["Auto"] and not after["Hold"] and after["Links"][0]["Enabled"]
                 guest("test -L $wolunit; sha256sum -c /tmp/wol.sum; mv -Tf /tmp/original-wol $wolunit; echo '# local' >>$wolunit; sha256sum $wolunit >/tmp/wol.sum; systemctl daemon-reload")

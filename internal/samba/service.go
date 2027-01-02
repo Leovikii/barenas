@@ -87,7 +87,7 @@ func status(ctx context.Context) (State, string, string, error) {
 
 func Handle(ctx context.Context, r Request) State {
 	if r.Action != "list" {
-		lock, err := storage.Lock()
+		lock, err := storage.Shared("shares", nil)
 		if err != nil {
 			return State{Error: err.Error()}
 		}
@@ -107,29 +107,23 @@ func Handle(ctx context.Context, r Request) State {
 	}
 	return s
 }
-func toggle(ctx context.Context, unit string, on bool) error {
-	action := "disable"
-	if on {
-		action = "enable"
-	}
-	if !native.Systemctl(ctx, action, "--now", unit) || active(ctx, unit) != on {
-		return errors.New("服务状态未达到预期")
-	}
-	return nil
-}
 func apply(ctx context.Context, s State, r Request, before, base string) error {
 	if !s.Installed {
 		return errors.New("未安装 Samba")
 	}
 	switch r.Action {
 	case "service":
-		if err := toggle(ctx, "smbd.service", r.Enabled); err != nil {
-			return err
+		action := "disable"
+		if r.Enabled {
+			action = "enable"
 		}
-		if installed("/usr/sbin/wsdd2") && toggle(ctx, "wsdd2.service", r.Enabled) != nil {
-			return errors.New("Windows 网络发现未能同步，请检查 wsdd2")
+		units := []string{"smbd.service"}
+		ok := native.Systemctl(ctx, action, "--now", units[0])
+		if installed("/usr/sbin/wsdd2") {
+			units = append(units, "wsdd2.service")
+			ok = ok && native.Systemctl(ctx, action, "--now", units[1])
 		}
-		return nil
+		return native.VerifyServices(ctx, ok, r.Enabled, units...)
 	case "add-user", "password", "remove-user":
 		return account(ctx, s, r)
 	case "create", "edit", "delete":

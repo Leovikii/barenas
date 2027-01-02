@@ -31,6 +31,7 @@ type Request struct {
 	Delay, Charge, Runtime   int
 }
 type State struct {
+	Stage string `json:",omitempty"`
 	Request
 	Error                      string
 	Installed, Monitor, Active bool
@@ -152,9 +153,9 @@ func status(ctx context.Context) (State, error) {
 	}
 	return s, nil
 }
-func Handle(ctx context.Context, r Request) State {
+func Handle(ctx context.Context, r Request, progress func(string)) State {
 	if r.Action != "list" {
-		lock, e := storage.Lock()
+		lock, e := storage.Shared("ups", nil)
 		if e != nil {
 			return State{Error: e.Error()}
 		}
@@ -162,7 +163,14 @@ func Handle(ctx context.Context, r Request) State {
 	}
 	s, e := status(ctx)
 	if e == nil && r.Action != "list" {
-		e = apply(ctx, s, r)
+		e = apply(ctx, s, r, progress)
+		if e == nil && r.Action == "setup" {
+			progress("验证监控")
+			s, e = status(ctx)
+			if e == nil && (!s.Monitor || s.Values["ups.status"] == "") {
+				e = errors.New("请检查 NUT 配置和市电供电")
+			}
+		}
 	}
 	if e != nil {
 		return State{Error: e.Error()}
@@ -176,15 +184,16 @@ func clearBatteryTime() error {
 	}
 	return err
 }
-func apply(ctx context.Context, s State, r Request) error {
+func apply(ctx context.Context, s State, r Request, progress func(string)) error {
 	fail := errors.New("UPS 操作失败，请检查 NUT 和 systemd 日志")
 	if !s.Installed || s.Revision != r.Revision || s.Device != r.Device {
 		return errors.New("UPS 配置已变化，请刷新")
 	}
 	if r.Action == "setup" && !s.Monitor {
 		if s.Device == "" {
-			return setup(ctx)
+			return setup(ctx, progress)
 		}
+		progress("正在恢复监控")
 		mon, e := os.ReadFile("/etc/nut/upsmon.conf")
 		if e != nil || !primary(string(mon), s.Device) || !online(s.Values["ups.status"]) || !native.Systemctl(ctx, "start", "nut-monitor.service") {
 			return errors.New("请检查 NUT 配置和市电供电")
@@ -211,12 +220,22 @@ func apply(ctx context.Context, s State, r Request) error {
 		return fail
 	}
 	if slices.Contains(controls, r.Action) {
+		if r.Action == Quick && (testingBattery(s.Values) || !s.Monitor) {
+			return errors.New("请检查 UPS 能力、市电与控制权限")
+		}
 		pass := controlPassword()
 		if pass == "" || !slices.Contains(s.Commands, r.Action) || !online(query(ctx, s.Device+"@127.0.0.1", "ups.status")) {
 			return errors.New("请检查 UPS 能力、市电与控制权限")
 		}
+		if r.Action == Quick {
+			progress("发送自检命令")
+		}
 		if nutTool(ctx, "upscmd", pass, "-u", "barenas-control", "-w", "-t", "5", s.Device+"@127.0.0.1", r.Action) != "SUCCESS" {
 			return errors.New("驱动未确认操作，请核对设备状态")
+		}
+		if r.Action == Quick {
+			progress("等待自检结果")
+			return waitTest(ctx, s.Device, s.Values["ups.test.result"], progress)
 		}
 		return nil
 	}

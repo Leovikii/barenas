@@ -112,7 +112,8 @@ async function main() {
         { timeout: 235000 },
       );
       await click("确认安装");
-      await installed;
+      const installation = await installed;
+      assert(installation.ok(), await installation.text());
       await refreshed;
       await dialog.waitFor({ state: "hidden", timeout: 235000 });
       await page.waitForLoadState("networkidle");
@@ -253,7 +254,9 @@ async function main() {
       await tab("文件共享");
       for (const checked of [true, false]) {
         const service = page.getByRole("switch", { name: "Samba 服务" });
-        assert.equal(await service.isChecked(), checked);
+        await page
+          .getByRole("switch", { name: "Samba 服务", checked })
+          .waitFor();
         if (checked) {
           await service.locator("..").click();
           await apply("停止服务");
@@ -266,6 +269,9 @@ async function main() {
             service.locator("..").click(),
           ]);
       }
+      await page
+        .getByRole("switch", { name: "Samba 服务", checked: true })
+        .waitFor();
       const final = await (
         await page.request.get(url + "/api/v1/shares")
       ).json();

@@ -19,10 +19,11 @@ type Folder struct {
 	Dir string
 }
 type Files struct {
-	Action   string
-	From, To Folder
-	Names    []string
-	Replace  bool
+	Resources []string
+	Action    string
+	From, To  Folder
+	Names     []string
+	Replace   bool
 }
 type Entry struct {
 	Name      string
@@ -191,7 +192,11 @@ func (r Files) Browse(ctx context.Context) (out Listing) {
 		return
 	}
 	if r.Action == "mkdir" {
-		lock, e := Lock()
+		keys, err := Resources(r.From.Target)
+		if err != nil {
+			return
+		}
+		lock, e := Shared("mkdir", keys)
 		if e != nil {
 			out.Error = e.Error()
 			return

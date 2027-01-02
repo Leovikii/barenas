@@ -125,7 +125,8 @@ func (s *Server) applyUpdate(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "更新版本已变化，请重新检查")
 		return
 	}
-	if !s.beginTask(w, "update", req.Version) {
+	j := s.admit(w, "update", req.Version, "")
+	if j == nil {
 		return
 	}
 	log.Print("开始更新 ", req.Version)
@@ -136,16 +137,16 @@ func (s *Server) applyUpdate(w http.ResponseWriter, r *http.Request) {
 		if code == 503 {
 			// APT can outlive the helper. Let the page reconcile from the restarted service.
 			s.mu.Lock()
-			s.task = taskState{ID: s.task.ID}
-			s.notify()
+			j.hidden = true
+			s.finishLocked(j, "")
 			s.mu.Unlock()
 		} else {
-			s.finishTask(reason, nil)
+			s.finish(j, reason)
 		}
 		fail(w, code, reason)
 		return
 	}
-	s.finishTask(result.Error, nil)
+	s.finish(j, result.Error)
 	log.Printf("更新 %s 成功=%t", req.Version, result.Error == "")
 	if result.Error != "" {
 		fail(w, 409, result.Error)

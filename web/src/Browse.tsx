@@ -36,7 +36,7 @@ import {
 } from "./feedback";
 import { usePools, type Services, type Target } from "./spaces";
 import { size } from "./size";
-import { startTask, taskFailure } from "./Task";
+import { startTask } from "./Task";
 
 type Folder = Target & { Dir: string };
 type Entry = { Name: string; Directory: boolean; Size: number };
@@ -199,14 +199,14 @@ export default function Browse({ online }: { online: boolean }) {
   }
   function submit() {
     if (!clip || invalid || disabled) return;
-    startTask(clip.Action);
+    const failed = startTask(clip.Action);
     reset();
     void call(
       "files",
       "POST",
       { ...clip, To: folder, Replace: replace },
       true,
-    ).catch(taskFailure);
+    ).catch(failed);
   }
   const chosen = new Set(selected);
   const active = selected.length > 0;

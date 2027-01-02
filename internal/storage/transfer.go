@@ -9,6 +9,7 @@ import (
 	"golang.org/x/sys/unix"
 	"os"
 	"os/exec"
+	"slices"
 	"syscall"
 	"time"
 )
@@ -37,12 +38,21 @@ func (r Files) Transfer(ctx context.Context, report func(TransferProgress)) (out
 		out.Error = badTransfer.Error()
 		return
 	}
-	lock, e := Lock()
+	keys, e := Resources(r.From.Target, r.To.Target)
+	if e != nil || !slices.Equal(keys, r.Resources) {
+		out.Error = badFolder.Error()
+		return
+	}
+	lock, e := Shared("transfer", keys)
 	if e != nil {
 		out.Error = e.Error()
 		return
 	}
 	defer lock.Close()
+	if now, err := Resources(r.From.Target, r.To.Target); err != nil || !slices.Equal(keys, now) {
+		out.Error = badFolder.Error()
+		return
+	}
 	volumes, e := targets(ctx, true)
 	pools, pe := Pools()
 	if e != nil || pe != nil || overlap(r.From.Path, r.To.Path, pools) {
@@ -77,7 +87,11 @@ func (t *transfer) run(src, dst *os.File) TransferProgress {
 			break
 		}
 		if e := t.item(int(src.Fd()), int(dst.Fd()), name); e != nil {
-			t.progress.Error = transferFailed.Error()
+			if errors.Is(e, canceled) || errors.Is(e, context.Canceled) {
+				t.progress.Error = canceled.Error()
+			} else {
+				t.progress.Error = transferFailed.Error()
+			}
 			break
 		}
 		if t.total == 0 {
@@ -85,7 +99,7 @@ func (t *transfer) run(src, dst *os.File) TransferProgress {
 		}
 		t.tick(0)
 	}
-	if t.ctx.Err() != nil {
+	if t.ctx.Err() != nil && t.progress.Error == "" {
 		t.progress.Error = canceled.Error()
 	}
 	if t.progress.Error == "" {
@@ -259,6 +273,9 @@ func (t *transfer) copyFile(src, dst int, name string, f *os.File, st, old unix.
 		select {
 		case e = <-done:
 			if e != nil {
+				if t.ctx.Err() != nil && (errors.Is(e, context.Canceled) || cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == -1) {
+					return canceled
+				}
 				return e
 			}
 			goto copied

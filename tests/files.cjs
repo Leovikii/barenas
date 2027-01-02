@@ -4,7 +4,8 @@ module.exports = async function files(page) {
     path: "/srv/" + n,
     source: n === "Media" ? n : "UUID=" + n,
   }));
-  let lists = 0,
+  let id = 8,
+    lists = 0,
     installed = false,
     last,
     cancel;
@@ -54,7 +55,7 @@ module.exports = async function files(page) {
       });
     }
     last = req;
-    return r.fulfill({ status: 202, json: true });
+    return r.fulfill({ status: 202, json: { ID: ++id } });
   });
   await page.route("**/api/v1/files/cancel", (r) => {
     cancel = r.request().postDataJSON();
@@ -94,26 +95,32 @@ module.exports = async function files(page) {
   );
   const task = (Running) =>
     page.evaluate(
-      (Running) =>
+      ([Running, id]) =>
         window.events.dispatchEvent(
           new MessageEvent("task.progress", {
             data: JSON.stringify({
-              ID: 9,
-              Kind: "copy",
-              Stage: "",
-              Target: "",
-              Running,
-              Index: Running ? 53 : 100,
-              Total: 0,
-              Rate: 64000000,
-              Skipped: 0,
-              Changed: 1,
-              Partial: 0,
-              Error: "",
+              Version: (window.ver = (window.ver ?? 3000000000000000) + 1),
+              Tasks: [
+                {
+                  Started: Date.now(),
+                  ID: id,
+                  Kind: "copy",
+                  Stage: "",
+                  Target: "",
+                  Running,
+                  Index: Running ? 53 : 100,
+                  Total: 0,
+                  Rate: 64000000,
+                  Skipped: 0,
+                  Changed: 1,
+                  Partial: 0,
+                  Error: "",
+                },
+              ],
             }),
           }),
         ),
-      Running,
+      [Running, id],
     );
   for (const lang of ["zh-CN", "en"])
     for (const width of [375, 1280]) {
@@ -220,22 +227,20 @@ module.exports = async function files(page) {
       assert.equal(last.Replace, width === 1280);
       assert.equal(last.To.path, "/srv/Archive");
       await task(true);
+      await page.locator(".task-control").click();
       const stop = button(en ? "Cancel task" : "取消任务");
       await stop.waitFor();
       await shot("task");
       assert.equal(await stop.getAttribute("data-variant"), "subtle");
       assert.equal(
-        await page
-          .getByRole("status")
-          .getByRole("progressbar")
-          .getAttribute("aria-valuenow"),
+        await page.getByRole("progressbar").getAttribute("aria-valuenow"),
         "53",
       );
       await Promise.all([
         page.waitForResponse((r) => r.url().endsWith("/files/cancel")),
         stop.click(),
       ]);
-      assert.equal(cancel.ID, 9);
+      assert.equal(cancel.ID, id);
       await task(false);
       await page
         .getByRole("checkbox", { name: "Movie", exact: true })

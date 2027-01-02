@@ -1,3 +1,4 @@
+import { useTasks } from "./Task";
 import type { Navigate } from "./main";
 import {
   IconEdit,
@@ -183,6 +184,7 @@ export default function Shares({
     }
     set(value);
   }
+  const service = useTasks().find((x) => x.Running && x.Kind === "samba");
   const review = useAction(online);
   const prompt = useLeavePrompt(dirty || !!password, cancel);
   function cancel() {
@@ -236,8 +238,9 @@ export default function Shares({
             {!draft.user && <Text c="dimmed">{t("保留目录和文件")}</Text>}
           </Stack>
         ) : undefined,
-        a === "delete" ? "已解除共享" : true,
+        a === "delete" ? "已解除共享" : a !== "service",
         a === "service" ? t("停止服务") : msg(titles[draft.action]),
+        a === "service" && draft.enabled ? "samba" : undefined,
       );
     } catch (e) {
       report((e as Error).message);
@@ -250,7 +253,7 @@ export default function Shares({
       await call("shares", "POST", { ...value, password }, true);
       close();
     } finally {
-      await refetch({ cancelRefetch: false });
+      if (value?.action !== "service") await refetch({ cancelRefetch: false });
       pending(false);
     }
   }
@@ -470,6 +473,7 @@ export default function Shares({
       <Paper>
         <Group justify="space-between">
           <ServiceSwitch
+            busyAction={service?.Action}
             name={t("Samba 服务")}
             installed={s.installed}
             running={s.running}

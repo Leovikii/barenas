@@ -18,6 +18,7 @@ import (
 )
 
 type Request struct {
+	Resources                                        []string
 	Action, Template, Disk, Cache, Revision, Subpath string
 	Credentials                                      *Credentials
 }
@@ -63,14 +64,13 @@ func portBusy(value, protocol string) bool {
 	return false
 }
 func PrepareSource() error {
-	fail := errors.New("无法配置 Docker 软件源")
-	data, e := os.ReadFile("/etc/os-release")
-	if e != nil || !strings.Contains(string(data), "VERSION_CODENAME=trixie") {
-		return fail
-	}
-	return prepareSource("/etc/apt")
+	return prepareSource("/etc/apt", native.OS().Repository())
 }
-func prepareSource(dir string) (err error) {
+func prepareSource(dir, repo string) (err error) {
+	url, code, ok := strings.Cut(repo, " ")
+	if !ok {
+		return errors.New("无法配置 Docker 软件源")
+	}
 	fail := errors.New("无法配置 Docker 软件源")
 	if os.MkdirAll(dir+"/keyrings", 0755) != nil {
 		return fail
@@ -80,7 +80,7 @@ func prepareSource(dir string) (err error) {
 		data []byte
 	}{
 		{"/keyrings/barenas-docker.asc", key},
-		{"/sources.list.d/barenas-docker.sources", []byte("Types: deb\nURIs: https://download.docker.com/linux/debian\nSuites: trixie\nComponents: stable\nSigned-By: /etc/apt/keyrings/barenas-docker.asc\n")},
+		{"/sources.list.d/barenas-docker.sources", []byte("Types: deb\nURIs: " + url + "\nSuites: " + code + "\nComponents: stable\nSigned-By: /etc/apt/keyrings/barenas-docker.asc\n")},
 	} {
 		path := dir + file.path
 		f, e := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
@@ -215,7 +215,7 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 		}
 		return err
 	}
-	lock, e := storage.Lock()
+	lock, e := storage.Shared("docker", r.Resources)
 	if e != nil {
 		return e
 	}
@@ -223,15 +223,8 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 	switch r.Action {
 	case "enable", "disable":
 		on := r.Action == "enable"
-		if !native.Systemctl(ctx, r.Action, "--now", "docker.socket", "docker.service") {
-			return errors.New("Docker 服务操作失败")
-		}
-		for _, unit := range []string{"docker.service", "docker.socket"} {
-			if running, failed := native.ServiceState(ctx, unit); failed || running != on {
-				return errors.New("服务状态未达到预期")
-			}
-		}
-		return nil
+		ok := native.Systemctl(ctx, r.Action, "--now", "docker.socket", "docker.service")
+		return native.VerifyServices(ctx, ok, on, "docker.service", "docker.socket")
 	case "deploy", "redeploy":
 	default:
 		return invalid
@@ -242,6 +235,10 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 	targets, e := storage.Targets(ctx)
 	if e != nil {
 		return e
+	}
+	actual, err := r.MountResources()
+	if err != nil || !slices.Equal(actual, r.Resources) {
+		return badPath
 	}
 	if !IsPreset(r.Template) {
 		return invalid

@@ -1,4 +1,4 @@
-import { TaskMenu, taskEvent, useTask } from "./Task";
+import { TaskMenu, taskEvent, useTasks } from "./Task";
 import { useUpdate } from "./Update";
 import {
   CardGrid,
@@ -689,8 +689,9 @@ function Dashboard({ user }: { user: string }) {
   const [online, connect] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [{ page, tab, index, logSource }, show] = useState(currentRoute);
-  const running = useTask()?.Running;
-  const writable = online && !running;
+  const tasks = useTasks();
+  const running = tasks.some((x) => x.Running);
+  const writable = online;
   const [busy, saving] = useState(false),
     [err, error] = useState(""),
     [dialog, open] = useState("");
@@ -765,8 +766,13 @@ function Dashboard({ user }: { user: string }) {
     events.addEventListener("system.suspend", (e) =>
       setSuspend(e.data === "true"),
     );
-    events.addEventListener("task.progress", taskEvent);
+    let initial = true;
+    events.addEventListener("task.progress", (e: MessageEvent) => {
+      taskEvent(e, initial);
+      initial = false;
+    });
     events.onopen = () => {
+      initial = true;
       void queries.invalidateQueries({ queryKey: ["update"] });
       void queries.invalidateQueries({ queryKey: ["components"] });
       void syncStorage();
@@ -921,7 +927,7 @@ function Dashboard({ user }: { user: string }) {
                   variant="subtle"
                   aria-label={t("系统电源")}
                   className="system-power top-control"
-                  disabled={!writable || busy}
+                  disabled={!writable || running || busy}
                 >
                   <IconPower size={18} />
                   <span>{t("电源")}</span>
@@ -1161,7 +1167,13 @@ function Dashboard({ user }: { user: string }) {
                             <LanguagePicker settings />
                             {tab === "general" && (
                               <Timezone
-                                disabled={!writable || busy}
+                                disabled={
+                                  !writable ||
+                                  busy ||
+                                  tasks.some(
+                                    (x) => x.Running && x.Kind === "docker",
+                                  )
+                                }
                                 perform={perform}
                               />
                             )}
@@ -1279,7 +1291,7 @@ function Dashboard({ user }: { user: string }) {
                 </Button>
                 <Button
                   color={dialog === "poweroff" ? "red" : undefined}
-                  disabled={!writable}
+                  disabled={!writable || running}
                   loading={busy}
                   onClick={() =>
                     perform(async () => {

@@ -32,15 +32,17 @@ type Installation struct {
 }
 
 type Status struct {
-	Installation Installation
-	Groups       []Group
-	Installed    map[string]bool
-	Features     map[string][]string
-	DockerSource bool
+	Installation     Installation
+	Groups           []Group
+	Installed        map[string]bool
+	Features         map[string][]string
+	DockerSource     bool
+	DockerRepository string
 }
 type Selection struct {
-	Packages     []string
-	DockerSource bool
+	Packages         []string
+	DockerSource     bool
+	DockerRepository string
 }
 
 func Components(ctx context.Context) (Status, error) {
@@ -49,6 +51,7 @@ func Components(ctx context.Context) (Status, error) {
 		return Status{}, errors.New("组件状态无效")
 	}
 	s := catalog(string(data))
+	s.DockerRepository = OS().Repository()
 	if !s.Installed["systemd"] || !s.Installed["util-linux"] {
 		return Status{}, errors.New("组件状态无效")
 	}
@@ -59,7 +62,7 @@ func Components(ctx context.Context) (Status, error) {
 		}
 		b, _ := os.ReadFile(file)
 		for line := range strings.Lines(string(b)) {
-			if !strings.HasPrefix(strings.TrimSpace(line), "#") && strings.Contains(line, "https://download.docker.com/linux/debian") {
+			if !strings.HasPrefix(strings.TrimSpace(line), "#") && strings.Contains(line, "download.docker.com/linux/") {
 				s.DockerSource = true
 			}
 		}
@@ -95,6 +98,9 @@ func (s Status) Allows(r Selection) bool {
 		return false
 	}
 	for i, p := range r.Packages {
+		if !s.DockerSource && slices.Contains(s.Features["docker"], p) && (s.DockerRepository == "" || r.DockerRepository != s.DockerRepository) {
+			return false
+		}
 		installed, ok := s.Installed[p]
 		if !ok || installed || slices.Contains(groups[0].Packages, p) || slices.Contains(r.Packages[:i], p) {
 			return false

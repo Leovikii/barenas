@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"os"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -41,6 +42,9 @@ type Batch struct {
 var cursor = regexp.MustCompile("^[a-zA-Z0-9;=_-]{1,512}$")
 
 func entry(d *json.Decoder, us units) (string, string, error) {
+	return entryAt(d, us, nil)
+}
+func entryAt(d *json.Decoder, us units, current func() *time.Location) (string, string, error) {
 	var record struct {
 		ManagerUnit any    `json:"UNIT"`
 		Priority    any    `json:"PRIORITY"`
@@ -83,7 +87,11 @@ func entry(d *json.Decoder, us units) (string, string, error) {
 	if record.PID != "" {
 		name += "[" + record.PID + "]"
 	}
-	return Redact(time.UnixMicro(stamp).Format(time.RFC3339) + " " + name + ": " + text), record.Cursor, nil
+	zone := time.Local
+	if current != nil {
+		zone = current()
+	}
+	return Redact(time.UnixMicro(stamp).In(zone).Format(time.RFC3339) + " " + name + ": " + text), record.Cursor, nil
 }
 func page(data io.Reader, us units) Batch {
 	b := Batch{Lines: []string{}}
@@ -109,13 +117,16 @@ func page(data io.Reader, us units) Batch {
 	return b
 }
 
+func PolicyAudit(start time.Time, reason string, applied int) {
+	log.Printf("module=power action=policy duration=%s success=%t applied=%d partial=%t reason=%q", time.Since(start), reason == "", applied, reason != "" && applied > 0, Redact(reason))
+}
 func Audit(module, action string, start time.Time, reason string) {
 	switch action {
 	case "list", "presets":
 		return
 	case "password":
 		action = "change-credentials"
-	case "apply", "setup", "disable", "enable", "install", "service", "add-user", "remove-user", "create", "edit", "delete", "idle", "auto", "disable-auto", "hold", "wol", "ethtool", "deploy", "redeploy", "mount", "unmount", "format", "update", "permissions", "beeper.enable", "beeper.disable", "test.battery.start.quick", "suspend", "reboot", "poweroff":
+	case "apply", "setup", "disable", "enable", "install", "service", "add-user", "remove-user", "create", "edit", "delete", "idle", "policy", "auto", "disable-auto", "hold", "wol", "ethtool", "deploy", "redeploy", "mount", "unmount", "format", "update", "permissions", "beeper.enable", "beeper.disable", "test.battery.start.quick", "suspend", "reboot", "poweroff":
 	default:
 		action = "invalid"
 	}
@@ -317,9 +328,25 @@ func stream(ctx context.Context, w io.Writer, cmd *exec.Cmd, follow bool, us uni
 	go func() {
 		defer close(finished)
 		reader := json.NewDecoder(out)
+		zone := time.Local
+		var lastLink string
+		// A follower can outlive timedatectl replacing /etc/localtime.
+		current := func() *time.Location {
+			if follow {
+				if link, err := os.Readlink("/etc/localtime"); err == nil && link != lastLink {
+					if data, err := os.ReadFile("/etc/localtime"); err == nil {
+						if loc, err := time.LoadLocationFromTZData("Local", data); err == nil {
+							zone = loc
+							lastLink = link
+						}
+					}
+				}
+			}
+			return zone
+		}
 		var e error
 		for {
-			line, _, err := entry(reader, us)
+			line, _, err := entryAt(reader, us, current)
 			if err == io.EOF {
 				break
 			}

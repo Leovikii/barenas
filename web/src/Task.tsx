@@ -1,5 +1,16 @@
 import {
+  IconX,
+  IconClock,
+  IconAlertCircle,
+  IconPlayerPlay,
+} from "@tabler/icons-react";
+import {
   Progress,
+  ActionIcon,
+  Badge,
+  ScrollArea,
+  Divider,
+  VisuallyHidden,
   Button,
   Group,
   Popover,
@@ -7,7 +18,7 @@ import {
   Text,
   Loader,
 } from "@mantine/core";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { size } from "./size";
 import { call, queries, Failure } from "./api";
@@ -17,6 +28,14 @@ import { useLocale } from "./locale";
 import type { Target } from "./spaces";
 
 type Task = {
+  Started: number;
+  Waiting?: boolean;
+  Unconfirmed?: boolean;
+  Canceled?: boolean;
+  Canceling?: boolean;
+  Delayed?: boolean;
+  Action?: string;
+  Blocks?: Failure["blocks"];
   ID: number;
   Rate?: number;
   Kind: string;
@@ -41,37 +60,6 @@ export type Recovery = {
   error: string;
   repair?: string;
 };
-const key = ["task"];
-export function startTask(Kind: string, Target = "") {
-  queries.setQueryData<Task>(key, {
-    Kind,
-    Target,
-    ID: 0,
-    Stage: "",
-    Running: true,
-    Error: "",
-    Index: 0,
-    Total: 0,
-    Skipped: 0,
-    Changed: 0,
-    Partial: 0,
-  });
-  window.dispatchEvent(new Event("barenas:task"));
-}
-export function taskFailure(e: unknown) {
-  const current = queries.getQueryData<Task>(key);
-  if (!current || current.Error) return;
-  queries.setQueryData<Task>(
-    key,
-    (prev) =>
-      prev && {
-        ...prev,
-        Running: false,
-        Error: e instanceof Failure ? e.message : "操作结果未知，请刷新后检查",
-      },
-  );
-  window.dispatchEvent(new Event("barenas:task"));
-}
 function result({ Changed: c, Skipped: s, Partial: p }: Task) {
   const lang = document.documentElement.lang;
   const en = lang === "en";
@@ -101,126 +89,222 @@ function result({ Changed: c, Skipped: s, Partial: p }: Task) {
     );
   return parts.join(en ? ", " : "，");
 }
-export function taskEvent(event: MessageEvent) {
-  let next: Task;
+const key = ["tasks"];
+type List = { Version: number; Tasks: Task[] };
+const empty: Task[] = [];
+export function useTasks() {
+  return useQuery<List>({ queryKey: key, enabled: false }).data?.Tasks ?? empty;
+}
+export function useTask() {
+  return useTasks().find((x) => x.Running);
+}
+let localID = 0;
+export function startTask(Kind: string, Target = "") {
+  const ID = --localID;
+  queries.setQueryData<List>(key, (old) => ({
+    Version: old?.Version ?? 0,
+    Tasks: [
+      ...(old?.Tasks ?? []),
+      {
+        ID,
+        Kind,
+        Target,
+        Stage: "提交中",
+        Running: true,
+        Error: "",
+        Index: 0,
+        Total: 0,
+        Skipped: 0,
+        Changed: 0,
+        Partial: 0,
+        Started: Date.now(),
+      },
+    ],
+  }));
+  return (e: unknown) => taskFailure(e, ID);
+}
+export function taskFailure(e: unknown, ID?: number) {
+  const text = e instanceof Failure ? e.message : "操作结果未知，请刷新后检查";
+  queries.setQueryData<List>(key, (old) => {
+    if (!old) return old;
+    const tasks = old.Tasks.filter((t) =>
+      ID === undefined ? t.Kind !== "update" : t.ID !== ID,
+    );
+    if (!old.Tasks.some((t) => t.Error === text)) notify(text, "red");
+    return { ...old, Tasks: tasks };
+  });
+}
+function valid(x: Task) {
+  return (
+    !!x &&
+    (x.Action === undefined || typeof x.Action === "string") &&
+    [x.Kind, x.Stage, x.Target, x.Error].every((v) => typeof v === "string") &&
+    typeof x.Running === "boolean" &&
+    [x.Unconfirmed, x.Waiting, x.Canceled, x.Canceling, x.Delayed].every(
+      (v) => v === undefined || typeof v === "boolean",
+    ) &&
+    [x.ID, x.Started, x.Index, x.Total, x.Changed, x.Partial, x.Skipped].every(
+      (v) => Number.isSafeInteger(v) && v >= 0,
+    ) &&
+    x.Partial <= x.Skipped &&
+    (!transfer(x) || (Number.isFinite(x.Rate) && x.Index <= 100)) &&
+    (!x.Blocks ||
+      (Array.isArray(x.Blocks) &&
+        x.Blocks.every((b) => typeof b?.path === "string")))
+  );
+}
+function transfer(t: Task) {
+  return t.Kind === "move" || t.Kind === "copy";
+}
+export function taskEvent(event: MessageEvent, initial = false) {
+  let next: List;
   try {
     next = JSON.parse(event.data);
   } catch {
     return;
   }
   if (
-    ![next?.Kind, next?.Stage, next?.Target, next?.Error].every(
-      (x) => typeof x === "string",
-    ) ||
-    typeof next.Running !== "boolean" ||
-    ((next.Kind === "move" || next.Kind === "copy") &&
-      (!Number.isFinite(next.Rate) || next.Index > 100)) ||
-    next.Partial > next.Skipped ||
-    ![
-      next.ID,
-      next.Index,
-      next.Total,
-      next.Changed,
-      next.Partial,
-      next.Skipped,
-    ].every((n) => Number.isSafeInteger(n) && n >= 0)
+    !Number.isSafeInteger(next?.Version) ||
+    !Array.isArray(next.Tasks) ||
+    !next.Tasks.every(valid)
   )
     return;
-  const prev = queries.getQueryData<Task>(key);
-  if (!next.Kind && prev?.Kind === "update" && prev.Running) return;
-  if (next.Running && next.Kind === "docker" && next.ID !== prev?.ID)
-    queries.setQueryData(["failed-deployment"], null);
-  queries.setQueryData(key, next);
-  if (
-    !next.Running &&
-    prev?.Running &&
-    next.Kind &&
-    prev.Kind === next.Kind &&
-    (prev.ID === 0 || prev.ID === next.ID)
-  ) {
-    if (next.Kind === "move" || next.Kind === "copy") {
-      void queries.invalidateQueries({ queryKey: ["storage", "files"] });
-      if (!next.Error) {
-        const en = document.documentElement.lang === "en";
-        notify(
-          next.Skipped
-            ? (en ? "Transfer complete. Skipped " : "传输完成，已跳过 ") +
-                next.Skipped
-            : "传输完成",
-          next.Skipped ? "yellow" : "green",
-        );
-        return;
-      }
+  const prev = queries.getQueryData<List>(key);
+  if (!initial && prev && prev.Version > next.Version) return;
+  const before = prev?.Tasks ?? [];
+  const pending = before.filter((t) => t.ID < 0);
+  for (const x of next.Tasks) {
+    if (before.some((t) => t.ID === x.ID && !t.Running)) continue;
+    const index = pending.findIndex(
+      (t) => t.Kind === x.Kind && (!t.Target || x.Target === t.Target),
+    );
+    if (index >= 0) pending.splice(index, 1);
+    if (x.Running || !prev?.Version) continue;
+    if (!x.Error) {
+      queries.removeQueries({ queryKey: ["deployment", x.ID] });
+      queries.removeQueries({ queryKey: ["volume", x.ID] });
     }
-    if (next.Error) window.dispatchEvent(new Event("barenas:task"));
-    else
-      notify(
-        next.Kind === "permissions"
-          ? result(next)
-          : next.Kind === "components"
-            ? "已安装"
-            : "已应用",
-        next.Skipped ? "yellow" : "green",
-      );
-    if (next.Kind === "components")
+    if (x.Kind === "components")
       void queries.invalidateQueries({ queryKey: ["components"] });
+    if (transfer(x))
+      void queries.invalidateQueries({ queryKey: ["storage", "files"] });
+    if (x.Canceled)
+      notify(x.Changed ? "任务已取消，已完成的项目不会回滚" : "已取消", "blue");
+    else if (!x.Error)
+      notify(
+        x.Kind === "permissions"
+          ? result(x)
+          : x.Kind === "components"
+            ? "已安装"
+            : transfer(x)
+              ? x.Skipped
+                ? (document.documentElement.lang === "en"
+                    ? "Transfer complete. Skipped "
+                    : "传输完成，已跳过 ") + x.Skipped
+                : "传输完成"
+              : "已应用",
+        x.Skipped ? "yellow" : "green",
+      );
   }
+  queries.setQueryData(key, {
+    Version: next.Version,
+    Tasks: [...next.Tasks, ...pending],
+  });
 }
-export function useTask() {
-  return useQuery<Task>({ queryKey: key, enabled: false }).data;
+function title(x: Task, msg: (s: string) => string) {
+  const k = x.Kind;
+  if (transfer(x)) return msg(k === "copy" ? "复制" : "移动");
+  if (k === "docker")
+    return msg(x.Action === "redeploy" ? "重新部署" : "部署") + " " + x.Target;
+  if (k === "docker-service" || k === "samba")
+    return x.Target + " " + msg(x.Action === "enable" ? "启动" : "停止");
+  if (k === "volume")
+    return msg(
+      (
+        {
+          mount: "挂载",
+          unmount: "卸载",
+          create: "新建合并池",
+          update: "编辑合并池",
+          delete: "解除合并",
+        } as Record<string, string>
+      )[x.Action ?? ""] ?? "存储管理",
+    );
+  if (k === "format") return msg("格式化");
+  if (k === "battery") return msg("UPS 电池短测");
+  if (k === "ups")
+    return msg(x.Action === "restore" ? "恢复监控" : "连接 USB UPS");
+  if (k === "permissions") return msg("统一权限");
+  if (k === "update") return msg("更新") + " " + x.Target;
+  return msg("安装组件") + (x.Total ? " " + x.Index + "/" + x.Total : "");
 }
-export function TaskMenu({
+function TaskRow({
+  task: x,
+  close,
+  dismiss,
   navigate,
-  route,
 }: {
+  task: Task;
+  close: () => void;
+  dismiss: () => void;
   navigate: Navigate;
-  route: string;
 }) {
-  const task = useTask();
   const { t, msg, locale } = useLocale();
-  const [opened, open] = useState(false);
-  const [dismissed, dismiss] = useState(-1);
+  const [busy, setBusy] = useState(false);
   const recovery = useQuery<Recovery>({
-    queryKey: ["failed-deployment"],
+    queryKey: ["deployment", x.ID],
     enabled: false,
   }).data;
-  useEffect(() => {
-    const show = () => {
-      dismiss(-1);
-      open(true);
-    };
-    window.addEventListener("barenas:task", show);
-    return () => window.removeEventListener("barenas:task", show);
-  }, []);
-  useEffect(() => open(false), [route]);
-  if (!task || (!task.Running && (!task.Error || dismissed === task.ID)))
-    return null;
-  const { Kind, Index, Total, Stage, Target } = task;
-  const transferring = Kind === "move" || Kind === "copy";
-  const title = transferring
-    ? t(Kind === "move" ? "移动" : "复制") + " " + Index + "%"
-    : Kind === "permissions"
-      ? task.Error
-        ? t("统一权限")
-        : t("已检查") + " " + Index.toLocaleString(locale)
-      : Kind === "docker"
-        ? t("部署") + " " + Target
-        : Kind === "update"
-          ? t("更新") + " " + Target
-          : t("安装组件") + (Total ? " " + Index + "/" + Total : "");
-  const detail = transferring
-    ? size(task.Rate ?? 0) +
-      "/s" +
-      (task.Skipped ? "  " + t("已跳过") + " " + task.Skipped : "")
-    : Kind === "update"
-      ? t(
-          Stage === "install"
+  const name = title(x, msg);
+  function restore(repair?: string) {
+    close();
+    dismiss();
+    queries.setQueryData(["restore-deployment"], {
+      ...recovery,
+      blocks: x.Blocks ?? [],
+      error: x.Error,
+      repair,
+    });
+    navigate("docker");
+  }
+  async function cancel() {
+    setBusy(true);
+    try {
+      await call(
+        "files/cancel",
+        "POST",
+        { ID: x.ID, Waiting: !!x.Waiting },
+        true,
+      );
+    } catch (e) {
+      notify((e as Error).message, "red");
+      setBusy(false);
+    }
+  }
+  const unknown = x.Unconfirmed;
+  const status = x.Error
+    ? unknown
+      ? t("结果未确认")
+      : t("失败")
+    : x.Waiting
+      ? t("等待中")
+      : x.Canceling || busy
+        ? t("取消中")
+        : x.ID < 0
+          ? t("提交中")
+          : transfer(x)
+            ? x.Index + "%"
+            : t("运行中");
+  const stage =
+    x.Kind === "update"
+      ? msg(
+          x.Stage === "install"
             ? "正在更新并重启服务…"
-            : Stage === "verify"
+            : x.Stage === "verify"
               ? "校验 SHA-256"
               : "下载安装包",
         )
-      : Kind === "components"
+      : x.Kind === "components"
         ? msg(
             (
               {
@@ -229,136 +313,326 @@ export function TaskMenu({
                 shares: "文件管理",
                 storage: "存储管理",
                 update: "正在更新软件包索引",
+                verify: "验证安装",
               } as Record<string, string>
-            )[Stage] || "组件正在安装",
+            )[x.Stage] ||
+              x.Stage ||
+              "组件正在安装",
           )
-        : Kind === "docker"
-          ? msg(Stage || "部署中")
-          : Target;
-  function restore(repair?: string) {
-    open(false);
-    queries.setQueryData(["restore-deployment"], { ...recovery, repair });
-    navigate("docker");
-  }
+        : msg(x.Stage.replace(/^\w+ — /, ""));
   return (
-    <Popover
-      opened={opened}
-      onDismiss={() => open(false)}
-      width={320}
-      position="bottom-end"
-      shadow="md"
-    >
-      <Popover.Target>
-        <Button
-          className="top-control task-control"
-          size="compact-sm"
-          maw="min(48vw, 24rem)"
-          color={task.Error ? "red" : undefined}
-          variant="light"
-          aria-expanded={opened}
-          onClick={() => open(!opened)}
-          leftSection={task.Running ? <Loader size={13} /> : undefined}
-        >
-          {title}
-        </Button>
-      </Popover.Target>
-      <Popover.Dropdown mah="75dvh" style={{ overflowY: "auto" }}>
-        <Stack gap="xs" style={{ overflowWrap: "anywhere" }} role="status">
-          {transferring && task.Running && task.ID > 0 ? (
-            <>
-              <Group justify="space-between">
-                <b>{t(Kind === "move" ? "移动" : "复制")}</b>
-                <Text style={{ fontVariantNumeric: "tabular-nums" }}>
-                  {Index}%
-                </Text>
-              </Group>
-              <Progress aria-label={title} value={Index} size="sm" />
-            </>
+    <Stack gap="xs">
+      <Group justify="space-between" wrap="nowrap">
+        <Text fw={600} size="sm">
+          {name}
+        </Text>
+        <Group gap={4} wrap="nowrap">
+          {x.Waiting ? (
+            <Badge color="gray">{status}</Badge>
           ) : (
-            <b>{Kind === "permissions" ? t("统一权限") : title}</b>
-          )}
-          {Kind === "permissions" && (
-            <>
-              <Text size="sm">{Target}</Text>
-              {!task.Error && (
-                <Text size="sm">
-                  {locale === "en"
-                    ? Index.toLocaleString(locale) +
-                      (Index === 1 ? " item checked" : " items checked")
-                    : title + " 项"}
-                </Text>
-              )}
-            </>
-          )}
-          {(task.Error || Kind !== "permissions") && (
             <Text
               size="sm"
-              c={task.Error ? "red" : transferring ? "dimmed" : undefined}
+              c={x.Error ? "red" : "dimmed"}
+              style={{
+                whiteSpace: "nowrap",
+                fontVariantNumeric: "tabular-nums",
+              }}
             >
-              {task.Error ? msg(task.Error) : detail}
+              {status}
             </Text>
           )}
-          {transferring && task.Running && (
+          {x.Waiting && (
+            <ActionIcon
+              variant="subtle"
+              color="gray"
+              disabled={busy}
+              aria-label={t("移出队列") + " " + name + " " + x.Target}
+              onClick={cancel}
+            >
+              <IconX size={16} />
+            </ActionIcon>
+          )}
+        </Group>
+      </Group>
+      {x.Target && !name.includes(x.Target) && (
+        <Text size="sm" c="dimmed">
+          {x.Target}
+        </Text>
+      )}
+      {x.Kind === "permissions" && (
+        <Text size="sm">
+          {locale === "en"
+            ? x.Index.toLocaleString(locale) + " items checked"
+            : t("已检查") + " " + x.Index.toLocaleString(locale) + " 项"}
+        </Text>
+      )}
+      {x.Error ? (
+        <Text size="sm" c="red">
+          {msg(x.Error)}
+        </Text>
+      ) : (
+        !x.Waiting &&
+        x.ID > 0 &&
+        (transfer(x) ? (
+          <>
+            <Progress aria-label={name} value={x.Index} size="sm" />
+            <Text size="sm" c="dimmed">
+              {size(x.Rate ?? 0)}/s{" "}
+              {x.Skipped ? t("已跳过") + " " + x.Skipped : ""}
+            </Text>
             <Button
               color="red"
               variant="subtle"
-              disabled={!task.ID}
-              onClick={() =>
-                void call("files/cancel", "POST", { ID: task.ID }, true).catch(
-                  (e) => notify(e.message, "red"),
-                )
-              }
+              style={{ alignSelf: "start" }}
+              disabled={busy || x.Canceling}
+              onClick={cancel}
             >
               {t("取消任务")}
             </Button>
-          )}
-          {task.Error && (
+          </>
+        ) : (
+          stage && stage !== name && <Text size="sm">{stage}</Text>
+        ))
+      )}
+      {x.Error && (
+        <>
+          {recovery && x.Kind === "docker" && (
             <>
-              {Kind === "docker" && recovery?.Template === Target && (
-                <>
-                  {recovery.blocks.map((b) =>
-                    recovery.targets.some(
-                      (v) =>
-                        v.source.startsWith("UUID=") &&
-                        (b.path === v.path || b.path.startsWith(v.path + "/")),
-                    ) ? (
-                      <Button
-                        key={b.path}
-                        variant="default"
-                        onClick={() => restore(b.path)}
-                      >
-                        {t("统一权限")} {b.path}
-                      </Button>
-                    ) : null,
-                  )}
-                  <Button variant="default" onClick={() => restore()}>
-                    {t("返回部署表单")}
+              {x.Blocks?.map((b) =>
+                recovery.targets.some(
+                  (v) =>
+                    v.source.startsWith("UUID=") &&
+                    (b.path === v.path || b.path.startsWith(v.path + "/")),
+                ) ? (
+                  <Button
+                    variant="light"
+                    key={b.path}
+                    onClick={() => restore(b.path)}
+                  >
+                    {t("统一权限")} {b.path}
                   </Button>
-                </>
+                ) : null,
               )}
-              <Group justify="end">
-                <Button
-                  variant="default"
-                  onClick={() => {
-                    open(false);
-                    navigate("settings", "logs", "barenas");
-                  }}
-                >
-                  {t("查看日志")}
-                </Button>
-                <Button
-                  onClick={() => {
-                    dismiss(task.ID);
-                    open(false);
-                  }}
-                >
-                  {t("关闭")}
-                </Button>
-              </Group>
+              <Button variant="light" onClick={() => restore()}>
+                {t("返回部署表单")}
+              </Button>
             </>
           )}
-        </Stack>
-      </Popover.Dropdown>
-    </Popover>
+          {(x.Kind === "battery" || x.Kind === "ups") && (
+            <Button
+              variant="light"
+              onClick={() => {
+                close();
+                navigate("power", "ups");
+                void queries.invalidateQueries({
+                  queryKey: ["storage", "ups"],
+                });
+              }}
+            >
+              {t("重新检查")}
+            </Button>
+          )}
+          {(x.Kind === "volume" || x.Kind === "format") && (
+            <Button
+              variant="light"
+              onClick={() => {
+                close();
+                const plan = queries.getQueryData<{ pool?: unknown }>([
+                  "volume",
+                  x.ID,
+                ]);
+                const page = plan?.pool ? "merged" : "disks";
+                if (x.Kind === "volume" && plan)
+                  queries.setQueryData(["restore-volume", page], plan);
+                navigate("storage", page);
+                void queries.invalidateQueries({ queryKey: ["storage"] });
+              }}
+            >
+              {t("存储管理")}
+            </Button>
+          )}
+          <Group justify="end" gap="xs">
+            <Button
+              variant="default"
+              onClick={() => {
+                close();
+                navigate("settings", "logs", "barenas");
+              }}
+            >
+              {t("查看日志")}
+            </Button>
+            <Button variant="subtle" onClick={dismiss}>
+              {t("关闭")}
+            </Button>
+          </Group>
+        </>
+      )}
+    </Stack>
+  );
+}
+export function TaskMenu({
+  navigate,
+  route,
+}: {
+  navigate: Navigate;
+  route: string;
+}) {
+  const tasks = useTasks();
+  const { t, msg } = useLocale();
+  const [opened, open] = useState(false);
+  const [dismissed, dismiss] = useState<number[]>([]);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [, tick] = useState(0);
+  const now = Date.now();
+  const delay = (x: Task) =>
+    x.Delayed &&
+    x.Running &&
+    route ===
+      (x.Kind === "samba"
+        ? "shares/dirs"
+        : ["create", "delete", "update"].includes(x.Action ?? "")
+          ? "storage/merged"
+          : "storage/disks")
+      ? x.Started + 2000 - now
+      : 0;
+  const wait = Math.min(...tasks.map(delay).filter((n) => n > 0));
+  useEffect(() => {
+    if (!Number.isFinite(wait)) return;
+    const id = setTimeout(() => tick((n) => n + 1), wait);
+    return () => clearTimeout(id);
+  }, [wait]);
+  const active = tasks.filter((x) => x.Running && !x.Waiting && delay(x) <= 0);
+  const waiting = tasks.filter((x) => x.Waiting);
+  const failed = tasks.filter((x) => x.Error && !dismissed.includes(x.ID));
+  const list = [...active, ...waiting, ...failed];
+  const groups = [t("运行中"), t("等待中"), t("需处理")];
+  const sets = [active, waiting, failed];
+  const summary = sets
+    .map((a, i) => (a.length ? groups[i] + " " + a.length : ""))
+    .filter(Boolean)
+    .join("　");
+  const x = list[0];
+  useEffect(() => open(false), [route, !!x]);
+  useEffect(() => {
+    if (!opened) return;
+    const esc = (e: KeyboardEvent) => {
+      if (
+        e.key === "Escape" &&
+        !document.querySelector('[role="dialog"][aria-modal="true"]')
+      ) {
+        open(false);
+        trigger.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", esc, true);
+    return () => document.removeEventListener("keydown", esc, true);
+  }, [opened]);
+  if (!x) return null;
+  const single =
+    (x.Kind === "permissions" && !x.Error
+      ? t("已检查") + " " + x.Index.toLocaleString()
+      : title(x, msg)) +
+    (x.Waiting
+      ? " " + t("等待中")
+      : x.Canceling
+        ? " " + t("取消中")
+        : x.Error
+          ? " " + (x.Unconfirmed ? t("结果未确认") : t("失败"))
+          : transfer(x) && x.ID > 0
+            ? " " + x.Index + "%"
+            : "");
+  const label = list.length === 1 ? single : summary;
+  return (
+    <>
+      <VisuallyHidden role="status" aria-live="polite">
+        {list
+          .map(
+            (y) =>
+              (y.Kind === "components" ? t("安装组件") : title(y, msg)) +
+              " " +
+              msg(y.Error || y.Stage || (y.Waiting ? "等待中" : "运行中")),
+          )
+          .join(", ")}
+      </VisuallyHidden>
+      <Popover
+        opened={opened}
+        onDismiss={() => open(false)}
+        trapFocus
+        middlewares={{ flip: true, shift: { padding: 12 } }}
+        width="min(320px, calc(100vw - 24px))"
+        position="bottom-end"
+        shadow="md"
+      >
+        <Popover.Target>
+          <Button
+            ref={trigger}
+            className="top-control task-control"
+            size="compact-sm"
+            maw="min(48vw, 24rem)"
+            color={failed.length ? "red" : undefined}
+            variant="light"
+            aria-label={label}
+            aria-expanded={opened}
+            onClick={() => open(!opened)}
+            leftSection={active.length ? <Loader size={13} /> : undefined}
+          >
+            {list.length === 1 ? (
+              label
+            ) : (
+              <>
+                <Text component="span" visibleFrom="sm" inherit>
+                  {label}
+                </Text>
+                <Group
+                  component="span"
+                  hiddenFrom="sm"
+                  wrap="nowrap"
+                  gap={6}
+                  aria-hidden
+                >
+                  {[IconPlayerPlay, IconClock, IconAlertCircle].map(
+                    (Icon, i) =>
+                      sets[i].length > 0 ? (
+                        <Group component="span" key={i} gap={2} wrap="nowrap">
+                          <Icon size={14} />
+                          {sets[i].length}
+                        </Group>
+                      ) : null,
+                  )}
+                </Group>
+              </>
+            )}
+          </Button>
+        </Popover.Target>
+        <Popover.Dropdown>
+          <ScrollArea.Autosize
+            mah="min(75dvh, calc(100dvh - 110px))"
+            scrollbars="y"
+          >
+            <Stack gap="md" style={{ overflowWrap: "anywhere" }}>
+              <span
+                tabIndex={-1}
+                data-autofocus
+                style={{ position: "absolute" }}
+              />
+              {list.map((y, i) => (
+                <Stack gap="sm" key={y.ID}>
+                  {i > 0 && <Divider />}
+                  <TaskRow
+                    task={y}
+                    navigate={navigate}
+                    close={() => open(false)}
+                    dismiss={() => {
+                      dismiss((prev) => [...prev, y.ID]);
+                      queries.removeQueries({ queryKey: ["deployment", y.ID] });
+                    }}
+                  />
+                </Stack>
+              ))}
+            </Stack>
+          </ScrollArea.Autosize>
+        </Popover.Dropdown>
+      </Popover>
+    </>
   );
 }

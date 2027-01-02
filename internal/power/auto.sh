@@ -55,6 +55,10 @@ check() {
     done
 }
 main() {
+    if [ -d /run/barenas ]; then
+        exec 8</run/barenas
+        flock -n 8 || block 任务执行或等待中
+    fi
     exec 9>/run/barenas-storage.lock
     flock -n 9 || block 存储或服务操作中
     check

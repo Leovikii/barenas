@@ -1,4 +1,4 @@
-import { startTask, taskFailure } from "./Task";
+import { startTask, useTasks } from "./Task";
 import { AppModal, LoadingState, notify } from "./feedback";
 import type { ReactNode } from "react";
 import {
@@ -51,6 +51,7 @@ type Status = {
   Installed: Record<string, boolean>;
   Features: Record<string, string[]>;
   DockerSource: boolean;
+  DockerRepository?: string;
 };
 function strings(a: unknown): a is string[] {
   return Array.isArray(a) && a.every((x) => typeof x === "string");
@@ -80,7 +81,17 @@ function selection(s: Status, Features: string[]) {
   const Packages = [...new Set(Features.flatMap((f) => s.Features[f]))].filter(
     (p) => !s.Installed[p],
   );
-  return { Packages, DockerSource: s.DockerSource };
+  if (
+    !s.DockerSource &&
+    Packages.some((p) => s.Features.docker?.includes(p)) &&
+    !s.DockerRepository
+  )
+    throw Error("无法配置 Docker 软件源");
+  return {
+    Packages,
+    DockerSource: s.DockerSource,
+    DockerRepository: s.DockerRepository,
+  };
 }
 type Plan = ReturnType<typeof selection>;
 export function More({
@@ -138,7 +149,7 @@ function Packages({ plan }: { plan: Plan }) {
       ) &&
         !plan.DockerSource && (
           <Text size="sm" style={{ overflowWrap: "anywhere" }}>
-            https://download.docker.com/linux/debian (trixie stable)
+            {plan.DockerRepository} stable
             <br />
             /etc/apt/keyrings/barenas-docker.asc
             <br />
@@ -153,7 +164,7 @@ export function useAction(online: boolean) {
   const { t, msg } = useLocale();
   const [step, set] = useState<{
     summary?: ReactNode;
-    success?: string;
+    success?: string | false;
     confirmLabel?: string;
     plan?: Plan;
 
@@ -180,6 +191,7 @@ export function useAction(online: boolean) {
     summary?: ReactNode,
     feedback: string | boolean = true,
     confirmLabel?: string,
+    next?: "ups" | "samba" | "docker",
   ) {
     pending(true);
     report("");
@@ -192,9 +204,18 @@ export function useAction(online: boolean) {
         if (plan.Packages.length) {
           set({
             plan,
+            summary: next ? (
+              <Text>
+                {next === "ups"
+                  ? t("安装 NUT 并连接 UPS")
+                  : next === "docker"
+                    ? t("安装并启动 Docker")
+                    : t("安装并启动 Samba")}
+              </Text>
+            ) : undefined,
             run: async () => {
               try {
-                await call("components", "POST", plan, true);
+                await call("components", "POST", { ...plan, Next: next }, true);
               } finally {
                 await refreshStorage();
                 await queries.invalidateQueries({ queryKey: ["components"] });
@@ -210,7 +231,7 @@ export function useAction(online: boolean) {
           summary,
           confirmLabel,
           run: apply,
-          success: typeof feedback === "string" ? feedback : undefined,
+          success: feedback === true ? undefined : feedback,
         });
       else {
         await apply();
@@ -224,18 +245,16 @@ export function useAction(online: boolean) {
     if (!step || busy || !online) return;
     pending(step.plan ? "install" : true);
     report("");
-    if (step.plan) {
-      back();
-      startTask("components");
-    }
+    const failed = step.plan ? startTask("components") : undefined;
+    if (step.plan) back();
     try {
       await step.run();
       if (!step.plan) {
-        notify(step.success);
+        if (step.success !== false) notify(step.success);
         back();
       }
     } catch (e) {
-      if (step.plan) taskFailure(e);
+      if (failed) failed(e);
       else report((e as Error).message);
     } finally {
       pending(false);
@@ -322,7 +341,10 @@ export function Components({ online }: { online: boolean }) {
   const [failure, report] = useState("");
   const { run, modal, busy: submitting } = useAction(online);
 
-  const busy = submitting || !!s?.Installation?.Running;
+  const busy =
+    useTasks().some((x) => x.Running && x.Kind === "components") ||
+    submitting ||
+    !!s?.Installation?.Running;
   const features =
     s?.Groups.filter(
       (g) =>

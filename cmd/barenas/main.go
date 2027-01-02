@@ -57,6 +57,7 @@ func main() {
 	case len(os.Args) == 2 && (os.Args[1] == "status" || os.Args[1] == "reset-admin"):
 		err = control(ctx, socket, os.Args[1])
 	case len(os.Args) == 2 && os.Args[1] == "serve":
+		log.SetFlags(0)
 		if os.Geteuid() == 0 {
 			log.Fatal(local("请使用普通服务账号运行", "Run as an unprivileged service user."))
 		}

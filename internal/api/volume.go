@@ -95,15 +95,53 @@ func (s *Server) volume(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !previewing {
-		defer s.notifyStorage()
-	}
 	var result storage.Result
-	if !helper(w, r, map[string]any{"operation": op}, &result, 235*time.Second) {
+	var j *job
+	if !previewing {
+		j = s.admit(w, "", "", op.Volume.Action, "data", "mounts", "docker", "shares", "power")
+		if j == nil {
+			return
+		}
+	}
+	async := false
+	_, reason := contact(r, map[string]any{"operation": op}, 235*time.Second, nil, func(d *json.Decoder) error {
+		if err := d.Decode(&result); err != nil {
+			return err
+		}
+		if !result.Accepted || previewing {
+			return nil
+		}
+		s.mu.Lock()
+		j.hidden = false
+		j.Kind = "volume"
+		j.Delayed = true
+		j.Target = op.Volume.Target
+		j.Started = time.Now().UnixMilli()
+		if op.Volume.Action == "format" {
+			j.Kind = "format"
+			j.Delayed = false
+			j.Target = op.Volume.Name
+		}
+		s.changedTasks()
+		s.mu.Unlock()
+		async = accepted(w, r, j)
+		result = storage.Result{}
+		return d.Decode(&result)
+	})
+	if reason != "" {
+		result.Error = reason
+	}
+	if !previewing {
+		s.notifyStorage()
+		s.finish(j, result.Error)
+		log.Printf("存储操作 %s 成功=%t", op.Volume.Action, result.Error == "")
+	}
+	if async {
 		return
 	}
-	if !previewing {
-		log.Printf("存储操作 %s 成功=%t", op.Volume.Action, result.Error == "")
+	if reason != "" {
+		fail(w, 503, reason)
+		return
 	}
 	if result.Error != "" {
 		send(w, 409, result)

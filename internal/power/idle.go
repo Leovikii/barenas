@@ -118,7 +118,7 @@ func Handle(ctx context.Context, r Request) State {
 }
 func (s *State) handle(ctx context.Context, r Request) error {
 	if r.Action != "list" {
-		lock, e := storage.Lock()
+		lock, e := storage.Shared("power", nil)
 		if e != nil {
 			return e
 		}

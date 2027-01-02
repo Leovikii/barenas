@@ -3,10 +3,13 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"regexp"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -37,7 +40,13 @@ func Devices(ctx context.Context) ([]Device, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	// Do not fall back to blkid probes on a page refresh.
-	out, err := exec.CommandContext(ctx, "/usr/bin/lsblk", "--json", "--bytes", "--list", "--properties-by", "udev", "--output", "NAME,TYPE,PKNAME,MODEL,TRAN,SIZE,RO,FSTYPE,UUID,WWN,PTTYPE,PARTLABEL,PARTUUID,LABEL,DISK-SEQ,MOUNTPOINTS").Output()
+	cmd := exec.CommandContext(ctx, "/usr/bin/lsblk", "--json", "--bytes", "--list", "--properties-by", "udev", "--output", "NAME,TYPE,PKNAME,MODEL,TRAN,SIZE,RO,FSTYPE,UUID,WWN,PTTYPE,PARTLABEL,PARTUUID,LABEL,DISK-SEQ,MOUNTPOINTS")
+	cmd.Env = []string{"LC_ALL=C"}
+	out, err := cmd.Output()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && strings.Contains(string(exit.Stderr), "--properties-by") {
+		return cachedDevices(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -82,4 +91,61 @@ func Inventory(ctx context.Context) ([]Device, error) {
 		devices[i].CanFormat = reason == ""
 	}
 	return devices, nil
+}
+
+// Older util-linux lacks --properties-by. Request only sysfs and mount
+// columns, then read the udev database instead of probing sleeping disks.
+func cachedDevices(ctx context.Context) ([]Device, error) {
+	out, err := exec.CommandContext(ctx, "/usr/bin/lsblk", "--json", "--bytes", "--list", "--output", "NAME,TYPE,PKNAME,TRAN,SIZE,RO,MOUNTPOINTS").Output()
+	if err != nil {
+		return nil, err
+	}
+	devices, err := parseDevices(out)
+	if err != nil {
+		return nil, err
+	}
+	for i := range devices {
+		d := &devices[i]
+		if !diskName.MatchString(d.Name) {
+			continue
+		}
+		dir := "/sys/class/block/" + d.Name + "/"
+		number, err := os.ReadFile(dir + "dev")
+		if err != nil {
+			return nil, err
+		}
+		db, err := os.ReadFile("/run/udev/data/b" + strings.TrimSpace(string(number)))
+		if err != nil && !os.IsNotExist(err) {
+			return nil, err
+		}
+		d.udev(string(db))
+		if d.Type == "disk" {
+			seq, _ := os.ReadFile(dir + "diskseq")
+			d.Seq, _ = strconv.ParseUint(strings.TrimSpace(string(seq)), 10, 64)
+		}
+	}
+	return devices, nil
+}
+func (d *Device) udev(db string) {
+	for line := range strings.SplitSeq(db, "\n") {
+		k, v, _ := strings.Cut(line, "=")
+		switch k {
+		case "E:ID_FS_TYPE":
+			d.FileSystem = v
+		case "E:ID_FS_UUID":
+			d.UUID = v
+		case "E:ID_MODEL":
+			d.Model = strings.ReplaceAll(v, "_", " ")
+		case "E:ID_WWN":
+			d.WWN = v
+		case "E:ID_PART_TABLE_TYPE":
+			d.PartitionTable = v
+		case "E:ID_PART_ENTRY_UUID":
+			d.PartUUID = v
+		case "E:ID_PART_ENTRY_NAME":
+			d.PartLabel = v
+		case "E:ID_FS_LABEL":
+			d.Label = v
+		}
+	}
 }

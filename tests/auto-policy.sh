@@ -4,7 +4,7 @@ set -eu
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 sed -e "s|^dir=.*|dir=$work|" -e "s|^rtc=.*|rtc=$work/rtc|" \
-    -e "s|/run/barenas-storage.lock|$work/lock|" -e "s|/sys/block|$work/block|g" \
+    -e "s|/run/barenas-storage.lock|$work/lock|" -e "s|/run/barenas|$work/queue|g" -e "s|/sys/block|$work/block|g" \
     -e "s|/usr/bin/|$work/|g" -e "s|/etc/killpower|$work/kill|" \
     -e 's/systemctl poweroff/record_action/' -e 's/systemctl is-active/nut_active/' -e '/^main$/d' internal/power/auto.sh > "$work/script"
 ! grep -q 'systemctl\|/sys/\|/run/' "$work/script" || exit 1
@@ -29,6 +29,13 @@ ps(){ echo "${PROC:-sleep}"; }
 ss(){ echo ""; }
 record_action(){ echo ok >"$work/record"; }
 : >"$rtc"
+mkdir "$work/queue"
+(
+    exec 7<"$work/queue"
+    flock -s 7
+    (main)
+    grep -q 任务 "$work/reason"
+)
 (main) >"$work/log"
 (main) >>"$work/log"
 test "$(grep -cx "idle: waiting 5m" "$work/log")" = 1

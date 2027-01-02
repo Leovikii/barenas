@@ -346,10 +346,11 @@ func TestDockerProgress(t *testing.T) {
 		reader, writer := io.Pipe()
 		var state docker.State
 		done := make(chan error, 1)
-		if !s.beginTask(w, "docker", "demo") || s.beginTask(httptest.NewRecorder(), "permissions", "/srv/data") {
+		j := s.admit(w, "docker", "demo", "")
+		if j == nil || s.admit(httptest.NewRecorder(), "permissions", "/srv/data", "") != nil {
 			t.Fatal("task exclusion")
 		}
-		go func() { done <- s.readDocker(json.NewDecoder(reader), &state) }()
+		go func() { done <- s.readDocker(json.NewDecoder(reader), &state, j) }()
 		io.WriteString(writer, `{"Stage":"demo — 部署中"}`)
 		synctest.Wait()
 		go s.stream(w, r)
@@ -361,12 +362,12 @@ func TestDockerProgress(t *testing.T) {
 		if err := <-done; err != nil || state.Error != "failed" {
 			t.Fatal(err, state.Error)
 		}
-		s.finishTask(state.Error, nil)
+		s.finish(j, state.Error)
 		synctest.Wait()
 		if !strings.Contains(w.Body.String(), "\"Error\":\"failed\"") || strings.Contains(w.Body.String(), "SECRET") {
 			t.Fatal("missing reset or leaked config")
 		}
-		if s.readDocker(json.NewDecoder(strings.NewReader(`{"Stage":"demo"}`)), &state) == nil {
+		if s.readDocker(json.NewDecoder(strings.NewReader(`{"Stage":"demo"}`)), &state, j) == nil {
 			t.Fatal("missing result must fail")
 		}
 		s.mu.Lock()
@@ -523,15 +524,17 @@ func TestPasswordAndReset(t *testing.T) {
 func TestPermissionTask(t *testing.T) {
 	s := &Server{changed: make(chan struct{})}
 	w := httptest.NewRecorder()
-	if !s.beginTask(w, "permissions", "/srv/data/private") {
+	j := s.admit(w, "permissions", "/srv/data/private", "")
+	if j == nil {
 		t.Fatal("start")
 	}
 	p := storage.Progress{Processed: 12, Changed: 3, Skipped: 2, Partial: 1, Reasons: map[string]int{"access": 1, "partial": 1}}
-	s.finishTask("", &p)
-	if s.task.Running || s.task.Index != 12 || s.task.Changed != 3 || s.task.Skipped != 2 || s.task.Partial != 1 {
-		t.Fatal(s.task)
+	s.finishPermissions(j, p)
+	if j.Running || j.Index != 12 || j.Changed != 3 || j.Skipped != 2 || j.Partial != 1 {
+		t.Fatal(j)
 	}
-	if !s.beginTask(w, "permissions", "/srv/data") || s.task.Index+s.task.Changed+s.task.Skipped+s.task.Partial != 0 {
+	j = s.admit(w, "permissions", "/srv/data", "")
+	if j == nil || j.Index+j.Changed+j.Skipped+j.Partial != 0 {
 		t.Fatal("stale counts")
 	}
 	var buf strings.Builder

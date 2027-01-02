@@ -21,10 +21,12 @@ fetch() {
     curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 180 -o "$2" -- "$1"
 }
 
-. /etc/os-release
-if [ "$(id -u):$ID:$VERSION_ID" != 0:debian:13 ] || [ ! -d /run/systemd/system ]; then
-    fail '需要 Debian 13、systemd 和 root 权限' 'Requires Debian 13, systemd and root'
+if [ "$(id -u)" != 0 ] || [ ! -d /run/systemd/system ]; then
+    fail '需要 systemd 和 root 权限' 'Requires systemd and root'
 fi
+for tool in apt-get dpkg dpkg-query dpkg-deb systemctl; do
+    command -v "$tool" >/dev/null || fail "缺少 $tool" "Missing $tool"
+done
 
 installed=$(dpkg-query -W -f='${db:Status-Status} ${Version}' barenas 2>/dev/null || :)
 case $installed in
@@ -143,6 +145,7 @@ if [ -n "$version" ]; then
 fi
 chmod 755 "$dir"
 chmod 644 "$pkg"
+apt-get -s --no-remove install "$pkg" >/dev/null || fail '依赖不可用' 'Dependencies unavailable'
 apt-get --no-remove install "$pkg"
 say "${green}安装完成$reset" "${green}Installation complete$reset"
 if ! barenas status; then

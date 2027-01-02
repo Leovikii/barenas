@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+
 	"strings"
 	"sync"
 	"syscall"
@@ -26,29 +27,31 @@ import (
 const Address = "[::]:80"
 
 type Server struct {
-	updates         updateCache
-	updateRevision  uint64
-	dir             string
-	files           fs.FS
-	mu              sync.Mutex
-	passwordMu      sync.Mutex
-	followers       chan struct{}
-	shuttingDown    <-chan struct{}
-	sampleMu        sync.Mutex
-	sampler         monitor.Sampler
-	viewers         int
-	timer           *time.Timer
-	sampled         time.Time
-	sample          []byte
-	changed         chan struct{}
-	auth            auth
-	healthCache     map[string]storage.Health
-	plans           map[string]preview
-	storageRevision uint64
-	task            taskState
-	cancelTransfer  context.CancelFunc
-	capacity        []monitor.Volume
-	installation    native.Installation
+	updates              updateCache
+	updateRevision       uint64
+	dir                  string
+	files                fs.FS
+	mu                   sync.Mutex
+	passwordMu           sync.Mutex
+	followers            chan struct{}
+	shuttingDown         <-chan struct{}
+	sampleMu             sync.Mutex
+	sampler              monitor.Sampler
+	viewers              int
+	timer                *time.Timer
+	sampled              time.Time
+	sample               []byte
+	changed              chan struct{}
+	auth                 auth
+	healthCache          map[string]storage.Health
+	plans                map[string]preview
+	storageRevision      uint64
+	jobs                 []*job
+	completed            []taskState
+	guard                *os.File
+	serial, taskRevision int64
+	capacity             []monitor.Volume
+	installation         native.Installation
 
 	services      func() monitor.Services
 	servicesUntil time.Time
@@ -102,6 +105,13 @@ func (s *Server) Run(ctx context.Context, socket string) error {
 		return fmt.Errorf("WebUI 监听 %s 失败: %w", Address, err)
 	}
 	defer tcp.Close()
+	s.guard, err = os.Open(filepath.Dir(socket))
+	if err != nil {
+		return err
+	}
+	defer s.guard.Close()
+	s.serial = time.Now().UnixMicro()
+	s.taskRevision = s.serial
 	s.shuttingDown = ctx.Done()
 	local := server(s.localHandler())
 	web := server(s.handler())
@@ -366,15 +376,16 @@ func (s *Server) handler() http.Handler {
 				return
 			}
 		}
-		switch r.Method + " " + strings.TrimPrefix(r.URL.Path, prefix) {
-		case "POST /timezone", "POST /system/power", "POST /storage", "POST /storage/apply", "POST /storage/preview", "POST /power", "POST /shares", "POST /ups", "POST /docker":
-			s.mu.Lock()
-			busy := s.task.Running
-			s.mu.Unlock()
-			if busy {
-				fail(w, 409, "已有任务正在执行")
+		if r.Method == "POST" && (r.URL.Path == prefix+"/system/power" || r.URL.Path == prefix+"/timezone") {
+			resources := []string{"*"}
+			if r.URL.Path == prefix+"/timezone" {
+				resources = []string{"power", "zone"}
+			}
+			j := s.admit(w, "", "", "", resources...)
+			if j == nil {
 				return
 			}
+			defer s.finish(j, "")
 		}
 		api.ServeHTTP(w, r)
 	})
@@ -386,27 +397,45 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	defer s.overview(-1)
 	var last time.Time
 	var storageRev, updateRev uint64
-	var previous taskState
+	var previous taskList
+	var trackingUpdate bool
 	first := true
 	for {
 		s.mu.Lock()
 		b, at, signal := s.sample, s.sampled, s.changed
 		nextUpdate := s.updateRevision
 		nextStorage := s.storageRevision
-		next := s.task
+		next := previous
+		changed := first || s.taskRevision != previous.Version
+		if changed || trackingUpdate {
+			next = s.snapshotLocked()
+		}
 		valid := s.auth.Sessions[key(r)].After(time.Now())
 		s.mu.Unlock()
 		if !valid {
 			return
 		}
 		rc.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		if next.Kind == "update" && next.Running {
-			var result update.Result
-			if config.Read(update.ResultPath, &result) == nil && result.Version == next.Target && result.Stage != "" {
-				next.Stage = result.Stage
+		trackingUpdate = false
+		for i, t := range next.Tasks {
+			if t.Kind == "update" && t.Running {
+				trackingUpdate = true
+				var result update.Result
+				if config.Read(update.ResultPath, &result) == nil && result.Version == t.Target && result.Stage != "" {
+					next.Tasks[i].Stage = result.Stage
+					if !changed && previous.Tasks[i].Stage != result.Stage {
+						changed = true
+					}
+				}
 			}
 		}
-		if first || previous != next {
+		if nextStorage != storageRev {
+			if _, e := fmt.Fprintf(w, "event: storage.updated\ndata: {\"revision\":%d}\n\n", nextStorage); e != nil {
+				return
+			}
+			storageRev = nextStorage
+		}
+		if changed {
 			previous = next
 			data, err := json.Marshal(next)
 			if err != nil {
@@ -427,12 +456,6 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			updateRev = nextUpdate
-		}
-		if nextStorage != storageRev {
-			if _, e := fmt.Fprintf(w, "event: storage.updated\ndata: {\"revision\":%d}\n\n", nextStorage); e != nil {
-				return
-			}
-			storageRev = nextStorage
 		}
 		if !last.Equal(at) {
 			if _, e := fmt.Fprintf(w, "event: overview.updated\ndata: %s\n\n", b); e != nil {

@@ -20,7 +20,7 @@ func TestFileBounds(t *testing.T) {
 	}
 	a := Folder{Target{"/srv/a", "UUID=x"}, "private"}
 	b := Folder{a.Target, "dest"}
-	r := Files{"move", a, b, []string{"secret"}, false}
+	r := Files{nil, "move", a, b, []string{"secret"}, false}
 	if !r.Valid() {
 		t.Fatal(r)
 	}

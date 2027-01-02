@@ -36,6 +36,14 @@ function systemLanguage(): Locale {
 
 // Only BareNAS messages reach this lookup. Keep paths, identifiers and native output intact.
 function english(value: string): string {
+  if (value.startsWith("服务状态未达到预期："))
+    return english("服务状态未达到预期") + " " + value.split("：")[1];
+  if (value.startsWith("组件已安装，后续操作未完成："))
+    return (
+      english("组件已安装，后续操作未完成") +
+      " — " +
+      english(value.split("：").slice(1).join("："))
+    );
   if (
     value.includes("。") &&
     !Object.hasOwn(en, value) &&

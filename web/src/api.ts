@@ -58,7 +58,7 @@ export async function call(
     path === "storage/permissions"
       ? 86500000
       : (path === "components" || path === "update/apply") && method === "POST"
-        ? 635000
+        ? 880000
         : path.startsWith("docker") && method === "POST"
           ? 330000
           : path.startsWith("storage") ||
@@ -73,6 +73,7 @@ export async function call(
     method,
     headers: {
       "Content-Type": "application/json",
+      ...(method === "POST" ? { Prefer: "respond-async" } : {}),
       ...(active ? { "X-BareNAS-Active": "1" } : {}),
     },
     body: JSON.stringify(body),

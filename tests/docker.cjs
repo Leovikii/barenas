@@ -141,6 +141,7 @@ async function main() {
         const dialog = page.locator(".mantine-Modal-content");
         await fillLogin();
         await click("确认部署");
+        await page.locator(".task-control").click();
         await click("返回部署表单");
         await dialog.getByText(/Anime.*2755/).waitFor();
         await dialog

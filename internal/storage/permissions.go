@@ -35,7 +35,11 @@ func (r Permissions) Apply(ctx context.Context, report func(Progress)) error {
 	if !r.Valid() || !native.UsersGroup() {
 		return errors.New("请检查子目录和 users 组")
 	}
-	lock, err := Lock()
+	keys, err := Resources(r.Target)
+	if err != nil {
+		return err
+	}
+	lock, err := Shared("permissions", keys)
 	if err != nil {
 		return err
 	}

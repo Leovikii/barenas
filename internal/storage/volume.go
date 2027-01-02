@@ -30,6 +30,7 @@ type Operation struct {
 	Revision string
 }
 type Result struct {
+	Accepted bool     `json:"accepted,omitempty"`
 	Layout   []Device `json:"layout,omitempty"`
 	Blocks   []Block  `json:"blocks,omitempty"`
 	Revision string   `json:"revision,omitempty"`
@@ -200,19 +201,19 @@ func lockFile(path string) (*os.File, error) {
 	return lock, nil
 }
 
-func Execute(ctx context.Context, op Operation) Result {
+func Execute(ctx context.Context, op Operation, accept func() error) Result {
 	lock, err := Lock()
 	if err != nil {
 		return Result{Error: err.Error()}
 	}
 	defer lock.Close()
-	result, err := operate(ctx, op)
+	result, err := operate(ctx, op, accept)
 	if err != nil {
 		return Result{Error: err.Error()}
 	}
 	return result
 }
-func operate(ctx context.Context, op Operation) (Result, error) {
+func operate(ctx context.Context, op Operation, accept func() error) (Result, error) {
 	v := op.Volume
 	if v.Action == "format" && v.Pool != nil {
 		return Result{}, unsafeDisk
@@ -295,6 +296,9 @@ func operate(ctx context.Context, op Operation) (Result, error) {
 		}
 	}
 	if v.Action != "format" {
+		if err := accept(); err != nil {
+			return Result{}, unsafeDisk
+		}
 		return Result{}, changeMount(ctx, string(before), after, v)
 	}
 	layout := d.layout(devices)
@@ -318,6 +322,9 @@ func operate(ctx context.Context, op Operation) (Result, error) {
 	}
 	if op.Revision != revision {
 		return Result{}, errors.New("确认无效或配置已变化，请重新预览")
+	}
+	if err := accept(); err != nil {
+		return Result{}, unsafeDisk
 	}
 	return Result{}, initialize(ctx, d, paths, v)
 }

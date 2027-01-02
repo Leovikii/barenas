@@ -178,3 +178,10 @@ func (p project) validate(ctx context.Context, targets []storage.Target, own *It
 	}
 	return paths, nil
 }
+func (r Request) MountResources() ([]string, error) {
+	keys, err := storage.Resources(storage.Target{Path: r.Disk}, storage.Target{Path: r.Cache})
+	if err != nil {
+		return nil, badPath
+	}
+	return keys, nil
+}

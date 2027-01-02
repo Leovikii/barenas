@@ -13,7 +13,7 @@ async function main() {
     page.setDefaultTimeout(45000);
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).click();
-    async function install() {
+    async function install(noDevice = false) {
       const done = page.waitForResponse(
         (r) =>
           r.request().method() === "POST" && r.url().endsWith("/components"),
@@ -21,6 +21,14 @@ async function main() {
       );
       await click("确认安装");
       const result = await done;
+      if (noDevice) {
+        assert.equal(result.status(), 409);
+        assert.match(
+          (await result.json()).error,
+          /组件已安装，后续操作未完成：请连接一台支持 USB HID 的 UPS/,
+        );
+        return;
+      }
       assert(result.ok(), await result.text());
     }
     async function apply(label = "确认") {
@@ -163,7 +171,8 @@ async function main() {
     await click("电源管理");
     if (create) {
       await click("连接 USB UPS");
-      await install();
+      await page.getByText("安装 NUT 并连接 UPS").waitFor();
+      await install(true);
       await page
         .getByRole("dialog")
         .waitFor({ state: "hidden", timeout: 235000 });

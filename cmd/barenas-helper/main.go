@@ -20,6 +20,7 @@ import (
 )
 
 func main() {
+	log.SetFlags(0)
 	if len(os.Args) == 3 && os.Args[1] == "self-update" {
 		ctx, cancel := context.WithTimeout(context.Background(), 590*time.Second)
 		defer cancel()
@@ -106,7 +107,11 @@ func main() {
 	} else if request.Power != nil {
 		result = power.Handle(ctx, *request.Power)
 	} else if request.UPS != nil {
-		result = ups.Handle(ctx, *request.UPS)
+		result = ups.Handle(ctx, *request.UPS, func(stage string) {
+			if json.NewEncoder(os.Stdout).Encode(ups.State{Stage: stage}) != nil {
+				log.Print("UPS progress unavailable")
+			}
+		})
 	} else if request.Docker != nil {
 		result = docker.Handle(ctx, *request.Docker, func(stage string) {
 			if json.NewEncoder(os.Stdout).Encode(map[string]string{"Stage": stage}) != nil {
@@ -159,7 +164,7 @@ func main() {
 		}
 		result = last
 	} else if request.Operation != nil {
-		result = storage.Execute(ctx, *request.Operation)
+		result = storage.Execute(ctx, *request.Operation, func() error { return json.NewEncoder(os.Stdout).Encode(storage.Result{Accepted: true}) })
 	} else {
 		result = storage.Inspect(ctx, request.Check)
 	}

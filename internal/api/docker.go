@@ -5,6 +5,7 @@ import (
 	"barenas/internal/docker"
 	"barenas/internal/maintenance"
 	"barenas/internal/storage"
+	"context"
 	"encoding/json"
 	"net/http"
 	"time"
@@ -36,24 +37,82 @@ func (s *Server) docker(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "预设无效")
 		return
 	}
-	if deploy && !s.beginTask(w, "docker", req.Template) {
-		return
+	var j *job
+	async := false
+	if deploy {
+		keys, err := req.MountResources()
+		if err != nil {
+			fail(w, 409, err.Error())
+			return
+		}
+		req.Resources = keys
+		resources := append([]string{"docker", "zone"}, keys...)
+		// Existing Compose may also bind the previous volume.
+		if req.Action == "redeploy" {
+			resources = append(resources, "data")
+		}
+		j = s.admit(w, "docker", req.Template, req.Action, resources...)
+		if j == nil {
+			return
+		}
+		async = accepted(w, r, j)
+		if req.Credentials != nil {
+			timer := time.AfterFunc(5*time.Minute, func() {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				if j.Waiting {
+					s.finishLocked(j, "部署凭据已过期，请重新确认")
+					j.ready <- false
+				}
+			})
+			defer timer.Stop()
+		}
+		if !<-j.ready {
+			req.Credentials = nil
+			if !async && j.Error != "" {
+				fail(w, 409, j.Error)
+			} else if !async {
+				w.WriteHeader(204)
+			}
+			return
+		}
+		r = r.WithContext(context.WithoutCancel(r.Context()))
+	} else if r.Method == "POST" {
+		req.Resources = nil
+		j = s.admit(w, "docker-service", "Docker", req.Action, "docker")
+		if j == nil {
+			return
+		}
+	}
+	if j != nil && !deploy {
+		async = accepted(w, r, j)
+		r = r.WithContext(context.WithoutCancel(r.Context()))
 	}
 	start := time.Now()
 	var state docker.State
-	if !exchange(w, r, map[string]any{"docker": req}, 315*time.Second, func(d *json.Decoder) error {
-		return s.readDocker(d, &state)
-	}) {
-		if deploy {
-			s.finishTask("操作结果未知，请刷新后检查", nil)
+	code, reason := contact(r, map[string]any{"docker": req}, 315*time.Second, nil, func(d *json.Decoder) error {
+		return s.readDocker(d, &state, j)
+	})
+	if code != 0 {
+		if !async {
+			fail(w, code, reason)
+		}
+		if j != nil {
+			s.finish(j, reason)
 		}
 		return
 	}
 	if r.Method == "POST" {
-		if deploy {
-			s.finishTask(state.Error, nil)
+		if j != nil {
+			s.mu.Lock()
+			j.Blocks = state.Blocks
+			s.finishLocked(j, state.Error)
+			s.mu.Unlock()
 		}
 		maintenance.Audit("docker", req.Action, start, state.Error)
+	}
+	if async {
+		return
 	}
 	if state.Error != "" {
 		send(w, 409, storage.Result{Error: state.Error, Blocks: state.Blocks})
@@ -62,7 +121,7 @@ func (s *Server) docker(w http.ResponseWriter, r *http.Request) {
 	send(w, 200, state)
 }
 
-func (s *Server) readDocker(d *json.Decoder, state *docker.State) error {
+func (s *Server) readDocker(d *json.Decoder, state *docker.State, j *job) error {
 	for {
 		var frame docker.State
 		if err := d.Decode(&frame); err != nil {
@@ -73,9 +132,8 @@ func (s *Server) readDocker(d *json.Decoder, state *docker.State) error {
 			return nil
 		}
 
-		s.mu.Lock()
-		s.task.Stage = frame.Stage
-		s.notify()
-		s.mu.Unlock()
+		if j != nil {
+			s.stage(j, frame.Stage)
+		}
 	}
 }

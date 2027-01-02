@@ -1,3 +1,4 @@
+import { useTasks } from "./Task";
 import { PresetNumber, limits } from "./PresetNumber";
 import { IconShield, IconBattery, IconVolume } from "@tabler/icons-react";
 import { CardGrid, LoadingState } from "./feedback";
@@ -66,6 +67,7 @@ export default function UPS({ online }: { online: boolean }) {
     data: s,
     error,
     refetch,
+    isFetching,
   } = useQuery({ queryKey: ["storage", "ups"], queryFn: read, staleTime: 0 });
 
   const review = useAction(online);
@@ -83,7 +85,8 @@ export default function UPS({ online }: { online: boolean }) {
         key={s.Device}
         s={s}
         review={review}
-        online={online}
+        online={online && !error}
+        checking={isFetching}
         message={message}
         report={report}
         reload={() => refetch()}
@@ -93,6 +96,7 @@ export default function UPS({ online }: { online: boolean }) {
 }
 function Settings({
   s,
+  checking,
   review,
   online,
   message,
@@ -100,6 +104,7 @@ function Settings({
   reload,
 }: {
   s: State;
+  checking: boolean;
   review: ReturnType<typeof useAction>;
   online: boolean;
   message: string;
@@ -129,7 +134,20 @@ function Settings({
       s.Values[k === "Charge" ? "battery.charge" : "battery.runtime"] ?? "",
     );
 
-  const disabled = !online || review.busy;
+  const all = useTasks();
+  const task = all.find(
+    (x) =>
+      x.Running &&
+      (x.Kind === "battery" ||
+        x.Kind === "ups" ||
+        (x.Kind === "components" && x.Action === "ups")),
+  );
+  const uncertain = all.findLast((x) => x.Kind === "battery")?.Unconfirmed;
+  const testing =
+    task?.Kind === "battery" ||
+    /in progress/i.test(s.Values["ups.test.result"] ?? "") ||
+    s.Values["ups.status"]?.split(" ").includes("CAL");
+  const disabled = !online || review.busy || !!task || testing;
   const v = s.Values,
     status = v["ups.status"]?.split(" ") ?? [];
   const beeper = v["ups.beeper.status"];
@@ -156,7 +174,8 @@ function Settings({
   };
   function command(k: Control) {
     return (
-      s.Commands?.includes(k) && (
+      (s.Commands?.includes(k) ||
+        (testing && k === "test.battery.start.quick")) && (
         <Button
           variant="subtle"
           leftSection={
@@ -166,7 +185,12 @@ function Settings({
               <IconBattery size={15} />
             )
           }
-          disabled={disabled}
+          disabled={
+            disabled ||
+            (k === "test.battery.start.quick" &&
+              !!uncertain &&
+              (checking || !s.Values["ups.test.result"]))
+          }
           onClick={() => open(k)}
         >
           {msg(controls[k])}
@@ -189,8 +213,8 @@ function Settings({
       await review.run(
         s.Installed ? [] : ["nut"],
         async () => {
-          await call("ups", "POST", body, true);
-          await reload();
+          const result = await call("ups", "POST", body, true);
+          if (!result?.ID) await reload();
           if (Action === "apply" || Action === "disable") reset();
         },
         async () => {
@@ -199,8 +223,9 @@ function Settings({
         Action === "test.battery.start.quick"
           ? t("将短暂切换至电池供电执行快速自检")
           : undefined,
-        true,
+        Action !== "setup" && Action !== "test.battery.start.quick",
         t("开始自检"),
+        Action === "setup" ? "ups" : undefined,
       );
     } catch (e) {
       report((e as Error).message);
@@ -301,8 +326,22 @@ function Settings({
           <Group justify="space-between" gap="xs">
             <Group gap="xs">
               {t("自检结果")}
-              <Badge color={result?.[1] ?? "gray"}>
-                {result ? msg(result[0]) : test}
+              <Badge
+                color={
+                  testing
+                    ? "blue"
+                    : uncertain
+                      ? "yellow"
+                      : (result?.[1] ?? "gray")
+                }
+              >
+                {testing
+                  ? t("自检中")
+                  : uncertain
+                    ? t("结果未确认")
+                    : result
+                      ? msg(result[0])
+                      : test}
               </Badge>
             </Group>
             {command("test.battery.start.quick")}
@@ -316,7 +355,13 @@ function Settings({
                 {t("断电保护")}
               </b>
               <Badge color={s.Monitor ? "green" : "gray"}>
-                {s.Monitor ? t("监控中") : t("监控未就绪")}
+                {task && task.Kind !== "battery"
+                  ? task.Action === "restore"
+                    ? t("正在恢复监控")
+                    : t("连接中")
+                  : s.Monitor
+                    ? t("监控中")
+                    : t("监控未就绪")}
               </Badge>
             </div>
             {(!s.Device || !s.Monitor) && (

@@ -71,7 +71,8 @@ func initial(files, device map[string]string, password string) (map[string]strin
 		"upsmon.conf": files["upsmon.conf"] + "\nMONITOR nas@localhost 1 localmonitor " + password + " primary\n",
 	}, nil
 }
-func setup(ctx context.Context) error {
+func setup(ctx context.Context, progress func(string)) error {
+	progress("识别 USB 设备")
 	before := map[string]string{}
 	names := []string{"upsd.users", "upsmon.conf", "ups.conf", "nut.conf"}
 	for _, name := range append(names, "upsd.conf") {
@@ -95,6 +96,7 @@ func setup(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
+	progress("配置访问权限")
 	if e := prepareUSB(ctx, strings.ToLower(driver["vendorid"]), strings.ToLower(driver["productid"])); e != nil {
 		return e
 	}
@@ -141,7 +143,10 @@ func setup(ctx context.Context) error {
 		}
 		done = append(done, name)
 	}
-	if ctl("restart", "nut-driver-enumerator.service") && ctl("enable", "nut.target") && ctl("restart", "nut.target") {
+	progress("启动驱动")
+	// Enumeration can start the driver. Restart only the services that read the new configuration.
+	if ctl("restart", "nut-driver-enumerator.service") && ctl("enable", "--now", "nut.target") && ctl("restart", "nut-server.service", "nut-monitor.service") {
+		progress("等待设备响应")
 		for i := 0; i < 10 && ctx.Err() == nil; i++ {
 			if query(ctx, "nas@127.0.0.1", "ups.status") != "" && ctl("is-active", "--quiet", "nut-monitor.service") {
 				success = true

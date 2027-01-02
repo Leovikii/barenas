@@ -1,6 +1,6 @@
 import { Button, Group, Stack, Text } from "@mantine/core";
 import { call } from "./api";
-import { startTask, taskFailure } from "./Task";
+import { startTask } from "./Task";
 import { useLocale } from "./locale";
 import type { Target } from "./spaces";
 
@@ -35,13 +35,13 @@ export function Permissions({
           disabled={!online}
           onClick={() => {
             submitted();
-            startTask("permissions", path);
+            const failed = startTask("permissions", path);
             void call(
               "storage/permissions",
               "POST",
               { ...target, Subpath: subpath },
               true,
-            ).catch(taskFailure);
+            ).catch(failed);
           }}
         >
           {t("统一权限")}

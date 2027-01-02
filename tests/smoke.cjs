@@ -412,10 +412,7 @@ async function main() {
     });
     await page.getByRole("button", { name: "确认更新" }).click();
     await page.getByText("更新包 SHA-256 校验失败").waitFor();
-    await page
-      .locator(".mantine-Popover-dropdown")
-      .getByRole("button", { name: "关闭" })
-      .click();
+    await page.locator(".task-control").waitFor({ state: "hidden" });
     const triggerUpdate = async (code) => {
       await page.route(
         "**/api/v1/update/apply",
@@ -437,10 +434,7 @@ async function main() {
     };
     await triggerUpdate(502);
     await page.getByText("硬件助手不可用").waitFor();
-    await page
-      .locator(".mantine-Popover-dropdown")
-      .getByRole("button", { name: "关闭" })
-      .click();
+    await page.locator(".task-control").waitFor({ state: "hidden" });
     const snap = await (
       await page.request.get(url + "/api/v1/overview")
     ).json();
@@ -649,17 +643,23 @@ async function main() {
           window.events.dispatchEvent(
             new MessageEvent("task.progress", {
               data: JSON.stringify({
-                ID: 12,
-                Kind: "components",
-                Stage: "docker",
-                Target: "",
-                Index: 2,
-                Total: 3,
-                Running,
-                Error: "",
-                Skipped: 0,
-                Changed: 0,
-                Partial: 0,
+                Version: (window.ver = (window.ver ?? 3000000000000000) + 1),
+                Tasks: [
+                  {
+                    Started: Date.now(),
+                    ID: 12,
+                    Kind: "components",
+                    Stage: "docker",
+                    Target: "",
+                    Index: 2,
+                    Total: 3,
+                    Running,
+                    Error: "",
+                    Skipped: 0,
+                    Changed: 0,
+                    Partial: 0,
+                  },
+                ],
               }),
             }),
           ),
@@ -726,7 +726,12 @@ async function main() {
         client.evaluate(
           (data) =>
             window.events.dispatchEvent(
-              new MessageEvent("task.progress", { data: JSON.stringify(data) }),
+              new MessageEvent("task.progress", {
+                data: JSON.stringify({
+                  Version: (window.ver = (window.ver ?? 3000000000000000) + 1),
+                  Tasks: [{ Started: Date.now(), ...data }],
+                }),
+              }),
             ),
           {
             ID: id,
@@ -851,6 +856,7 @@ async function main() {
           const n = await client.evaluate(() => window.notices.length);
           await emit(++id, true);
           await emit(id, false, 0, 0, 0, error);
+          await client.locator(".task-control").click();
           await client.locator(".mantine-Popover-dropdown:visible").waitFor();
           assert.equal(await client.evaluate(() => window.notices.length), n);
           await client
@@ -2192,27 +2198,57 @@ async function main() {
         },
       }),
     );
-    await page.route("**/api/v1/docker*", (route) =>
-      route.request().method() === "POST"
-        ? route.request().postDataJSON().Action === "redeploy"
-          ? route.fulfill({
-              status: 409,
-              json: {
-                error: "目录权限不足",
-                blocks: [
-                  { code: "permissions", name: "2755", path: "/srv/b/TV Show" },
-                ],
-              },
-            })
-          : route.fulfill({
-              status: 409,
-              json: {
-                error:
-                  "Compose 部署失败，原因未确认，请查看日志。项目已保留，未发现容器，可手动重试",
-              },
-            })
-        : route.fulfill({ json: fixture }),
-    );
+    await require("./tasks.cjs")(page);
+    let deploymentID = 7000;
+    await page.route("**/api/v1/docker*", async (route) => {
+      if (route.request().method() !== "POST")
+        return route.fulfill({ json: fixture });
+      const { Action, Template } = route.request().postDataJSON();
+      const ID = ++deploymentID;
+      await route.fulfill({ status: 202, json: { ID } });
+      await page.evaluate(
+        ({ ID, Template, Action }) => {
+          const task = {
+            ID,
+            Kind: "docker",
+            Target: Template,
+            Action,
+            Started: Date.now(),
+            Running: true,
+            Stage: "",
+            Error: "",
+            Index: 0,
+            Total: 0,
+            Changed: 0,
+            Partial: 0,
+            Skipped: 0,
+          };
+          const emit = () =>
+            window.events.dispatchEvent(
+              new MessageEvent("task.progress", {
+                data: JSON.stringify({
+                  Version: (window.ver = (window.ver ?? 3000000000000000) + 1),
+                  Tasks: [task],
+                }),
+              }),
+            );
+          emit();
+          setTimeout(() => {
+            task.Running = false;
+            task.Error =
+              Action === "redeploy"
+                ? "目录权限不足"
+                : "Compose 部署失败，原因未确认，请查看日志。项目已保留，未发现容器，可手动重试";
+            if (Action === "redeploy")
+              task.Blocks = [
+                { code: "permissions", name: "2755", path: "/srv/b/TV Show" },
+              ];
+            emit();
+          }, 150);
+        },
+        { ID, Template, Action },
+      );
+    });
     const focused = async (locator) =>
       locator.evaluate((el) => el === document.activeElement);
     for (const width of [375, 1280]) {
@@ -2278,7 +2314,9 @@ async function main() {
       await button("部署").first().press("Enter");
       await page.getByText(/Docker socket/).waitFor();
       await button("确认部署").click();
+      await page.locator(".task-control").click();
       await page
+        .locator(".mantine-Popover-dropdown")
         .getByText(
           "Compose 部署失败，原因未确认，请查看日志。项目已保留，未发现容器，可手动重试",
         )
@@ -2290,6 +2328,7 @@ async function main() {
         ),
         button("确认部署").click(),
       ]);
+      await page.locator(".task-control").click();
       await page
         .locator(".mantine-Popover-dropdown")
         .getByText(/可手动重试/)
@@ -2325,6 +2364,10 @@ async function main() {
       await page.route("**/api/v1/ups", (route) => {
         if (route.request().method() === "POST") {
           writes++;
+          if (
+            route.request().postDataJSON().Action === "test.battery.start.quick"
+          )
+            return route.fulfill({ status: 202, json: { ID: 8301 } });
           assert.equal(route.request().postDataJSON().Action, "beeper.disable");
           beeper = "disabled";
         }
@@ -2422,6 +2465,48 @@ async function main() {
       await page.getByText(/将短暂切换至电池供电/).waitFor();
       await page.keyboard.press("Escape");
       assert.equal(writes, 1);
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
+      await button("电池短测").click();
+      await button("开始自检").click();
+      const battery = (Running, Unconfirmed = false) =>
+        page.evaluate(
+          ([Running, Unconfirmed]) =>
+            window.events.dispatchEvent(
+              new MessageEvent("task.progress", {
+                data: JSON.stringify({
+                  Version: ++window.ver,
+                  Tasks: [
+                    {
+                      ID: 8301,
+                      Unconfirmed,
+                      Started: Date.now(),
+                      Kind: "battery",
+                      Target: "UPS",
+                      Stage: "等待自检结果",
+                      Running,
+                      Index: 0,
+                      Total: 0,
+                      Changed: 0,
+                      Skipped: 0,
+                      Partial: 0,
+                      Error: Unconfirmed ? "自检结果未确认，请重新检查" : "",
+                    },
+                  ],
+                }),
+              }),
+            ),
+          [Running, Unconfirmed],
+        );
+      await battery(true);
+      await page.getByText("自检中", { exact: true }).waitFor();
+      assert(await button("电池短测").isDisabled());
+      await battery(false, true);
+      await page
+        .locator(".mantine-Badge-root")
+        .getByText("结果未确认", { exact: true })
+        .waitFor();
+      await battery(false);
+      assert.equal(writes, 2);
       await page.getByRole("dialog").waitFor({ state: "hidden" });
       await visit("系统设置");
       await page.locator("#language").selectOption("en");
@@ -2588,9 +2673,10 @@ async function main() {
       Cache: "/srv/b",
       Revision: "first",
     });
+    await page.locator(".task-control").click();
     const repair = button("统一权限 /srv/b/TV Show");
     await repair.waitFor();
-    assert.equal(await repair.getAttribute("data-variant"), "default");
+    assert.equal(await repair.getAttribute("data-variant"), "light");
     await repair.press("Enter");
     await page.getByText(/将 \/srv\/b\/TV Show 下目录和文件/).waitFor();
     assert.equal(await page.getByLabel("子目录（选填）").count(), 0);
@@ -2762,7 +2848,9 @@ async function main() {
     await button("Deploy").first().click();
     await page.getByText(/root access/).waitFor();
     await button("Confirm deployment").click();
+    await page.locator(".task-control").click();
     await page
+      .locator(".mantine-Popover-dropdown")
       .getByText(
         "Compose deployment failed. Cause unknown. Check logs. Project kept. No container found. Retry manually.",
       )
@@ -2776,7 +2864,7 @@ async function main() {
     await button("Deploy").first().click();
     await button("Confirm deployment").click();
     await page.getByText("Docker is stopped").waitFor();
-    await button("Close").click();
+    await page.locator(".task-control").waitFor({ state: "hidden" });
     proc.kill();
     await once(proc, "exit");
     await page.locator(".offline").waitFor();
