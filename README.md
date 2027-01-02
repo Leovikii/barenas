@@ -1,28 +1,42 @@
-# BareNAS
+<h1 align="center"><img src="docs/images/logo.png" width="40" height="40" alt=""> BareNAS</h1>
 
-用浏览器管理 Debian 家用 NAS。挂载、共享和容器都使用系统原生配置，卸载 BareNAS 后仍可独立运行。
+<p align="center">
+  <a href="https://github.com/Leovikii/barenas/releases/latest"><img src="https://img.shields.io/github/v/release/Leovikii/barenas?label=stable&amp;color=f5c2e7&amp;labelColor=313244" alt="Latest stable release"></a>
+</p>
 
-- **存储与共享**　挂载已有的 XFS、ext4 磁盘，合并多盘空间，按用户分配 SMB 读写权限。
-- **Docker 应用**　部署 qBittorrent、OpenList、PeerBanHelper 和 Dockge，也可直接用 Docker Compose 维护。
-- **电源管理**　设置机械盘休眠、定时开关机、网络唤醒和 UPS 断电保护。
+<p align="center">Manage your Debian NAS from a browser.</p>
+<p align="center"><a href="README.zh-CN.md">简体中文</a></p>
 
-## 快速开始
+<table>
+  <tr><th width="50%">Overview</th><th width="50%">Docker</th></tr>
+  <tr>
+    <td><a href="docs/images/overview.png"><img src="docs/images/overview.png" alt="System load, apps and storage"></a></td>
+    <td><a href="docs/images/docker.png"><img src="docs/images/docker.png" alt="Docker apps and running containers"></a></td>
+  </tr>
+</table>
 
-准备 Debian 13 amd64、`curl` 和 `python3`，确保 **HTTP 80 端口空闲且仅对可信局域网开放**。详见[安装与使用说明](docs/0.1.0/release.md)。
+BareNAS uses native Debian services. Your mounts, shares and containers keep running even if you uninstall it.
+
+- **Storage** — Mount XFS and ext4 drives, pool disks and share files over SMB.
+- **Apps** — Deploy qBittorrent, OpenList, PeerBanHelper and Dockge with Docker Compose.
+- **Power** — Schedule shutdowns and wake-ups, set disk standby timers and configure UPS protection.
+
+## Quick start
+
+Use Debian 13 (amd64) with `curl`, `python3` and CA certificates. Keep HTTP port 80 free and restrict access to your trusted LAN.
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/Leovikii/barenas/main/packaging/debian/barenas-install.sh &&
 sudo sh barenas-install.sh
 ```
 
-选择 **1 安装正式版**。若[发布页](https://github.com/Leovikii/barenas/releases)尚无正式版，脚本会退出。安装完成后 BareNAS 自动启动并随系统开机启动。
+1. Choose **1** to install the latest stable release.
+2. Open `http://<NAS-IP>/`, create the administrator account and follow the setup checklist.
 
-用浏览器访问 NAS 的局域网地址（例如 `http://192.168.1.10/`），创建管理员，按总览中的「初始化清单」设置共享和应用。
+**Mount drives that already contain data. Formatting erases the entire drive.**
 
-已有数据的磁盘请直接挂载，**格式化会清空整盘**。卸载时再次运行脚本，选择 **3 卸载**。
+To uninstall, run the script again and choose **3**.
 
-## 许可
+---
 
-[GNU GPL v3](LICENSE)
-
-[OpenList 图标](https://github.com/OpenListTeam/Logo)由 @ubnm 设计、@meethuthu 高清重制、@cxw620 转换，取自 homarr-labs/dashboard-icons。图标单独适用 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)，仅限非商业使用。
+[GPL-3.0](LICENSE) · [OpenList icon](https://github.com/OpenListTeam/Logo) by @ubnm, redrawn by @meethuthu and converted by @cxw620, via [dashboard-icons](https://github.com/homarr-labs/dashboard-icons). The icon is licensed separately under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
