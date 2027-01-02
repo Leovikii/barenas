@@ -83,6 +83,9 @@ func main() {
 		}
 		result = state
 	} else if request.Logs != nil {
+		if st, err := os.Stdin.Stat(); err == nil && st.Mode()&os.ModeSocket != 0 {
+			go func() { var b [1]byte; os.Stdin.Read(b[:]); cancel() }()
+		}
 		maintenance.Logs(ctx, *request.Logs, os.Stdout)
 		return
 	} else if request.Timezone != nil {

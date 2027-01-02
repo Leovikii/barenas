@@ -38,19 +38,13 @@ func TestPresets(t *testing.T) {
 		if !strings.Contains(y, "      TZ: Asia/Shanghai\n") || name == "qbittorrent" && !strings.Contains(y, "    stop_grace_period: 30s\n") {
 			t.Fatal(y)
 		}
-		// PRE_RELEASE_COMPAT W47: Alpha.5 templates without TZ. Remove before 0.1.0.
-		legacy := strings.Replace(y, "      TZ: Asia/Shanghai\n", "", 1)
-		if name == "peerbanhelper" {
-			legacy = strings.Replace(legacy, "    environment:\n", "", 1)
+		if _, ok := recognize(name, strings.Replace(y, "      TZ: Asia/Shanghai\n", "", 1)); ok {
+			t.Fatal(name, "missing timezone")
 		}
 		if name == "qbittorrent" {
-			legacy = strings.Replace(legacy, "    stop_grace_period: 30s\n", "", 1)
-		}
-		if retry, err := storedPreset(r, targets, ""); err != nil || retry != legacy {
-			t.Fatal(name, "retry")
-		}
-		if s, ok := recognize(name, legacy); !ok || s.Revision == "" || s.zone != "" {
-			t.Fatal(name, legacy)
+			if _, ok := recognize(name, strings.Replace(y, "    stop_grace_period: 30s\n", "", 1)); ok {
+				t.Fatal("missing stop grace period")
+			}
 		}
 		if _, ok := recognize(name, y+"#external"); ok {
 			t.Fatal("unexpected external edit")
@@ -71,8 +65,8 @@ func TestPresets(t *testing.T) {
 	}
 }
 func TestContainers(t *testing.T) {
-	items, e := parseContainers(`["z","exited","","","",""]
-["a","running","80/tcp, 0.0.0.0:5001->5001/tcp","dockge","dockge","/opt/docker/dockge/compose.yml"]
+	items, e := parseContainers(`["z","exited","","","","","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+["a","running","80/tcp, 0.0.0.0:5001->5001/tcp","dockge","dockge","/opt/docker/dockge/compose.yml","bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]
 `)
 	if e != nil || len(items) != 2 || items[0].Name != "a" || items[0].Ports != "0.0.0.0:5001->5001/tcp" || status("dockge", items) != "deployed" || status("z", items) != "conflict" {
 		t.Fatal(items, e)
@@ -165,5 +159,15 @@ func TestConfiguredPort(t *testing.T) {
 		if got := configuredPort(tc.name, tc.data); got != tc.want {
 			t.Fatal(tc, got)
 		}
+	}
+}
+func TestInspections(t *testing.T) {
+	items := []Item{{Name: "first", id: "1"}, {Name: "second", id: "2"}}
+	got := inspections(items, `{"ID":"2","Name":"/second","Mode":"host","Running":true}
+{"ID":"1","Name":"/replacement"}
+{"ID":"3","Name":"/first"}
+bad`)
+	if len(got) != 1 || !got["2"].Running || got["2"].Mode != "host" {
+		t.Fatal(got)
 	}
 }

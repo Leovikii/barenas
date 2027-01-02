@@ -16,6 +16,9 @@ func TestLogs(t *testing.T) {
 	}
 }
 func TestFields(t *testing.T) {
+	if fields("ExecMainExitTimestamp=Sun 2027-01-03 03:10:32 CST")["ExecMainExitTimestamp"] != "" {
+		t.Fatal("ambiguous timezone")
+	}
 	v := fields("LastTriggerUSec=Mon 2026-12-28 11:57:03 UTC\nResult=success\nNextElapseUSecRealtime=n/a\n")
 	if v["LastTriggerUSec"] != "2026-12-28T11:57:03Z" || v["Result"] != "success" || v["NextElapseUSecRealtime"] != "" {
 		t.Fatal(v)

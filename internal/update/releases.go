@@ -17,7 +17,7 @@ import (
 const repo = "Leovikii/barenas"
 const releases = "https://api.github.com/repos/" + repo + "/releases"
 
-var version = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(dev|alpha|beta|rc)\.(0|[1-9][0-9]*))?$`)
+var version = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(alpha|beta|rc)\.(0|[1-9][0-9]*))?$`)
 
 func newer(a, b string) bool {
 	x, y := version.FindStringSubmatch(a), version.FindStringSubmatch(b)
@@ -29,7 +29,7 @@ func newer(a, b string) bool {
 			continue
 		}
 		if i == 4 {
-			rank := []string{"dev", "alpha", "beta", "rc", ""}
+			rank := []string{"alpha", "beta", "rc", ""}
 			for _, v := range rank {
 				if v == x[i] {
 					return false
@@ -47,7 +47,7 @@ func newer(a, b string) bool {
 	return false
 }
 func Valid(tag string) bool {
-	return len(tag) <= 100 && !strings.Contains(tag, "-dev.") && newer(tag, config.Version)
+	return len(tag) <= 100 && newer(tag, config.Version)
 }
 
 type Release struct {

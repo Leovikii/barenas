@@ -5,11 +5,9 @@ import (
 	"barenas/internal/storage"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -31,25 +29,6 @@ var published = regexp.MustCompile(`(?m)^      - "([0-9]{1,5}):([0-9]{1,5})(/(tc
 
 const hostMode = "    network_mode: host\n"
 
-// PRE_RELEASE_COMPAT W47: compare and retry exact pre-Alpha.6 templates. Remove before 0.1.0.
-func storedPreset(r Request, targets []storage.Target, zone string) (string, error) {
-	if zone != "" {
-		return preset(r, targets, zone)
-	}
-	expected, err := preset(r, targets, "UTC")
-	if err != nil {
-		return "", err
-	}
-	expected = strings.Replace(expected, "      TZ: UTC\n", "", 1)
-	if r.Template == "peerbanhelper" {
-		expected = strings.Replace(expected, "    environment:\n", "", 1)
-	}
-	if r.Template == "qbittorrent" {
-		expected = strings.Replace(expected, "    stop_grace_period: 30s\n", "", 1)
-	}
-	return expected, nil
-}
-
 // Only a host port override may differ, and makes the project read-only.
 func recognize(name, y string) (Settings, bool) {
 	r := Request{Template: name}
@@ -65,7 +44,7 @@ func recognize(name, y string) (Settings, bool) {
 	}
 	_, value, _ := strings.Cut(y, "      TZ: ")
 	zone, _, _ := strings.Cut(value, "\n")
-	expected, err := storedPreset(r, targets, zone)
+	expected, err := preset(r, targets, zone)
 	if err != nil {
 		return Settings{}, false
 	}
@@ -112,47 +91,34 @@ func ownsPort(ports, port, proto string) bool {
 
 var bindings = regexp.MustCompile(`(?m)^        source: (.+)\n        target: (.+)$`)
 
-func (p project) matchesMounts(ctx context.Context, items []Item) bool {
-	for _, c := range items {
-		if c.project != p.name {
-			continue
-		}
-		out, err := exec.CommandContext(ctx, "/usr/bin/docker", "inspect", "--type", "container", "--format", "{{json .Mounts}}", "--", c.Name).Output()
-		var mounts []struct {
-			Source, Destination, Type string
-			RW                        bool
-		}
-		if err != nil || json.Unmarshal(out, &mounts) != nil {
-			return false
-		}
-		expected := bindings.FindAllStringSubmatch(p.yaml, -1)
-		if len(expected) != len(mounts) || len(expected) == 0 {
-			return false
-		}
-		paths := map[string]string{}
-		for _, b := range expected {
-			path := b[1]
-			if !filepath.IsAbs(path) {
-				path = filepath.Join(root, p.name, path)
-			}
-			paths[b[2]] = path
-		}
-		for _, m := range mounts {
-			if !m.RW || m.Type != "bind" || paths[m.Destination] != m.Source {
-				return false
-			}
-			delete(paths, m.Destination)
-		}
-		return true
+func (p project) matchesMounts(d inspection) bool {
+	mounts := d.Mounts
+	expected := bindings.FindAllStringSubmatch(p.yaml, -1)
+	if len(expected) != len(mounts) || len(expected) == 0 {
+		return false
 	}
-	return false
+	paths := map[string]string{}
+	for _, b := range expected {
+		path := b[1]
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(root, p.name, path)
+		}
+		paths[b[2]] = path
+	}
+	for _, m := range mounts {
+		if !m.RW || m.Type != "bind" || paths[m.Destination] != m.Source {
+			return false
+		}
+		delete(paths, m.Destination)
+	}
+	return true
 }
 func (p project) redeploy(ctx context.Context, r Request, targets []storage.Target, items []Item, progress func(string)) error {
 	if p.name != "qbittorrent" && p.name != "openlist" || containerStatus(p.name, items) != "deployed" {
 		return conflict
 	}
 	old, s, ok := current(p.name)
-	if !ok || s.Revision == "" || s.Revision != r.Revision || p.yaml == old.yaml || !old.matchesMounts(ctx, items) {
+	if !ok || s.Revision == "" || s.Revision != r.Revision || p.yaml == old.yaml {
 		return conflict
 	}
 	var own *Item
@@ -163,6 +129,9 @@ func (p project) redeploy(ctx context.Context, r Request, targets []storage.Targ
 			}
 			own = &items[i]
 		}
+	}
+	if own == nil || !old.matchesMounts(inspect(ctx, []Item{*own})[own.id]) {
+		return conflict
 	}
 	paths, err := p.validate(ctx, targets, own)
 	if err != nil {

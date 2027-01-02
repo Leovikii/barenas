@@ -4,7 +4,6 @@ import (
 	"barenas/internal/native"
 	"barenas/internal/storage"
 	"context"
-	"crypto/sha256"
 	"embed"
 	"errors"
 	"fmt"
@@ -20,6 +19,10 @@ import (
 var files embed.FS
 
 const limits = "/etc/nut/barenas-limits"
+
+func protection() (native.PolicyFiles, error) {
+	return native.ReadPolicy(limits, "/etc/systemd/system/barenas-ups.service", "/etc/systemd/system/barenas-ups.timer")
+}
 
 var validName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,62}$`)
 
@@ -124,12 +127,12 @@ func status(ctx context.Context) (State, error) {
 	s.Installed = true
 	s.Monitor = native.Systemctl(ctx, "is-active", "--quiet", "nut-monitor.service")
 	s.Active = native.Systemctl(ctx, "is-active", "--quiet", "barenas-ups.timer")
-	data, e := os.ReadFile(limits)
-	if e != nil && !os.IsNotExist(e) {
-		return s, e
+	old, e := protection()
+	if e != nil {
+		return s, errors.New("UPS 配置已变化，请刷新")
 	}
-	s.Revision = fmt.Sprintf("%x", sha256.Sum256(data))
-	if e == nil {
+	s.Revision = old.Revision()
+	if data := old[limits]; data != nil {
 		_, err := fmt.Sscanf(string(data), "DEVICE=%s\nDELAY=%d\nCHARGE=%d\nRUNTIME=%d\n", &s.Device, &s.Delay, &s.Charge, &s.Runtime)
 		want, valid := s.config()
 		if err != nil || valid != nil || want != string(data) {
@@ -192,8 +195,12 @@ func apply(ctx context.Context, s State, r Request) error {
 		if !s.Monitor || !online(s.Values["ups.status"]) || r.Delay != 0 || r.Charge != 0 || r.Runtime != 0 {
 			return errors.New("请先确认市电供电与 NUT 监控状态")
 		}
+		old, err := protection()
+		if err != nil || old.Revision() != r.Revision {
+			return errors.New("UPS 配置已变化，请刷新")
+		}
 		if native.Systemctl(ctx, "disable", "--now", "barenas-ups.timer") && native.Systemctl(ctx, "stop", "barenas-ups.service") {
-			if err := os.Remove(limits); err != nil && !os.IsNotExist(err) {
+			if old[limits] != nil && old.Replace(limits, nil) != nil {
 				return fail
 			}
 			if err := clearBatteryTime(); err != nil {
@@ -227,32 +234,26 @@ func apply(ctx context.Context, s State, r Request) error {
 	if e != nil || !primary(string(mon), s.Device) {
 		return errors.New("仅支持本机唯一的 NUT 主监控设备")
 	}
-	before, e := os.ReadFile(limits)
-	if e != nil && !os.IsNotExist(e) || fmt.Sprintf("%x", sha256.Sum256(before)) != r.Revision {
-		return fail
+	old, e := protection()
+	if e != nil || old.Revision() != r.Revision {
+		return errors.New("UPS 配置已变化，请刷新")
 	}
-	old := map[string][]byte{limits: before}
-	next := map[string][]byte{limits: []byte(data)}
+	next := native.PolicyFiles{limits: []byte(data)}
 	for _, name := range []string{"barenas-ups.service", "barenas-ups.timer"} {
 		path := "/etc/systemd/system/" + name
-		old[path], e = os.ReadFile(path)
-		if e != nil && !os.IsNotExist(e) {
-			return fail
-		}
 		next[path], e = files.ReadFile(name)
 		if e != nil {
 			return fail
 		}
 	}
-	if clearBatteryTime() != nil {
+	written, e := old.Apply(next)
+	if e != nil || clearBatteryTime() != nil {
+		if written.Restore(old) != nil {
+			return errors.New("策略恢复失败，请核对 " + limits)
+		}
 		return fail
 	}
-	for path, b := range next {
-		if e = native.WriteFile(path, b, 0644, nil); e != nil {
-			break
-		}
-	}
-	if e == nil && native.Systemctl(ctx, "daemon-reload") && native.Systemctl(ctx, "enable", "--now", "barenas-ups.timer") {
+	if native.Systemctl(ctx, "daemon-reload") && native.Systemctl(ctx, "enable", "--now", "barenas-ups.timer") {
 		return nil
 	}
 	ctx, cancel := native.Rollback()
@@ -260,12 +261,8 @@ func apply(ctx context.Context, s State, r Request) error {
 	if !s.Active {
 		native.Systemctl(ctx, "disable", "--now", "barenas-ups.timer")
 	}
-	for path, b := range old {
-		if b == nil {
-			os.Remove(path)
-		} else if native.WriteFile(path, b, 0644, nil) != nil {
-			return errors.New("策略恢复失败，请核对 " + limits)
-		}
+	if written.Restore(old) != nil {
+		return errors.New("策略恢复失败，请核对 " + limits)
 	}
 	native.Systemctl(ctx, "daemon-reload")
 	return fail

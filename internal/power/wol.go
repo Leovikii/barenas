@@ -47,7 +47,7 @@ func links(ctx context.Context) []Link {
 	}
 	return result
 }
-func (s *State) network(ctx context.Context, r Change) error {
+func (s *State) network(ctx context.Context, r Change, before native.PolicyFiles) error {
 	_, e := os.Stat("/usr/sbin/ethtool")
 	s.Ethtool = e == nil
 	s.Links = []Link{}
@@ -67,21 +67,16 @@ func (s *State) network(ctx context.Context, r Change) error {
 		}
 		unit := wolUnit(l.Name)
 		path := "/etc/systemd/system/" + unit
+		ctl := func(args ...string) bool { return native.Systemctl(ctx, args...) }
+		enabled := ctl("is-enabled", "--quiet", unit)
 		value := "d"
 		if r.Enable {
 			value = "g"
 		}
-		body := func(v string) string {
-			return fmt.Sprintf("[Unit]\nDescription=Wake on LAN for %s\nAfter=network.target\n\n[Service]\nType=oneshot\nExecStart=/usr/sbin/ethtool -s %s wol %s\n\n[Install]\nWantedBy=multi-user.target\n", l.Name, l.Name, v)
-		}
-		old, e := policyFile(path)
-		if !os.IsNotExist(e) && string(old) != body("g") && string(old) != body("d") {
+		data := fmt.Appendf(nil, "[Unit]\nDescription=Wake on LAN for %s\nAfter=network.target\n\n[Service]\nType=oneshot\nExecStart=/usr/sbin/ethtool -s %s wol %s\n\n[Install]\nWantedBy=multi-user.target\n", l.Name, l.Name, value)
+		if before.Replace(path, data) != nil {
 			return policyChanged
 		}
-		if e = native.WriteFile(path, []byte(body(value)), 0644, nil); e != nil {
-			return e
-		}
-		ctl := func(args ...string) bool { return native.Systemctl(ctx, args...) }
 		if ctl("daemon-reload") && ctl("enable", "--now", unit) {
 			for _, next := range links(ctx) {
 				if next.Name == l.Name && next.Supported && next.Enabled == r.Enable {
@@ -92,15 +87,21 @@ func (s *State) network(ctx context.Context, r Change) error {
 		rollback, cancel := native.Rollback()
 		ctx = rollback
 		defer cancel()
-		if old != nil {
-			native.WriteFile(path, old, 0644, nil)
-			ctl("daemon-reload")
-			ctl("start", unit)
-		} else {
-			ctl("disable", unit)
-			os.Remove(path)
-			ctl("daemon-reload")
+		written := native.PolicyFiles{path: data}
+		if written.Restore(before) != nil {
+			return policyChanged
 		}
+		if !enabled {
+			ctl("disable", unit)
+		}
+		ctl("daemon-reload")
+		// Restore the observed flag without executing a replaced unit's custom commands.
+		if l.Enabled {
+			value = "g"
+		} else {
+			value = "d"
+		}
+		native.Command(ctx, "/usr/bin/systemd-run", "--quiet", "--collect", "--wait", "/usr/sbin/ethtool", "-s", l.Name, "wol", value)
 		return errors.New("网络唤醒未通过检查，请核对网卡状态")
 	}
 	return policyChanged

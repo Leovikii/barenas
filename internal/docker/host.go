@@ -15,21 +15,19 @@ var hostPorts = map[string]string{"qbittorrent": "8080", "peerbanhelper": "9898"
 
 // The helper has a private network. Ask host ss for just the configured
 // listener and match its kernel cgroup to the running container.
-func (c Item) hostListener(ctx context.Context, port string) bool {
+func (c Item) hostListener(ctx context.Context, port string, d inspection) bool {
 	if port == "" || c.project != c.service || hostPorts[c.project] == "" {
 		return false
 	}
-	out, err := exec.CommandContext(ctx, "/usr/bin/docker", "inspect", "--type", "container", "--format", "{{.Id}} {{.HostConfig.NetworkMode}} {{.State.Running}} {{.Config.Image}}", "--", c.Name).Output()
-	fields := strings.Fields(string(out))
-	if err != nil || len(fields) != 4 || len(fields[0]) != 64 || fields[1] != "host" || fields[2] != "true" {
+	if len(d.ID) != 64 || d.Mode != "host" || !d.Running || d.Image == "" {
 		return false
 	}
 	p, _, ok := current(c.project)
-	if !ok || !strings.Contains(p.yaml, hostMode) || !strings.Contains(p.yaml, "    image: "+fields[3]+"\n") {
+	if !ok || !strings.Contains(p.yaml, hostMode) || !strings.Contains(p.yaml, "    image: "+d.Image+"\n") {
 		return false
 	}
-	out, err = exec.CommandContext(ctx, "/usr/bin/systemd-run", "--quiet", "--collect", "--wait", "--pipe", "--property=RuntimeMaxSec=5", "/usr/bin/ss", "-Hlnte", "--cgroup", "sport", "=", ":"+port).Output()
-	return err == nil && listenerOwned(string(out), fields[0], port)
+	out, err := exec.CommandContext(ctx, "/usr/bin/systemd-run", "--quiet", "--collect", "--wait", "--pipe", "--property=RuntimeMaxSec=5", "/usr/bin/ss", "-Hlnte", "--cgroup", "sport", "=", ":"+port).Output()
+	return err == nil && listenerOwned(string(out), d.ID, port)
 }
 func listenerOwned(out, id, port string) bool {
 	found := false
@@ -114,7 +112,7 @@ func (p project) listening(ctx context.Context, port string) bool {
 	}
 	for _, item := range items {
 		if item.project == p.name {
-			return item.hostListener(ctx, port)
+			return item.hostListener(ctx, port, inspect(ctx, []Item{item})[item.id])
 		}
 	}
 	return false

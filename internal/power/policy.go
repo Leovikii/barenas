@@ -1,40 +1,34 @@
 package power
 
 import (
+	"barenas/internal/native"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"os"
 )
 
 var policyChanged = errors.New("电源策略已变化，请刷新")
 
 func wolUnit(name string) string { return "barenas-wol-" + name + ".service" }
-func policyFile(path string) ([]byte, error) {
-	st, err := os.Lstat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !st.Mode().IsRegular() || st.Size() > 65536 {
-		return nil, policyChanged
-	}
-	return os.ReadFile(path)
-}
 
 func (s *State) readPolicy(ctx context.Context) error {
 	if err := s.automatic(ctx, Change{Action: "list"}, ""); err != nil {
 		return err
 	}
-	if err := s.network(ctx, Change{Action: "list"}); err != nil {
+	if err := s.network(ctx, Change{Action: "list"}, nil); err != nil {
 		return err
 	}
 	h := sha256.New()
 	fmt.Fprintf(h, "%s %v", s.autoRevision, s.Links)
+	s.wolFiles = native.PolicyFiles{}
 	for _, l := range s.Links {
-		b, err := policyFile("/etc/systemd/system/" + wolUnit(l.Name))
-		fmt.Fprintf(h, "%s %t %q %t", l.Name, b != nil, b, err != nil && !os.IsNotExist(err))
+		path := "/etc/systemd/system/" + wolUnit(l.Name)
+		if files, err := native.ReadPolicy(path); err == nil {
+			s.wolFiles[path] = files[path]
+		}
 	}
+	fmt.Fprint(h, s.wolFiles.Revision())
 	s.PolicyRevision = fmt.Sprintf("%x", h.Sum(nil))
 	return nil
 }
@@ -95,7 +89,7 @@ func (s *State) policy(ctx context.Context, r Request) error {
 		var next State
 		var err error
 		if c.Action == "wol" {
-			err = next.network(ctx, c)
+			err = next.network(ctx, c, s.wolFiles)
 		} else {
 			err = next.automatic(ctx, c, current.autoRevision)
 		}

@@ -1,18 +1,20 @@
-# BareNAS 0.1.0-alpha.1 使用与升级说明
+# BareNAS 0.1.0 安装与使用说明
 
-适用于 Debian 13 amd64 隔离测试机。[下载 Alpha.1](https://github.com/Leovikii/barenas/releases/tag/0.1.0-alpha.1)。[安装包摘要与验证范围](alpha.1.md) · [实机验收清单](hardware.md)
+适用于 Debian 13 amd64。0.1.0 是首个正式发行版本，按全新安装设计，不提供早期测试版配置迁移。见[官方发布页](https://github.com/Leovikii/barenas/releases)和[验收范围](stable.md)。
+
+**已知限制**　海康 R1 实测进入 S3 睡眠后立即恢复，伴随 SATA 设备识别重试。该机型建议暂时避免系统睡眠，改用已验证的自动关机和 RTC 定时开机。详见[实机记录](hardware.md#w61-睡眠后立即恢复)。
 
 ## 安装与升级
 
 安装前确认 80 端口空闲，将 IPv4、IPv6 入站来源限制到可信局域网。WebUI 使用明文 HTTP。Docker 发布端口可能绕过主机的 input 规则，还需限制容器转发流量，并从非可信网段验证无法访问。升级前保存草稿，备份原生配置、应用数据和管理状态，妥善保护凭据。保留本机控制台或 SSH 恢复入口。
 
+从同一次官方 Release 下载原名安装包和 `SHA256SUMS`，保存在同一目录后执行以下命令。
+
 ```sh
-pkg=./barenas_0.1.0-alpha.1_amd64.deb
+pkg=./barenas_0.1.0_amd64.deb
 sha256sum -c SHA256SUMS && sudo apt install "$pkg"
 sudo barenas status
 ```
-
-本地隔离测试包的摘要和复测范围见[本地验收记录](alpha.1.md#本地验收记录)。从同一次官方 Release 下载原名安装包和 `SHA256SUMS`，保存在同一目录。只有 Debian 包内的 `Version` 字段使用 `0.1.0~alpha.1`，确保 APT 将预览版排在正式版之前。
 
 在「系统设置 → 常规设置 → 关于」可手动检查更新。登录打开网页时静默检查，服务运行期间成功结果缓存 24 小时。默认仅检查正式版，「包含预览版」即时保存。确认更新后由一次性任务复核官方 Release、SHA-256、包名、架构和版本，再通过 APT 安装。管理服务短暂重启，网页核对新版本后重新加载。更新失败时检查 `journalctl -u barenas-apt.service`。请先保存草稿。
 
@@ -20,11 +22,9 @@ sudo barenas status
 
 **首次建号或重置后**，仅允许自己的设备访问 `http://<NAS 的局域网 IP>/`。首个有效提交会创建唯一管理员。管理员与 SMB 新密码均至少 8 位，只可使用英文字母、数字和半角标点，不含空格。SMB 上限为 128 字节。界面默认跟随浏览器，可在登录页或「系统设置 → 常规设置」切换[语言](../glossary.md)。
 
-### 升级前核对共享和电源策略
+自动关机不检测下载、移动或做种状态，需要持续下载时请停用自动关机或开启「保持开机至重启」。
 
-请先备份 `/etc/samba/smb.conf`，核对本机账号、组和目录权限。无法完整解析的 BareNAS 共享区段会阻止写入，需通过 SSH 人工核对。安装和升级不会迁移账号或递归改权。
-
-不自动迁移配置。核对 `/etc/default/barenas-auto` 和 `/etc/nut/barenas-limits`，多阈值策略不会触发附加关机，请先确认 NUT 原生监控，再选择一项关机条件并应用。自动关机不检测下载、移动或做种状态，需要持续下载时请停用自动关机或开启「保持开机至重启」。
+应用自动关机、网络唤醒或 UPS 附加保护时，BareNAS 会重新生成相应的专属 systemd 单元。需要长期保留的自定义项请用 `systemctl edit` 放入 drop-in。通过 SSH 修改后，先刷新网页再编辑。硬盘休眠仅管理 `START_HD_IDLE` 和 `HD_IDLE_OPTS`，不支持的参数需要先在本机核对。
 
 ## 组件与操作
 
@@ -55,7 +55,7 @@ qBittorrent 与 OpenList 可从原部署表单编辑存储路径。重新部署�
 - qBittorrent 完成盘写满时保留缓存。即使正在做种或目标文件大小正确，移动也可能未完成。按[移动失败恢复步骤](#下载移动失败)核对文件。
 - 网页不可达时，运行 `sudo barenas status` 和 `sudo journalctl -b -u barenas`。端口冲突排除后执行 `sudo systemctl restart barenas`。忘记密码时，执行 `sudo barenas reset-admin`，输入 `RESET` 确认后在网页重新建号。所有旧会话失效。
 - 缺盘时先恢复原挂载，核对 UUID 和数据，再恢复共享与容器。初始化中断时先检查分区和文件系统，已有文件系统只重试挂载。
-- Docker 页顶和共享目录中的 Samba 开关联动开机启动。用 SSH 或 Dockge 维护应用。已有目录不会覆盖。Compose 自行决定是否拉取镜像。失败时按提示重试或通过 SSH 检查项目。重试前可核对提示中的隐藏备份，确认无用后自行清理。
+- Docker 页顶和共享目录中的 Samba 开关联动开机启动。Compose 自行决定是否拉取镜像。部署失败时保留项目，确认配置未变且没有容器后可手动重试。重部署仅在内存中保留原配置供失败回滚。未知配置请用 SSH 或 Dockge 维护。
 - `sudo apt remove barenas` 移除管理程序。原生挂载、共享、容器和已启用的电源策略继续生效。若需要停用常规自动关机，在卸载前单独停用并确认状态。
 
 ### 下载移动失败

@@ -10,7 +10,7 @@ import (
 )
 
 func TestChannels(t *testing.T) {
-	order := []string{"0.1.0-dev.36", "0.1.0-alpha.1", "0.1.0-alpha.2", "0.1.0-alpha.10", "0.1.0-beta.1", "0.1.0-rc.1", "0.1.0", "0.2.0", "0.10.0", "1.0.0"}
+	order := []string{"0.1.0-alpha.1", "0.1.0-alpha.2", "0.1.0-alpha.10", "0.1.0-beta.1", "0.1.0-rc.1", "0.1.0", "0.2.0", "0.10.0", "1.0.0"}
 	for i, a := range order {
 		for j, b := range order {
 			if newer(a, b) != (i > j) {
@@ -24,7 +24,7 @@ func TestChannels(t *testing.T) {
 		}
 	}
 	var list []Release
-	for _, tag := range []string{"0.1.0", "0.2.0-alpha.10", "0.2.0-alpha.2", "1.0.0", "2.0.0", "3.0.0"} {
+	for _, tag := range []string{"0.1.1", "0.2.0-alpha.10", "0.2.0-alpha.2", "1.0.0", "2.0.0", "3.0.0"} {
 		r := Release{Tag: tag, Prerelease: len(tag) > 5, Draft: tag == "1.0.0"}
 		r.Assets = []struct{ Name string }{{"barenas_" + tag + "_amd64.deb"}, {"SHA256SUMS"}}
 		if tag == "2.0.0" {
@@ -35,7 +35,7 @@ func TestChannels(t *testing.T) {
 		}
 		list = append(list, r)
 	}
-	if Best(list, "amd64", true).Version != "0.2.0-alpha.10" || Best(list, "amd64", false).Version != "0.1.0" {
+	if Best(list, "amd64", true).Version != "0.2.0-alpha.10" || Best(list, "amd64", false).Version != "0.1.1" {
 		t.Fatal(list)
 	}
 }

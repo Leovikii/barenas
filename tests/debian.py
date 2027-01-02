@@ -184,9 +184,20 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             send(r"""v=$(dpkg-deb -f next.deb Version); tag=${v/\~/-}; pkg=barenas_${tag}_amd64.deb; base=Leovikii/barenas/releases; assets=$base/download/$tag; mkdir -p $assets repos/$base/tags""")
             send("mv next.deb $assets/$pkg; (cd $assets; sha256sum $pkg > SHA256SUMS)")
             send("""printf '{"tag_name":"%s","draft":false,"prerelease":true,"assets":[{"name":"%s"},{"name":"SHA256SUMS"}]}' "$tag" "$pkg" >repos/$base/tags/$tag; printf '[%s]' "$(cat repos/$base/tags/$tag)" >repos/$base/index.html""")
-            send("""python3 -c 'import http.server as h,ssl; s=h.ThreadingHTTPServer(("127.0.0.1",443),h.SimpleHTTPRequestHandler); c=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain("fixture.crt","fixture.key"); s.socket=c.wrap_socket(s.socket,server_side=True); s.serve_forever()' >/tmp/fixture.log 2>&1 &""")
+            # Keep the reconnect check in flight when the browser reloads.
+            send("""python3 -c 'import http.server as h,ssl,time
+class Slow(h.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        time.sleep(0.4)
+        super().do_GET()
+s=h.ThreadingHTTPServer(("127.0.0.1",443),Slow)
+c=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+c.load_cert_chain("fixture.crt","fixture.key")
+s.socket=c.wrap_socket(s.socket,server_side=True)
+s.serve_forever()' >/tmp/fixture.log 2>&1 &""")
             send("sleep 1; systemctl restart barenas; echo release-ready-ok")
             wait(b"release-ready-ok")
+            send("oldpid=$(systemctl show barenas -p MainPID --value); test \"$oldpid\" -gt 0")
             try:
                 subprocess.run(["node", "tests/update.cjs"], check=True, timeout=240)
             finally:
@@ -194,6 +205,8 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                 wait(b"update-log-ok")
             send("""test "$(barenas version)" = "$tag"; test "$(dpkg-query -W -f='${Version}' barenas)" = "$v"; grep -q '"Error":""' /run/barenas-update.json; echo self-update-ok""")
             wait(b"self-update-ok")
+            send("""test "$(systemctl show barenas -p MainPID --value)" != "$oldpid"; journalctl -b -u barenas -o cat >/tmp/update-service; if grep -E 'context deadline exceeded|Main process exited|Failed with result' /tmp/update-service; then exit 1; fi; echo clean-stop-ok""")
+            wait(b"clean-stop-ok")
             send('sha256sum -c custom; test "$(readlink "$ups")" = /dev/null; echo custom-units-ok')
             wait(b"custom-units-ok")
             send("echo 2 | LANG=C sh barenas-install.sh | grep 'Same or newer version installed'; echo same-version-ok")
@@ -206,6 +219,11 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             send("""sed "s/$tag/$stable/g;s/true/false/" repos/$base/tags/$tag >stable.json; printf '[%s,%s]' "$(cat stable.json)" "$(cat repos/$base/tags/$tag)" >repos/$base/index.html""")
             send("""for choice in 1 2; do if echo $choice | LANG=zh_CN.UTF-8 sh barenas-install.sh >out 2>&1; then exit 1; fi; grep -F "BareNAS $stable (amd64)" out; grep '安装包校验失败' out; test ! -e /usr/bin/barenas; done; echo stable-first-ok""")
             wait(b"stable-first-ok")
+            # Exercise a real stable artifact alongside a newer prerelease.
+            if "~" not in subprocess.check_output(["dpkg-deb", "-f", previous, "Version"], text=True):
+                send("""release=$(dpkg-deb -f barenas.deb Version); dir=$base/download/$release; mkdir -p "$dir"; cp barenas.deb "$dir/barenas_${release}_amd64.deb"; (cd "$dir"; sha256sum *.deb >SHA256SUMS)""")
+                send("""sed "s/$stable/$release/g" stable.json >current.json; printf '[%s,%s]' "$(cat current.json)" "$(cat repos/$base/tags/$tag)" >repos/$base/index.html; echo 1 | installer; test "$(barenas version)" = "$release"; sha256sum -c state; echo stable-install-ok""")
+                wait(b"stable-install-ok")
             send("""printf '[%s]' "$(cat repos/$base/tags/$tag)" >repos/$base/index.html; echo 2 | installer; test "$(barenas version)" = "$tag"; sha256sum -c state; echo menu-install-ok""")
             wait(b"menu-install-ok")
             sys.exit(0)
@@ -324,9 +342,6 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                     for app in apps:
                         guest(f"cd /opt/docker/{app}; id=$(docker compose ps -q); docker inspect -f '{{{{.State.StartedAt}}}}' $id | cmp - /tmp/{app}.start; docker exec $id printenv TZ | grep -qx Asia/Shanghai")
                     for app in ["openlist","qbittorrent"]:
-                        if app=="openlist":
-                            # PRE_RELEASE_COMPAT W47: recover the Alpha.5 template. Remove before 0.1.0.
-                            guest("sed -i '/^      TZ: /d' /opt/docker/openlist/compose.yml")
                         before=api(path="docker?presets")["Settings"][app]
                         assert before["RefreshZone"]
                         api(dict(Action="redeploy",Template=app,Revision=before["Revision"],Disk=before["Disk"]))
@@ -403,7 +418,9 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             send("grep -qx START_HD_IDLE=true /etc/default/hd-idle.barenas.bak; test $(grep -o wwn- /etc/default/hd-idle.barenas.bak | wc -l) = 1; test $(grep -o wwn- /etc/default/hd-idle | wc -l) = 2")
             from guest_api import connect
             api,guest=connect(send,wait,passwd,"power")
-            guest(r"""sed -i 's/"$/ -a \/dev\/disk\/by-id\/wwn-0x5000000000000999 -i 1200"/' /etc/default/hd-idle""")
+            stale=api()
+            guest(r"""sed -i '/^HD_IDLE_OPTS=/s/"$/ -a \/dev\/disk\/by-id\/wwn-0x5000000000000999 -i 1200"/' /etc/default/hd-idle; printf '%s\n' '# local setting' 'EXTRA_OPTION=keep' >>/etc/default/hd-idle""")
+            api(dict(Action="idle",Revision=stale["Revision"],Timers={d["ID"]:15 for d in stale["Disks"]}),expected="配置已变化")
             state=api()
             for minutes in (15,0,30):
                 api(dict(Action="idle",Revision=state["Revision"],Timers={d["ID"]:minutes for d in state["Disks"]}))
@@ -411,6 +428,8 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                 assert state["Active"]==bool(minutes) and [d["Minutes"] for d in state["Disks"]]==[minutes,minutes]
             print("PASS standby change, disable and re-enable",flush=True)
             guest("! grep 0999 /etc/default/hd-idle || exit 1")
+            guest("grep -qx '# local setting' /etc/default/hd-idle; grep -qx EXTRA_OPTION=keep /etc/default/hd-idle")
+            print("PASS hd-idle stale edit, preserved comments and extra settings",flush=True)
             guest("mv /opt/smb.list /tmp/vm.list; echo 'deb [trusted=yes] file:/missing ./' >/opt/smb.list")
             api(dict(Packages=["mergerfs"]), "components", "APT 更新失败")
             guest("mv /tmp/vm.list /opt/smb.list")
@@ -462,16 +481,26 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             api(path="ups",expected="本机策略文件已变更")
             send("sed -i s/CHARGE=10/CHARGE=0/ /etc/nut/barenas-limits; echo 1 >/run/barenas-ups/onbattery; echo limits-restored-ok")
             wait(b"limits-restored-ok")
+            guest("sha256sum /etc/nut/{nut.conf,ups.conf,upsmon.conf,upsd.users,upsd.conf} >/tmp/nut-native; upsunit=/etc/systemd/system/barenas-ups; sha256sum $upsunit.service $upsunit.timer >/tmp/ups-default")
+            for suffix in ("service","timer"):
+                guest(f"echo '# local' >>$upsunit.{suffix}; sha256sum $upsunit.service $upsunit.timer /etc/nut/barenas-limits >/tmp/ups-edited")
+                api(dict(Action="apply",Device=state["Device"],Revision=state["Revision"],Charge=10),"ups",expected="配置已变化")
+                api(dict(Action="disable",Device=state["Device"],Revision=state["Revision"]),"ups",expected="配置已变化")
+                guest("sha256sum -c /tmp/ups-edited; test -s /run/barenas-ups/onbattery")
+                state=api(path="ups")
             api(dict(Action="apply", Device=state["Device"], Revision=state["Revision"], Charge=10),"ups")
+            guest("sha256sum -c /tmp/ups-default; sha256sum -c /tmp/nut-native")
+            print("PASS UPS stale service and timer rejected, refreshed save preserves NUT",flush=True)
             send("test ! -e /run/barenas-ups/onbattery; echo timer-cleared-ok")
             wait(b"timer-cleared-ok")
             state=api(path="ups")
             assert state["Charge"]==10 and state["Delay"]==state["Runtime"]==0
             print("PASS switched from outage delay to charge only",flush=True)
             # Only in the disposable guest. No discard or scrub command is run.
+            send("""timedatectl set-timezone Asia/Shanghai; systemctl stop fstrim.timer; printf '%s\\n' '[Timer]' 'OnCalendar=2099-01-03 03:10:32' 'AccuracySec=1s' >/run/systemd/system/fstrim.timer""")
             send("""systemctl stop fstrim.timer; printf '%s\\n' '[Service]' 'Type=oneshot' 'ExecStart=/usr/bin/false' >/run/systemd/system/fstrim.service; systemctl daemon-reload; systemctl show fstrim.service -p ExecStart | grep /usr/bin/false""")
             send("if systemctl start fstrim.service; then exit 1; fi; systemctl show fstrim.service -p Result | grep exit-code")
-            send("systemctl show fstrim.service -p ExecMainStartTimestampMonotonic >/tmp/last-run; systemctl show fstrim.timer -p LastTriggerUSec >/tmp/last-trigger")
+            send("systemctl start fstrim.timer; systemctl show fstrim.service -p ExecMainStartTimestampMonotonic >/tmp/last-run; systemctl show fstrim.timer -p LastTriggerUSec >/tmp/last-trigger")
             send("""printf '%s\\n' 'for i in $(seq 1 250); do' ' for j in $(seq 1 30); do echo "burst-$i-$j"; done' ' echo "password=fixture-hidden"; sleep .2' 'done' >/tmp/burst; systemd-run --unit=xfs_scrub@burst.service /bin/sh /tmp/burst; echo stress-ok""")
             wait(b"stress-ok")
             ui("maintenance")
@@ -606,6 +635,29 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
             records=[int(line.rsplit("record-",1)[1]) for line in previous["Lines"]+history["Lines"] if re.search(r"record-[0-9]+$",line)]
             assert records==list(range(1,161)),records
             print("PASS ordered journal pagination, unique records and redaction",flush=True)
+            with api(path="logs?source=barenas&follow=1") as stream:
+                batches=(json.loads(line[6:]) for line in stream if line.startswith(b"data: "))
+                assert next(batches)["Lines"]==history["Lines"]
+                guest("journalctl --rotate; systemd-run --wait --unit=foreign-log /bin/echo unrelated-marker; "
+                      "printf '%s\\n' '[Service]' 'Type=oneshot' 'ExecStart=/bin/echo audit-marker' 'ExecStart=/bin/echo <4>warning-marker' >/run/systemd/system/barenas-helper@new.service; "
+                      "systemctl daemon-reload; systemctl start barenas-helper@new.service; journalctl --sync")
+                lines=[]
+                for _ in range(5):
+                    batch=next(batches)
+                    assert not batch["Error"]
+                    lines.extend(batch["Lines"])
+                    if any("warning-marker" in line for line in lines) or len(lines)>100:
+                        break
+                assert sum("audit-marker" in line for line in lines)==1 and sum("warning-marker" in line for line in lines)==1
+                assert not any("unrelated-marker" in line or "record-160" in line for line in lines)
+            assert any("warning-marker" in line for line in api(path="logs?source=barenas")["Lines"])
+            guest("for i in {1..130}; do printf '%s\\n' '[Service]' 'Type=oneshot' \"ExecStart=/bin/echo sample-$i\" >/run/systemd/system/barenas-helper@load$i.service; done; "
+                  "systemctl daemon-reload; systemctl start barenas-helper@load{1..130}.service; journalctl --sync")
+            first=api(path="logs?source=barenas")
+            second=api(path="logs?source=barenas&cursor="+quote(first["Cursor"],safe=""))
+            samples=[int(m[1]) for line in first["Lines"]+second["Lines"] if (m:=re.search(r"sample-(\d+)$",line))]
+            assert sorted(samples)==list(range(1,131))
+            print("PASS follow across rotation, new helper instance, filtering and reconnect",flush=True)
             guest("ln -s /tmp /srv/data1/link; mkdir /srv/data1/existing; echo keep >/srv/data1/existing/file; chmod 750 /srv/data1/existing; stat -c %a:%u:%g /srv/data1/existing >/tmp/existing-mode")
             for path in ("../unsafe","/tmp","link/new"):
                 api(dict(action="create",share=dict(target,name="bad",subpath=path,guest=True),revision=state["revision"]),expected=409)
@@ -778,24 +830,41 @@ with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm
                 guest("systemctl reset-failed barenas; systemctl restart barenas; grep -qx SyslogIdentifier=barenas-auto /etc/systemd/system/barenas-auto.service; systemctl is-active barenas-auto.timer")
                 state=api(path="power")
                 assert state["Auto"] and state["Hold"] and state["Schedule"]==schedule and state["Links"][0]["Enabled"]
-                guest(f"wolunit=/etc/systemd/system/barenas-wol-{nic}.service; cp $wolunit /tmp/original-wol; echo '# local' >>$wolunit; sha256sum $wolunit >/tmp/wol.sum")
+                guest(f"wolunit=/etc/systemd/system/barenas-wol-{nic}.service; mv $wolunit /tmp/original-wol; ln -s /tmp/original-wol $wolunit; sha256sum $wolunit >/tmp/wol.sum")
                 partial=dict(batch,Revision=state["PolicyRevision"],Changes=[dict(Action="hold",Enable=False),dict(wol,Enable=False)])
                 api(partial,"power",expected="策略已变化")
                 partial["Revision"]=api(path="power")["PolicyRevision"]
                 api(partial,"power",expected={"applied":1,"error":"电源策略已变化，请刷新"})
                 after=api(path="power")
                 assert after["Auto"] and not after["Hold"] and after["Links"][0]["Enabled"]
-                guest("sha256sum -c /tmp/wol.sum; cp /tmp/original-wol $wolunit; systemctl daemon-reload")
-                print("PASS schedule with simulated WOL, external edit and partial success",flush=True)
+                guest("test -L $wolunit; sha256sum -c /tmp/wol.sum; mv -Tf /tmp/original-wol $wolunit; echo '# local' >>$wolunit; sha256sum $wolunit >/tmp/wol.sum; systemctl daemon-reload")
+                toggle=dict(batch,Revision=after["PolicyRevision"],Changes=[dict(wol,Enable=False)])
+                api(toggle,"power",expected="策略已变化")
+                guest("sha256sum -c /tmp/wol.sum")
+                api(dict(toggle,Revision=api(path="power")["PolicyRevision"]),"power")
+                guest("! grep -q '# local' $wolunit || exit 1; grep -q 'wol d$' $wolunit")
+                print("PASS simulated WOL, symlink refusal, partial success and refreshed save",flush=True)
+                guest("echo '# preserve on failure' >>$wolunit; sha256sum $wolunit >/tmp/wol.sum; mkdir $wolunit.d; printf '[Service]\\nExecStartPost=/bin/false\\n' >$wolunit.d/fail.conf; systemctl daemon-reload")
+                api(dict(batch,Revision=api(path="power")["PolicyRevision"],Changes=[wol]),"power",expected="网络唤醒未通过检查")
+                guest("sha256sum -c /tmp/wol.sum; grep -qx d /run/test-wol; rm $wolunit.d/fail.conf; systemctl reset-failed ${wolunit##*/}; systemctl daemon-reload")
+                print("PASS failed WOL apply restored custom unit and hardware flag",flush=True)
                 api(batch,"power",expected="策略已变化")
-                guest("unit=/etc/systemd/system/barenas-auto.service; cp $unit /tmp/native-unit; echo '# local' >>$unit; sha256sum $unit >/tmp/native.sum")
-                api(dict(batch,Revision=state["PolicyRevision"]),"power",expected=409)
-                api(dict(batch,Changes=batch["Changes"][:1],Revision=api(path="power")["PolicyRevision"]),"power",expected="请核对本机自动关机文件")
-                guest("sha256sum -c /tmp/native.sum; cp /tmp/native-unit $unit; systemctl daemon-reload")
+                guest("unit=/etc/systemd/system/barenas-auto; mkdir $unit.service.d; printf '[Service]\\nNice=5\\n' >$unit.service.d/local.conf; sha256sum $unit.service.d/local.conf >/tmp/drop-in")
+                plan=dict(schedule,Idle=5,Until="08:00")
+                for suffix in ("service","timer"):
+                    request=dict(batch,Changes=[dict(Action="auto",Schedule=plan)],Revision=api(path="power")["PolicyRevision"])
+                    guest(f"echo '# local' >>$unit.{suffix}; sha256sum $unit.service $unit.timer /etc/default/barenas-auto >/tmp/native.sum")
+                    api(request,"power",expected="策略已变化")
+                    guest("sha256sum -c /tmp/native.sum")
+                    api(dict(request,Revision=api(path="power")["PolicyRevision"]),"power")
+                    assert api(path="power")["Schedule"]==plan
+                    guest("sha256sum -c /tmp/drop-in; ! grep -q '# local' $unit.service $unit.timer || exit 1")
+                    plan=schedule
+                print("PASS refreshed shutdown save, stale service and timer rejection, preserved drop-in",flush=True)
                 api(dict(Action="policy",Revision=api(path="power")["PolicyRevision"],Changes=[dict(Action="disable-auto")]),"power")
                 assert not api(path="power")["Auto"]
                 guest(f"systemctl disable barenas-wol-{nic}.service; mv /usr/sbin/ethtool.real /usr/sbin/ethtool")
-                print("PASS policy preflight, combined apply, native rediscovery, stale and external file refusal",flush=True)
+                print("PASS policy preflight, combined apply and native rediscovery",flush=True)
                 guest("systemctl show barenas -p MainPID >/run/zone-pid")
                 zone=api(path="timezone")
                 assert "Asia/Shanghai" in zone["Zones"] and zone["Zone"]=="Etc/UTC",zone["Zone"]

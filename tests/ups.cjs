@@ -6,7 +6,10 @@ const create = process.argv[2] === "create";
 async function main() {
   const b = await chromium.launch();
   try {
-    const page = await b.newPage({ locale: "zh-CN" });
+    const page = await b.newPage({
+      locale: "zh-CN",
+      timezoneId: "Asia/Shanghai",
+    });
     page.setDefaultTimeout(45000);
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).click();
@@ -67,7 +70,13 @@ async function main() {
       );
       await click("系统设置");
       await page.getByRole("tab", { name: "系统维护" }).click();
-      console.log("maintenance", await (await timers).json());
+      const trim = (await (await timers).json()).find(
+        (t) => t.Name === "fstrim",
+      );
+      assert.equal(trim.Next, "2099-01-02T19:10:32Z");
+      assert.match(trim.Finished, /Z$/);
+      await page.getByText(/2099.*3:10:32/).waitFor();
+      console.log("PASS maintenance UTC and local display");
       await page.getByTitle("exit-code").filter({ hasText: "失败" }).waitFor();
       await page.getByText("未安装", { exact: true }).first().waitFor();
       await page.getByRole("tab", { name: "系统日志" }).click();
@@ -281,13 +290,35 @@ async function main() {
           .inputValue()) !== "硬盘休眠"
       )
         throw Error("wrong log source");
-      await Promise.all([
+      const startLogs = Date.now();
+      const [logsResponse] = await Promise.all([
         page.waitForResponse((r) => r.url().endsWith("logs?source=barenas")),
         page
           .getByRole("combobox", { name: "日志来源" })
           .click()
           .then(() => page.getByRole("option", { name: "BareNAS" }).click()),
       ]);
+      const apiTime = Date.now() - startLogs;
+      await page.getByLabel("日志记录").waitFor();
+      assert.equal(
+        await page.getByLabel("日志记录").innerText(),
+        (await logsResponse.json()).Lines.join("\n"),
+      );
+      console.log(
+        "PASS log selection to HTTP and display ms",
+        apiTime,
+        Date.now() - startLogs,
+      );
+      for (const width of [375, 1280]) {
+        await page.setViewportSize({ width, height: 800 });
+        await page.waitForTimeout(250);
+        assert(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
+        );
+        await page.screenshot({ path: "build/logs61-" + width + ".png" });
+      }
       console.log(
         "PASS idle journal shortcut and return",
         logBatch.Lines.length,

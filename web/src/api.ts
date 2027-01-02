@@ -52,7 +52,23 @@ export async function call(
   method = "GET",
   body?: unknown,
   active = false,
+  signal?: AbortSignal,
 ) {
+  const timeout = AbortSignal.timeout(
+    path === "storage/permissions"
+      ? 86500000
+      : (path === "components" || path === "update/apply") && method === "POST"
+        ? 635000
+        : path.startsWith("docker") && method === "POST"
+          ? 330000
+          : path.startsWith("storage") ||
+              path === "shares" ||
+              path === "power" ||
+              path === "ups" ||
+              path.startsWith("docker")
+            ? 240000
+            : 15000,
+  );
   const res = await fetch("/api/v1/" + path, {
     method,
     headers: {
@@ -60,22 +76,7 @@ export async function call(
       ...(active ? { "X-BareNAS-Active": "1" } : {}),
     },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(
-      path === "storage/permissions"
-        ? 86500000
-        : (path === "components" || path === "update/apply") &&
-            method === "POST"
-          ? 635000
-          : path.startsWith("docker") && method === "POST"
-            ? 330000
-            : path.startsWith("storage") ||
-                path === "shares" ||
-                path === "power" ||
-                path === "ups" ||
-                path.startsWith("docker")
-              ? 240000
-              : 15000,
-    ),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
   if (res.status === 204) return;
   const data = await res.json().catch(() => null);

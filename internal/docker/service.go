@@ -22,10 +22,10 @@ type Request struct {
 	Credentials                                      *Credentials
 }
 type Item struct {
-	Name, State, Ports     string
-	project, service, file string
-	HostPort               string `json:",omitempty"`
-	App                    string `json:",omitempty"`
+	Name, State, Ports         string
+	project, service, file, id string
+	HostPort                   string `json:",omitempty"`
+	App                        string `json:",omitempty"`
 }
 type State struct {
 	Blocks                                []storage.Block
@@ -139,6 +139,13 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 				s.Containers = []Item{}
 			}
 		}
+		var needed []Item
+		for _, c := range s.Containers {
+			if (hostPorts[c.project] != "" && c.State == "running" || r.Action == "presets" && (c.project == "openlist" || c.project == "qbittorrent")) && containerStatus(c.project, s.Containers) == "deployed" {
+				needed = append(needed, c)
+			}
+		}
+		details := inspect(ctx, needed)
 		s.Presets = map[string]string{}
 		var hostZone string
 		if r.Action == "presets" {
@@ -175,18 +182,20 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 				s.Presets[name] = "conflict"
 				continue
 			}
+			var detail inspection
 			for i, c := range s.Containers {
 				if c.project == name && c.service == name {
+					detail = details[c.id]
 					s.Containers[i].App = name
 					if strings.Contains(old.yaml, hostMode) {
 						s.Containers[i].Ports = ""
-						if port := webPort(name); c.State == "running" && c.hostListener(ctx, port) {
+						if port := webPort(name); c.State == "running" && c.hostListener(ctx, port, detail) {
 							s.Containers[i].HostPort = port
 						}
 					}
 				}
 			}
-			if r.Action == "presets" && settings.Revision != "" && (name == "qbittorrent" || name == "openlist") && old.matchesMounts(ctx, s.Containers) {
+			if r.Action == "presets" && settings.Revision != "" && (name == "qbittorrent" || name == "openlist") && old.matchesMounts(detail) {
 				settings.RefreshZone = hostZone != "" && hostZone != settings.zone
 				if s.Settings == nil {
 					s.Settings = map[string]Settings{}
@@ -246,7 +255,7 @@ func (s *State) handle(ctx context.Context, r Request, progress func(string)) er
 		if !ok {
 			return conflict
 		}
-		y, e = storedPreset(r, targets, s.zone)
+		y, e = preset(r, targets, s.zone)
 	} else {
 		tz, reason := power.Timezone(ctx)
 		if reason != "" {
@@ -301,10 +310,8 @@ func status(name string, items []Item) string {
 		return state
 	}
 	if !vacant(name) {
-		if p, s, ok := current(name); ok && s.Revision != "" {
-			if y, e := storedPreset(Request{Template: name, Disk: s.Disk, Cache: s.Cache, Subpath: s.Subpath}, []storage.Target{{Path: s.Disk}, {Path: s.Cache}}, s.zone); e == nil && y == p.yaml {
-				return "retry"
-			}
+		if _, s, ok := current(name); ok && s.Revision != "" {
+			return "retry"
 		}
 		return "conflict"
 	}
@@ -324,7 +331,7 @@ func containerStatus(name string, items []Item) string {
 	return state
 }
 func containers(ctx context.Context) ([]Item, error) {
-	out, err := exec.CommandContext(ctx, "/usr/bin/docker", "ps", "-a", "--format", `[{{json .Names}},{{json .State}},{{json .Ports}},{{json (.Label "com.docker.compose.project")}},{{json (.Label "com.docker.compose.service")}},{{json (.Label "com.docker.compose.project.config_files")}}]`).Output()
+	out, err := exec.CommandContext(ctx, "/usr/bin/docker", "ps", "-a", "--no-trunc", "--format", `[{{json .Names}},{{json .State}},{{json .Ports}},{{json (.Label "com.docker.compose.project")}},{{json (.Label "com.docker.compose.service")}},{{json (.Label "com.docker.compose.project.config_files")}},{{json .ID}}]`).Output()
 	if err != nil {
 		return nil, errors.New("无法读取容器列表")
 	}
@@ -334,7 +341,7 @@ func parseContainers(out string) ([]Item, error) {
 	items := []Item{}
 	for line := range strings.Lines(out) {
 		var row []string
-		if json.Unmarshal([]byte(line), &row) != nil || len(row) != 6 || row[0] == "" {
+		if json.Unmarshal([]byte(line), &row) != nil || len(row) != 7 || len(row[6]) != 64 || row[0] == "" {
 			return nil, errors.New("无法读取容器列表")
 		}
 		var ports []string
@@ -343,8 +350,50 @@ func parseContainers(out string) ([]Item, error) {
 				ports = append(ports, port)
 			}
 		}
-		items = append(items, Item{row[0], row[1], strings.Join(ports, ", "), row[3], row[4], row[5], "", ""})
+		items = append(items, Item{row[0], row[1], strings.Join(ports, ", "), row[3], row[4], row[5], row[6], "", ""})
 	}
 	slices.SortFunc(items, func(a, b Item) int { return strings.Compare(a.Name, b.Name) })
 	return items, nil
+}
+
+type inspection struct {
+	ID, Name, Mode, Image string
+	Running               bool
+	Mounts                []struct {
+		Source, Destination, Type string
+		RW                        bool
+	}
+}
+
+func inspect(ctx context.Context, items []Item) map[string]inspection {
+	if len(items) == 0 {
+		return nil
+	}
+	args := []string{"inspect", "--type", "container", "--format", `{"ID":{{json .Id}},"Name":{{json .Name}},"Mode":{{json .HostConfig.NetworkMode}},"Image":{{json .Config.Image}},"Running":{{json .State.Running}},"Mounts":{{json .Mounts}}}`, "--"}
+	for _, item := range items {
+		args = append(args, item.id)
+	}
+	out, err := exec.CommandContext(ctx, "/usr/bin/docker", args...).Output()
+	// Docker still prints surviving containers when one disappeared during a list.
+	if err != nil && (len(items) == 1 || ctx.Err() != nil) {
+		return nil
+	}
+	return inspections(items, string(out))
+}
+
+func inspections(items []Item, out string) map[string]inspection {
+	result := map[string]inspection{}
+	for line := range strings.Lines(out) {
+		var d inspection
+		if json.Unmarshal([]byte(line), &d) != nil {
+			continue
+		}
+		for _, c := range items {
+			if d.ID == c.id && d.Name == "/"+c.Name {
+				result[c.id] = d
+				break
+			}
+		}
+	}
+	return result
 }

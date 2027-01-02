@@ -3,7 +3,6 @@ package power
 import (
 	"barenas/internal/native"
 	"context"
-	"crypto/sha256"
 	_ "embed"
 	"errors"
 	"fmt"
@@ -106,14 +105,9 @@ func (s *State) automatic(ctx context.Context, r Change, revision string) error 
 	if _, e := os.Stat(reasonDir + "/hold"); e == nil {
 		s.Hold = true
 	}
-	var err error
-	old := map[string][]byte{}
-	for _, file := range []string{serviceFile, timerFile, params} {
-		b, e := policyFile(file)
-		if e != nil && !os.IsNotExist(e) {
-			return e
-		}
-		old[file] = b
+	old, err := native.ReadPolicy(serviceFile, timerFile, params)
+	if err != nil {
+		return errors.New("请核对本机自动关机文件")
 	}
 	if old[params] != nil {
 		s.Schedule, err = parseSchedule(string(old[params]))
@@ -121,7 +115,7 @@ func (s *State) automatic(ctx context.Context, r Change, revision string) error 
 			return errors.New("请核对本机自动关机文件")
 		}
 	}
-	s.autoRevision = fmt.Sprintf("%x-%t-%t", sha256.Sum256([]byte(fmt.Sprintf("%q", old))), s.Auto, s.Hold)
+	s.autoRevision = fmt.Sprintf("%s-%t-%t", old.Revision(), s.Auto, s.Hold)
 	if r.Action == "list" {
 		if s.Auto && old[params] != nil {
 			cmd := exec.CommandContext(ctx, "/bin/sh", "-c", wake+"\nalarm=$(next_wake) && date -d \"@$alarm\" '+%F %R %Z'")
@@ -165,34 +159,29 @@ func (s *State) automatic(ctx context.Context, r Change, revision string) error 
 			return errors.New("请先安装 iputils-ping")
 		}
 	}
-	if old[serviceFile] != nil && string(old[serviceFile]) != unit || old[timerFile] != nil && string(old[timerFile]) != s.Schedule.timer() {
-		return errors.New("请核对本机自动关机文件")
-	}
-	next := map[string][]byte{params: []byte(r.Schedule.config()), serviceFile: []byte(unit), timerFile: []byte(r.Schedule.timer())}
-	for file, b := range next {
-		if native.WriteFile(file, b, 0644, nil) != nil {
-			err = changed
-			break
+	next := native.PolicyFiles{params: []byte(r.Schedule.config()), serviceFile: []byte(unit), timerFile: []byte(r.Schedule.timer())}
+	written, err := old.Apply(next)
+	if err != nil {
+		if written.Restore(old) != nil {
+			return errors.New("请核对本机自动关机文件")
 		}
+		return policyChanged
 	}
 	os.Remove(reasonDir + "/since")
-	if err == nil && ctl("daemon-reload") && ctl("enable", "barenas-auto.timer") && ctl("restart", "barenas-auto.timer") {
+	if ctl("daemon-reload") && ctl("enable", "barenas-auto.timer") && ctl("restart", "barenas-auto.timer") {
 		return nil
 	}
 	ctx, cancel := native.Rollback()
 	defer cancel()
-	for file, b := range old {
-		if b == nil {
-			os.Remove(file)
-		} else {
-			native.WriteFile(file, b, 0644, nil)
-		}
-	}
+	restore := written.Restore(old)
 	ctl("daemon-reload")
 	if s.Auto {
 		ctl("restart", "barenas-auto.timer")
 	} else {
 		ctl("disable", "--now", "barenas-auto.timer")
+	}
+	if restore != nil {
+		return errors.New("请核对本机自动关机文件")
 	}
 	return errors.New("自动关机设置失败，请检查 systemd")
 }

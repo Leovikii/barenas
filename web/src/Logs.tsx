@@ -44,9 +44,9 @@ export default function Logs({
     : lines;
   const [cursor, setCursor] = useState("");
   const [older, setOlder] = useState(false);
-  const generation = useRef(0);
+  const request = useRef<AbortController | null>(null);
   async function earlier() {
-    const current = generation.current;
+    const signal = request.current!.signal;
     const el = view.current;
     setOlder(true);
     try {
@@ -55,8 +55,12 @@ export default function Logs({
           encodeURIComponent(source) +
           "&cursor=" +
           encodeURIComponent(cursor),
+        "GET",
+        undefined,
+        false,
+        signal,
       );
-      if (generation.current !== current) return;
+      if (signal.aborted) return;
       if (
         v?.Error ||
         !Array.isArray(v?.Lines) ||
@@ -70,18 +74,18 @@ export default function Logs({
       setCursor(v.Cursor);
       report("");
       requestAnimationFrame(() => {
-        if (el && generation.current === current)
-          el.scrollTop += el.scrollHeight - height;
+        if (el && !signal.aborted) el.scrollTop += el.scrollHeight - height;
       });
     } catch (e) {
-      if (generation.current === current) report((e as Error).message);
+      if (!signal.aborted) report((e as Error).message);
     } finally {
-      if (generation.current === current) setOlder(false);
+      if (!signal.aborted) setOlder(false);
     }
   }
   const view = useRef<HTMLPreElement>(null);
   useLayoutEffect(() => {
-    generation.current++;
+    const controller = new AbortController();
+    request.current = controller;
     setCursor("");
     setOlder(false);
     let valid = true;
@@ -110,7 +114,7 @@ export default function Logs({
       if (v.Lines.length) set((old) => [...old, ...v.Lines].slice(-300));
     }
     if (!follow) {
-      call(path)
+      call(path, "GET", undefined, false, controller.signal)
         .then(update)
         .catch((e) => {
           if (valid) {
@@ -120,6 +124,7 @@ export default function Logs({
         });
       return () => {
         valid = false;
+        controller.abort();
         loading(false);
       };
     }
@@ -204,7 +209,7 @@ export default function Logs({
           variant="default"
           disabled={!lines.length}
           onClick={() => {
-            generation.current++;
+            request.current?.abort();
             setOlder(false);
             setCursor("");
             set([]);
